@@ -9,16 +9,12 @@ class LiveActivityManager {
     
     private init() {}
     
-    // Check if Live Activities are available (iOS 16.1+)
+    // Check if Live Activities are available
     var isAvailable: Bool {
-        if #available(iOS 16.1, *) {
-            return ActivityAuthorizationInfo().areActivitiesEnabled
-        }
-        return false
+        return ActivityAuthorizationInfo().areActivitiesEnabled
     }
     
     // Start a Live Activity when a trade begins
-    @available(iOS 16.1, *)
     func startLiveActivity(
         tradeId: String,
         asset: String,
@@ -78,7 +74,6 @@ class LiveActivityManager {
     }
     
     // Update Live Activity with new PNL data
-    @available(iOS 16.1, *)
     func updateLiveActivity(
         pnl: Double,
         pnlPercent: Double,
@@ -110,7 +105,6 @@ class LiveActivityManager {
     }
     
     // End Live Activity when trade closes
-    @available(iOS 16.1, *)
     func endLiveActivity(finalPNL: Double? = nil) {
         guard let activity = currentActivity else { return }
         

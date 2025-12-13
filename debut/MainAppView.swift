@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UIKit
 
 struct MainAppView: View {
     @ObservedObject var appState: AppState
@@ -62,10 +63,14 @@ struct SlotMachineView: View {
     @State private var showWithdraw = false
     @State private var showLeaderboard = false
     @State private var showStats = false
+    @State private var lastSyncedBalance: Double? = nil
     
     // Chart overlay animation states
     @State private var chartOverlayText: String? = nil
     @State private var chartOverlayType: ChartOverlayType = .buy
+    
+    // Share card modal
+    @State private var showShareCard = false
 
     var body: some View {
         ZStack {
@@ -125,6 +130,29 @@ struct SlotMachineView: View {
         .fullScreenCover(isPresented: $showLeaderboard) {
             LeaderboardView()
         }
+        // Share card modal
+        .fullScreenCover(isPresented: $showShareCard) {
+            if let trade = gameState.currentTrade {
+                ShareCardModal(
+                    trade: trade,
+                    totalPNL: gameState.displayFinalPNL + gameState.displayRealizedPNL,
+                    finalPNL: gameState.displayFinalPNL,
+                    realizedPNL: gameState.displayRealizedPNL,
+                    entryPrice: gameState.entryPrice,
+                    closePrice: gameState.closePrice,
+                    closeTime: gameState.closeTime,
+                    betAmount: gameState.totalBuyAmount,
+                    totalBuys: gameState.totalBuys,
+                    totalBuyAmount: gameState.totalBuyAmount,
+                    totalSells: gameState.totalSells,
+                    totalSellAmount: gameState.totalSellAmount,
+                    tradeDuration: gameState.closeTime.timeIntervalSince(trade.timestamp),
+                    tickHistory: gameState.finalTickHistory,
+                    chartMarkers: gameState.chartMarkers,
+                    onDismiss: { showShareCard = false }
+                )
+            }
+        }
         // Screenshot to close trade
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
             handleScreenshot()
@@ -137,10 +165,13 @@ struct SlotMachineView: View {
         .onDisappear {
             priceFeed.disconnect()
         }
-        // Sync balance when profile loads
-        .onChange(of: SupabaseManager.shared.currentProfile?.balance) { newBalance in
-            if let balance = newBalance {
-                gameState.balance = balance
+        // Sync balance when backend account NAV changes
+        .onChange(of: BackendAPIManager.shared.accountNav) { newBalance in
+            guard newBalance > 0 else { return }
+            // Avoid multiple updates in the same frame / duplicated values
+            if lastSyncedBalance != newBalance {
+                lastSyncedBalance = newBalance
+                gameState.balance = newBalance
             }
         }
     }
@@ -184,13 +215,13 @@ struct SlotMachineView: View {
     @ViewBuilder
     private func activeTradeView(trade: SlotGameState.MysteryTrade) -> some View {
         VStack(spacing: 16) {
-            // Show "CLOSING" status during reveal animation (not on final recap)
-            if gameState.isRevealing && gameState.spinProgress != .directionRevealed {
+            // Show "CLOSING" status when closing (before reveal starts)
+            if gameState.isClosing && !gameState.isRevealing {
                 HStack {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.white.opacity(0.6))
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.7)
                         Text("CLOSING")
                             .font(.system(size: 11, weight: .black, design: .rounded))
                             .tracking(1)
@@ -209,24 +240,36 @@ struct SlotMachineView: View {
             if gameState.spinProgress == .directionRevealed {
                 priceRevealCard(trade: trade)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
-            } else if !gameState.isRevealing {
+            } else {
+                // Keep chart visible during closing (before reveal starts)
                 // COMBINED PNL + CHART (single container) - shows UNREALIZED PNL only
+                // Display PNL is 10x real (matches 10x leverage display)
+                // Chart stays live during closing until backend confirms
                 SimpleChartView(
-                    pnl: gameState.currentPNL,
-                    betAmount: trade.betAmount * gameState.positionMultiplier,
+                    pnl: gameState.displayPNL,  // Always live PNL (keeps updating during closing)
+                    betAmount: gameState.currentPrincipal,  // Use actual principal invested
                     tradeStartTime: trade.timestamp,
                     overlayText: chartOverlayText,
-                    overlayType: chartOverlayType
+                    overlayType: chartOverlayType,
+                    markers: gameState.chartMarkers,
+                    onTickUpdate: { tickCount in
+                        gameState.chartTickCount = tickCount
+                    },
+                    onHistoryUpdate: { history in
+                        gameState.finalTickHistory = history
+                    }
                 )
                 .frame(height: 240)
                 .padding(.horizontal, 16)
                 
-                // Double / 50% Buttons
-                positionButtons(trade: trade)
-                    .padding(.horizontal, 16)
+                // Double / 50% Buttons (hide when closing)
+                if !gameState.isClosing {
+                    positionButtons(trade: trade)
+                        .padding(.horizontal, 16)
+                }
                 
-                // Cashed Out section (realized profit)
-                if gameState.realizedPNL != 0 {
+                // Cashed Out section (realized profit) - shows when any realized PNL
+                if gameState.displayRealizedPNL != 0 {
                     cashedOutSection
                         .padding(.horizontal, 16)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
@@ -235,11 +278,13 @@ struct SlotMachineView: View {
             
             Spacer()
             
-            // Close button at bottom (hide during reveal)
+            // Close button at bottom (show "Closing..." when closing, hide during reveal)
             if !gameState.isRevealing {
-                ClosePositionButton {
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
-                        gameState.closePosition(userId: privyManager.userId)
+                ClosePositionButton(isClosing: gameState.isClosing) {
+                    if !gameState.isClosing {
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                            gameState.closePosition(userId: privyManager.userId)
+                        }
                     }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -252,17 +297,19 @@ struct SlotMachineView: View {
     @ViewBuilder
     private func positionButtons(trade: SlotGameState.MysteryTrade) -> some View {
         let canDouble = gameState.balance >= trade.betAmount
-        let canSellHalf = gameState.positionMultiplier > 1.0
+        // MOCK MODE: Enable 50% when we have doubled (more than 1 sub-position)
+        let canSellHalf = gameState.subPositions.count > 1
         
         HStack(spacing: 12) {
             // Double Button (Green)
             Button(action: {
-                let buyAmount = trade.betAmount
+                // Show principal amount being added (same as original bet)
+                let principalToAdd = trade.betAmount
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                     gameState.doubleDown()
                 }
-                // Show buy overlay on chart
-                showChartOverlay(text: "+$\(String(format: "%.0f", buyAmount))", type: .buy)
+                // Show principal overlay on chart
+                showChartOverlay(text: "+$\(String(format: "%.0f", principalToAdd))", type: .buy)
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "plus.circle.fill")
@@ -303,14 +350,15 @@ struct SlotMachineView: View {
             }
             .disabled(!canDouble)
             
-            // 50% Button (Red when active, grey when disabled)
+            // 50% Button - Closes the last Double position
             Button(action: {
-                var cashOutAmount: Double = 0
+                // Get the principal of the last doubled position
+                let lastPositionPrincipal = gameState.subPositions.last?.principal ?? 0
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    cashOutAmount = gameState.sellHalf()
+                    _ = gameState.sellHalf()
                 }
-                // Show sell overlay on chart
-                showChartOverlay(text: "-$\(String(format: "%.2f", cashOutAmount))", type: .sell)
+                // Show sell overlay on chart (show principal of position being closed)
+                showChartOverlay(text: "-$\(String(format: "%.0f", lastPositionPrincipal))", type: .sell)
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "minus.circle.fill")
@@ -355,7 +403,7 @@ struct SlotMachineView: View {
     
     // MARK: - Cashed Out Section
     private var cashedOutSection: some View {
-        let isProfit = gameState.realizedPNL >= 0
+        let isProfit = gameState.displayRealizedPNL >= 0
         let color: Color = isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
         
         return HStack {
@@ -371,7 +419,7 @@ struct SlotMachineView: View {
             
             Spacer()
             
-            Text("\(isProfit ? "+" : "")$\(String(format: "%.2f", gameState.realizedPNL))")
+            Text("\(isProfit ? "+" : "")$\(String(format: "%.2f", gameState.displayRealizedPNL))")
                 .font(.system(size: 14, weight: .bold, design: .rounded))
                 .foregroundColor(color)
         }
@@ -423,8 +471,8 @@ struct SlotMachineView: View {
     private func priceRevealCard(trade: SlotGameState.MysteryTrade) -> some View {
         TradeRecapView(
             trade: trade,
-            finalPNL: gameState.finalPNL,
-            realizedPNL: gameState.realizedPNL,
+            finalPNL: gameState.displayFinalPNL,  // 10x for display
+            realizedPNL: gameState.displayRealizedPNL,  // 10x for display
             entryPrice: gameState.entryPrice,
             closePrice: gameState.closePrice,
             closeTime: gameState.closeTime,
@@ -432,7 +480,7 @@ struct SlotMachineView: View {
             totalBuyAmount: gameState.totalBuyAmount,
             totalSells: gameState.totalSells,
             totalSellAmount: gameState.totalSellAmount,
-            onShare: { shareTradeResult(trade: trade) },
+            onShare: { showShareCard = true },
             onSpinAgain: {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
                     gameState.resetForNewSpin()
@@ -453,28 +501,60 @@ struct SlotMachineView: View {
     }
     
     private func shareTradeResult(trade: SlotGameState.MysteryTrade) {
-        let isProfitable = gameState.finalPNL >= 0
-        let pnlText = isProfitable ? "+$\(String(format: "%.2f", gameState.finalPNL))" : "-$\(String(format: "%.2f", abs(gameState.finalPNL)))"
-        let percentText = String(format: "%.1f%%", abs((gameState.finalPNL / trade.betAmount) * 100))
-        
-        let shareText = """
-        🎰 Hit Trade Result
-        
-        \(trade.asset) \(trade.leverage) \(trade.direction)
-        
-        \(isProfitable ? "🟢" : "🔴") \(pnlText) (\(percentText))
-        
-        Entry: \(formatPrice(gameState.entryPrice))
-        Close: \(formatPrice(gameState.closePrice))
-        
-        Play at hit.app
-        """
-        
-        let activityVC = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
-        
-        if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-           let rootVC = windowScene.windows.first?.rootViewController {
-            rootVC.present(activityVC, animated: true)
+        Task { @MainActor in
+            // Compose the share card image
+            let profile: UserProfile? = nil // Profile from backend not implemented yet
+            let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL  // 10x for display
+            
+            let image = await ShareCardRenderer.generateShareImage(
+                trade: trade,
+                totalPNL: totalPNL,
+                finalPNL: gameState.displayFinalPNL,  // 10x for display
+                realizedPNL: gameState.displayRealizedPNL,  // 10x for display
+                entryPrice: gameState.entryPrice,
+                closePrice: gameState.closePrice,
+                closeTime: gameState.closeTime,
+                betAmount: gameState.totalBuyAmount,
+                totalBuys: gameState.totalBuys,
+                totalBuyAmount: gameState.totalBuyAmount,
+                totalSells: gameState.totalSells,
+                totalSellAmount: gameState.totalSellAmount,
+                tradeDuration: gameState.closeTime.timeIntervalSince(trade.timestamp),
+                profile: profile,
+                tickHistory: gameState.finalTickHistory,
+                chartMarkers: gameState.chartMarkers
+            )
+            
+            var items: [Any] = []
+            if let image = image {
+                items.append(image)
+            } else {
+                // Fallback to text if image generation fails
+                let isProfitable = totalPNL >= 0
+                let pnlText = isProfitable ? "+$\(String(format: "%.2f", totalPNL))" : "-$\(String(format: "%.2f", abs(totalPNL)))"
+                let percentText = String(format: "%.1f%%", abs((totalPNL / trade.betAmount) * 100))
+                let shareText = """
+                
+                🎰 Hit Trade Result
+                
+                \(trade.asset) \(trade.displayLeverage) \(trade.direction)
+                
+                \(isProfitable ? "🟢" : "🔴") \(pnlText) (\(percentText))
+                
+                Entry: \(formatPrice(gameState.entryPrice))
+                Close: \(formatPrice(gameState.closePrice))
+                
+                Play at hit.app
+                """
+                items.append(shareText)
+            }
+            
+            let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            
+            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+               let rootVC = windowScene.windows.first?.rootViewController {
+                rootVC.present(activityVC, animated: true)
+            }
         }
     }
     
@@ -563,19 +643,36 @@ struct SlotMachineView: View {
         guard let userId = privyManager.userId else { return }
         
         Task {
-            await SupabaseManager.shared.fetchOrCreateProfile(
-                privyUserId: userId,
-                walletAddress: privyManager.embeddedWalletAddress
-            )
-            
-            // Sync balance from Supabase
-            if let profile = SupabaseManager.shared.currentProfile {
+            // ========== MOCK MODE: Use Supabase for profile ==========
+            if SlotGameState.useMockMode {
+                // Fetch/create profile from Supabase
+                await SupabaseManager.shared.fetchOrCreateProfile(
+                    privyUserId: userId,
+                    walletAddress: privyManager.embeddedWalletAddress
+                )
+                
                 await MainActor.run {
-                    // Only use Supabase balance if it's set (not first time user)
-                    if profile.balance > 0 || profile.totalSpins > 0 {
-                        gameState.balance = profile.balance
+                    // Sync balance from Supabase profile
+                    if let profile = SupabaseManager.shared.currentProfile {
+                        gameState.balance = profile.balance  // Sync with Supabase
+                        print("✅ Profile loaded from Supabase - Balance: $\(profile.balance)")
+                    } else {
+                        print("✅ Using default balance: $\(gameState.balance)")
                     }
                 }
+                return
+            }
+            
+            // ========== BACKEND MODE ==========
+            do {
+                let positionsResponse = try await BackendAPIManager.shared.fetchPositions()
+                
+                await MainActor.run {
+                    gameState.balance = positionsResponse.accountNav
+                    print("✅ Account loaded - NAV: $\(positionsResponse.accountNav), Positions: \(positionsResponse.positions.count)")
+                }
+            } catch {
+                print("⚠️ Backend account fetch failed: \(error.localizedDescription)")
             }
         }
     }
@@ -598,17 +695,11 @@ struct SlotMachineView: View {
             
             Spacer()
             
-            // Logo + "Hit" branding
-            HStack(spacing: 8) {
-                Image("HitOne-Logo-White")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(height: 24)
-                
-                Text("Hit")
-                    .font(.system(size: 18, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-            }
+            // Logo branding
+            Image("logo1")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(height: 24)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(
@@ -689,7 +780,7 @@ struct SidebarMenu: View {
                         // Header
                         VStack(alignment: .leading, spacing: 8) {
                             // Logo
-                            Image("HitOne-Logo-White")
+                            Image("logo1")
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .frame(height: 32)
@@ -699,6 +790,11 @@ struct SidebarMenu: View {
                                 Text(walletAddress.prefix(6) + "..." + walletAddress.suffix(4))
                                     .font(.system(size: 12, weight: .medium, design: .monospaced))
                                     .foregroundColor(.white.opacity(0.5))
+                                    .textSelection(.enabled)
+                                    .onTapGesture {
+                                        UIPasteboard.general.string = walletAddress
+                                        HapticManager.shared.selectionChanged()
+                                    }
                             }
                         }
                         .padding(.horizontal, 24)
@@ -857,26 +953,56 @@ struct MenuItemButton: View {
     }
 }
 
+// MARK: - Sub-Position (for tracking individual entries from Double)
+struct SubPosition: Identifiable {
+    let id = UUID()
+    let principal: Double      // Amount invested in this sub-position
+    let entryPrice: Double     // Entry price for this sub-position
+    let timestamp: Date        // When this sub-position was opened
+    let coin: String           // Backend coin/market identifier for closing
+    var sizeMultiplier: Double // Current size (1.0 = full, 0.5 = half closed, etc.)
+}
+
 // MARK: - Game State
 class SlotGameState: ObservableObject {
-    @Published var balance: Double = 10000.0
+    @Published var balance: Double = 2000.0 // Default testnet balance
     @Published var betAmount: Double = 10.0
     @Published var isSpinning = false
+    @Published var isClosing = false  // Track when close is in progress
     @Published var spinProgress: SpinProgress = .idle
     @Published var currentTrade: MysteryTrade?
     @Published var currentPNL: Double = 0.0
     @Published var currentPNLPercent: Double = 0.0
     @Published var finalPNL: Double = 0.0 // Locked PNL when closing
-    @Published var positionMultiplier: Double = 1.0 // Tracks current position size (1x, 2x, 3x, etc.)
+    @Published var currentPrincipal: Double = 0.0 // Current principal invested (sum of all sub-positions)
+    @Published var subPositions: [SubPosition] = [] // Track each entry separately
     @Published var realizedPNL: Double = 0.0 // Profit/loss already cashed out via sells
+    
+    // MOCK MODE: Display values directly (no 10x multiplier)
+    // To restore 10x effect for production, multiply by 10
+    var displayPNL: Double { currentPNL }  // Was: currentPNL * 10
+    var displayFinalPNL: Double { finalPNL }  // Was: finalPNL * 10
+    var displayRealizedPNL: Double { realizedPNL }  // Was: realizedPNL * 10
+    var displayPNLPercent: Double { currentPNLPercent }  // Was: currentPNLPercent * 10
+    @Published var realizedPrincipal: Double = 0.0 // Principal already cashed out via sells
     @Published var totalBuys: Int = 1 // Number of buys (initial + doubles)
     @Published var totalBuyAmount: Double = 0.0 // Total $ bought
     @Published var totalSells: Int = 0 // Number of sells
     @Published var totalSellAmount: Double = 0.0 // Total $ sold
-    @Published var entryPrice: Double = 0.0
+    @Published var entryPrice: Double = 0.0 // First entry price (for display)
     @Published var closePrice: Double = 0.0
     @Published var closeTime: Date = Date() // When trade was closed
     @Published var activeTradeId: String? // ID for push notification monitoring
+    @Published var backendPositionId: String? // Backend position ID for closing
+    @Published var tradeError: String? // Error message from backend
+    
+    // Chart markers for buy/sell events
+    @Published var chartMarkers: [ChartMarker] = []
+    @Published var chartTickCount: Int = 0 // Current tick count from chart
+    @Published var finalTickHistory: [CGFloat] = [] // Captured tick history for share card
+    
+    // Backend API manager
+    private var backend: BackendAPIManager { BackendAPIManager.shared }
     
     // Reference to price feed
     private var priceFeed: PriceFeedManager { PriceFeedManager.shared }
@@ -903,16 +1029,30 @@ class SlotGameState: ObservableObject {
         let betAmount: Double
         let timestamp = Date()
         let asset: String
-        let leverage: String
+        let leverage: String  // Leverage stored (e.g., "500x" in mock, "20x" in backend)
         let direction: String
+        var backendPositionId: String? // Store backend position ID
+        
+        // MOCK MODE: Display leverage directly (500x, 750x, 1000x)
+        // BACKEND MODE: Was 10x the real leverage (20x → 200x)
+        var displayLeverage: String {
+            if SlotGameState.useMockMode {
+                return leverage  // Show actual high leverage in mock mode
+            }
+            // Backend mode: multiply by 10 for display
+            let realLev = Int(leverage.replacingOccurrences(of: "x", with: "")) ?? 10
+            return "\(realLev * 10)x"
+        }
     }
     
-    // Get live price from Binance perp feed
+    // Get live price from backend price feed
     func getLivePrice(for asset: String) -> Double {
         let price = priceFeed.getPrice(for: asset)
         // Fallback if price feed not connected yet
         if price == 0 {
-            return getFallbackPrice(for: asset)
+            let fallback = getFallbackPrice(for: asset)
+            print("⚠️ No live price for \(asset), using fallback: $\(fallback)")
+            return fallback
         }
         return price
     }
@@ -927,64 +1067,160 @@ class SlotGameState: ObservableObject {
         }
     }
 
+    // MOCK MODE flag - set to false to use backend API
+    static let useMockMode = true
+    
     func placeBet(userId: String? = nil) {
         guard !isSpinning && balance >= betAmount && !hasActiveTrade else { return }
 
         // Store userId for liquidation callbacks
         currentUserId = userId
         
-        balance -= betAmount
         isSpinning = true
         spinProgress = .spinning
         finalPNL = 0
+        tradeError = nil
         
         // Initialize position tracking
-        positionMultiplier = 1.0
+        currentPrincipal = betAmount  // Start with initial bet as principal
+        subPositions = []  // Will add first sub-position after we get entry price
         totalBuys = 1
         totalBuyAmount = betAmount
         totalSells = 0
         totalSellAmount = 0.0
         realizedPNL = 0.0
+        realizedPrincipal = 0.0
+        
+        // Deduct balance immediately
+        balance -= betAmount
         
         // Haptic: Spin start
         HapticManager.shared.spinStart()
-        
-        // Only use assets with live price feeds (BTC, ETH, SOL)
-        let assets = priceFeed.availableAssets // ["BTC", "ETH", "SOL"]
-        let leverages = ["500x", "600x", "700x", "800x", "900x", "1000x"]
-        let directions = ["LONG", "SHORT"]
-        
-        // Get random asset and its LIVE price from Binance Perps
-        let selectedAsset = assets.randomElement() ?? "BTC"
-        entryPrice = getLivePrice(for: selectedAsset)
-        
-        currentTrade = MysteryTrade(
-            betAmount: betAmount,
-            asset: selectedAsset,
-            leverage: leverages.randomElement() ?? "10x",
-            direction: directions.randomElement() ?? "LONG"
-        )
 
         Task { @MainActor in
+            // ========== MOCK MODE: Generate random trade locally ==========
+            if SlotGameState.useMockMode {
+                // Random asset from available
+                let assets = ["ETH", "BTC", "SOL"]
+                let randomAsset = assets.randomElement() ?? "ETH"
+                
+                // High leverage for exciting gameplay (500x-1000x simulated)
+                let leverages = [500, 750, 1000]
+                let randomLeverage = leverages.randomElement() ?? 500
+                
+                // Random direction
+                let directions = ["LONG", "SHORT"]
+                let randomDirection = directions.randomElement() ?? "LONG"
+                
+                // Get current price from Binance feed
+                let currentPrice = self.getLivePrice(for: randomAsset)
+                
+                self.entryPrice = currentPrice
+                self.backendPositionId = "\(randomAsset)-MOCK-\(UUID().uuidString.prefix(8))"
+                
+                var mysteryTrade = MysteryTrade(
+                    betAmount: self.betAmount,
+                    asset: randomAsset,
+                    leverage: "\(randomLeverage)x",
+                    direction: randomDirection
+                )
+                mysteryTrade.backendPositionId = self.backendPositionId
+                self.currentTrade = mysteryTrade
+                
+                // Create first sub-position
+                let firstPosition = SubPosition(
+                    principal: self.betAmount,
+                    entryPrice: currentPrice,
+                    timestamp: Date(),
+                    coin: randomAsset,
+                    sizeMultiplier: 1.0
+                )
+                self.subPositions = [firstPosition]
+                self.currentPrincipal = self.betAmount
+                self.totalBuyAmount = self.betAmount
+                
+                // Add initial buy marker
+                self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
+                
+                print("🎰 MOCK SPIN: \(randomDirection) \(randomAsset) @ $\(String(format: "%.2f", currentPrice)) with \(randomLeverage)x leverage")
+            }
+            // ========== BACKEND MODE (commented out for mock) ==========
+            else {
+                // Call backend to open random trade (SPIN)
+                do {
+                    // Send collateral (betAmount) to backend
+                    let response = try await backend.spin(collateral: self.betAmount)
+                    
+                    // Handle both new (position) and legacy (trade) response formats
+                    let tradeData = response.tradeOrPosition
+                    if response.success, let trade = tradeData {
+                        // Update with real backend data
+                        // Market comes as "ETH-PERP" or "ETH", extract just "ETH"
+                        let asset = trade.market.replacingOccurrences(of: "-PERP", with: "")
+                        self.entryPrice = trade.price
+                        // Use positionId if available, otherwise use asset name
+                        self.backendPositionId = response.position?.positionId ?? asset
+                        
+                        // Create trade with backend values
+                        let leverageInt = Int(trade.userLeverage.rounded())
+                        var mysteryTrade = MysteryTrade(
+                            betAmount: self.betAmount,
+                            asset: asset,
+                            leverage: "\(leverageInt)x",
+                            direction: trade.direction
+                        )
+                        mysteryTrade.backendPositionId = response.position?.positionId ?? asset
+                        self.currentTrade = mysteryTrade
+                        
+                        // Create first sub-position with backend data
+                        let firstPosition = SubPosition(
+                            principal: self.betAmount,
+                            entryPrice: trade.price,
+                            timestamp: Date(),
+                            coin: asset,
+                            sizeMultiplier: 1.0
+                        )
+                        self.subPositions = [firstPosition]
+                        self.currentPrincipal = self.betAmount
+                        self.totalBuyAmount = self.betAmount
+                        
+                        // Add initial buy marker
+                        self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
+                        
+                        print("✅ Backend SPIN: \(trade.direction) \(asset) @ $\(trade.price) with \(leverageInt)x leverage")
+                        
+                    } else {
+                        throw BackendError.validationError(response.error ?? "Spin failed")
+                    }
+                    
+                } catch {
+                    print("❌ Backend trade failed: \(error.localizedDescription)")
+                    self.tradeError = error.localizedDescription
+                    self.isSpinning = false
+                    self.spinProgress = .idle
+                    self.balance += self.betAmount // Refund on failure
+                    HapticManager.shared.positionClosed()
+                    return
+                }
+            }
+            
+            // Animation sequence
             try? await Task.sleep(for: .milliseconds(600))
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                 self.spinProgress = .assetLocked
             }
-            // Haptic: First slot locks
             HapticManager.shared.slotLock()
             
             try? await Task.sleep(for: .milliseconds(450))
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                 self.spinProgress = .leverageLocked
             }
-            // Haptic: Second slot locks
             HapticManager.shared.slotLock()
             
             try? await Task.sleep(for: .milliseconds(450))
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                 self.spinProgress = .directionLocked
             }
-            // Haptic: Third slot locks
             HapticManager.shared.slotLock()
             
             try? await Task.sleep(for: .milliseconds(350))
@@ -992,72 +1228,42 @@ class SlotGameState: ObservableObject {
                 self.spinProgress = .complete
                 self.isSpinning = false
             }
-            // Haptic: Trade complete
             HapticManager.shared.tradeComplete()
             
-            // Create active trade for push notifications (this sets activeTradeId)
-            await createActiveTradeForNotifications()
+            // Create active trade for push notifications
+            await self.createActiveTradeForNotifications()
             
             // Start Live Activity
-            if let trade = self.currentTrade, let tradeId = self.activeTradeId {
-                if #available(iOS 16.1, *) {
-                    LiveActivityManager.shared.startLiveActivity(
-                        tradeId: tradeId,
-                        asset: trade.asset,
-                        direction: trade.direction,
-                        leverage: trade.leverage,
-                        betAmount: trade.betAmount,
-                        entryPrice: self.entryPrice
-                    )
-                }
+            if let trade = self.currentTrade, let tradeId = self.activeTradeId ?? self.backendPositionId {
+                LiveActivityManager.shared.startLiveActivity(
+                    tradeId: tradeId,
+                    asset: trade.asset,
+                    direction: trade.direction,
+                    leverage: trade.leverage,
+                    betAmount: trade.betAmount,
+                    entryPrice: self.entryPrice
+                )
             }
             
             self.startPNLUpdates()
         }
     }
     
-    // MARK: - Push Notifications
+    // MARK: - Push Notifications (placeholder - not using Supabase)
     private func createActiveTradeForNotifications() async {
-        guard let trade = currentTrade,
-              let userId = currentUserId,
-              let deviceToken = NotificationManager.shared.deviceToken ?? NotificationManager.shared.getStoredDeviceToken() else {
-            print("⚠️ Cannot create active trade: missing trade, userId, or device token")
-            return
-        }
-        
-        let tradeId = UUID().uuidString
-        self.activeTradeId = tradeId
-        let leverageInt = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
-        
-        do {
-            try await SupabaseManager.shared.createActiveTrade(
-                tradeId: tradeId,
-                userId: userId,
-                deviceToken: deviceToken,
-                asset: trade.asset,
-                direction: trade.direction,
-                leverage: leverageInt,
-                entryPrice: entryPrice,
-                betAmount: trade.betAmount,
-                positionMultiplier: positionMultiplier
-            )
-        } catch {
-            print("❌ Failed to create active trade: \(error.localizedDescription)")
-        }
+        // Push notifications disabled - backend handles this
+        guard let trade = currentTrade else { return }
+        self.activeTradeId = trade.backendPositionId ?? UUID().uuidString
     }
     
     private func closeActiveTradeForNotifications() async {
-        guard let tradeId = self.activeTradeId else { return }
-        
-        do {
-            try await SupabaseManager.shared.closeActiveTrade(tradeId: tradeId)
-            self.activeTradeId = nil
-        } catch {
-            print("❌ Failed to close active trade: \(error.localizedDescription)")
-        }
+        // Push notifications disabled - backend handles this
+        self.activeTradeId = nil
     }
     
     private var pnlUpdateTask: Task<Void, Never>?
+    
+    private var lastPriceLogTime: Date = Date.distantPast
     
     private func startPNLUpdates() {
         pnlUpdateTask?.cancel()
@@ -1067,25 +1273,38 @@ class SlotGameState: ObservableObject {
                 await MainActor.run {
                     guard self.hasActiveTrade, let trade = self.currentTrade else { return }
                     
-                    // Get LIVE price from Binance Perps WebSocket
+                    // Get LIVE price from backend WebSocket
                     let currentPrice = self.getLivePrice(for: trade.asset)
-                    let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
+                    // IMPORTANT: Use REAL leverage for calculations (not display leverage)
+                    let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
+                    let isLong = trade.direction == "LONG"
                     
-                    // Calculate real PNL based on price movement
-                    let priceChange = (currentPrice - self.entryPrice) / self.entryPrice
+                    // Calculate PNL for each sub-position separately, then sum
+                    var totalPNL: Double = 0
+                    var totalActivePrincipal: Double = 0
                     
-                    // Apply position multiplier (1x normal, 2x if doubled)
-                    let effectiveBet = trade.betAmount * self.positionMultiplier
-                    
-                    if trade.direction == "LONG" {
-                        // Long: profit when price goes up
-                        self.currentPNL = priceChange * leverage * effectiveBet
-                    } else {
-                        // Short: profit when price goes down
-                        self.currentPNL = -priceChange * leverage * effectiveBet
+                    for subPos in self.subPositions {
+                        let activePrincipal = subPos.principal * subPos.sizeMultiplier
+                        if activePrincipal > 0 {
+                            let priceChange = (currentPrice - subPos.entryPrice) / subPos.entryPrice
+                            // Use REAL leverage for calculation
+                            let subPNL = isLong ? priceChange * realLeverage * activePrincipal : -priceChange * realLeverage * activePrincipal
+                            totalPNL += subPNL
+                            totalActivePrincipal += activePrincipal
+                        }
                     }
                     
-                    self.currentPNLPercent = (self.currentPNL / trade.betAmount) * 100
+                    self.currentPNL = totalPNL
+                    self.currentPrincipal = totalActivePrincipal
+                    
+                    // Percent is relative to total principal invested
+                    self.currentPNLPercent = totalActivePrincipal > 0 ? (totalPNL / totalActivePrincipal) * 100 : 0
+                    
+                    // Log price every 2 seconds for debugging
+                    if Date().timeIntervalSince(self.lastPriceLogTime) >= 2.0 {
+                        self.lastPriceLogTime = Date()
+                        print("📊 \(trade.asset): \(Int(realLeverage))x | Current $\(String(format: "%.2f", currentPrice)) | Principal: $\(String(format: "%.2f", totalActivePrincipal)) | PNL: $\(String(format: "%.2f", totalPNL))")
+                    }
                     
                     // Update Live Activity
                     self.updateLiveActivity(
@@ -1093,8 +1312,8 @@ class SlotGameState: ObservableObject {
                         elapsedTime: Date().timeIntervalSince(trade.timestamp)
                     )
                     
-                    // Check for liquidation (100% loss)
-                    if self.currentPNL <= -trade.betAmount {
+                    // Check for liquidation (100% loss of principal)
+                    if self.currentPNL <= -self.currentPrincipal {
                         self.liquidate()
                     }
                 }
@@ -1106,39 +1325,110 @@ class SlotGameState: ObservableObject {
     private func updateLiveActivity(currentPrice: Double, elapsedTime: TimeInterval) {
         guard let trade = currentTrade else { return }
         
-        if #available(iOS 16.1, *) {
-            LiveActivityManager.shared.updateLiveActivity(
-                pnl: currentPNL,
-                pnlPercent: currentPNLPercent,
-                currentPrice: currentPrice,
-                entryPrice: entryPrice,
-                elapsedTime: elapsedTime
-            )
-        }
+        LiveActivityManager.shared.updateLiveActivity(
+            pnl: currentPNL,
+            pnlPercent: currentPNLPercent,
+            currentPrice: currentPrice,
+            entryPrice: entryPrice,
+            elapsedTime: elapsedTime
+        )
     }
     
     func closePosition(userId: String? = nil) {
-        guard let trade = currentTrade else { return }
-        pnlUpdateTask?.cancel()
+        guard let trade = currentTrade, !isClosing else { return }
         
-        // Lock in the final PNL - no more changes
-        finalPNL = currentPNL
-        
-        // Get the LIVE close price from Binance
-        closePrice = getLivePrice(for: trade.asset)
-        
-        // Record close time for duration calculation
-        closeTime = Date()
-        
-        // Calculate effective bet (accounting for double down)
-        let effectiveBet = trade.betAmount * positionMultiplier
-        
-        spinProgress = .revealing
+        // Set closing state - chart stays live, PNL keeps updating
+        isClosing = true
         
         // Haptic: Position closing
         HapticManager.shared.positionClosed()
         
         Task { @MainActor in
+            // ========== MOCK MODE: Close locally ==========
+            if SlotGameState.useMockMode {
+                // Get current price for close
+                self.closePrice = self.getLivePrice(for: trade.asset)
+                
+                // Calculate final PNL and update balance (principal + PNL)
+                self.finalPNL = self.currentPNL
+                let totalPNL = self.finalPNL + self.realizedPNL
+                self.balance += self.currentPrincipal + self.finalPNL
+                
+                print("🎰 MOCK CLOSE: \(trade.asset) @ $\(String(format: "%.2f", self.closePrice)) | PNL: $\(String(format: "%.2f", self.finalPNL))")
+                
+                // Record trade to Supabase
+                if let userId = self.currentUserId {
+                    let leverage = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
+                    do {
+                        try await SupabaseManager.shared.recordTrade(
+                            userId: userId,
+                            asset: trade.asset,
+                            direction: trade.direction,
+                            leverage: leverage,
+                            entryPrice: self.entryPrice,
+                            exitPrice: self.closePrice,
+                            betAmount: self.totalBuyAmount,
+                            pnl: totalPNL,
+                            newBalance: self.balance
+                        )
+                        print("✅ Trade recorded to Supabase")
+                    } catch {
+                        print("⚠️ Failed to record trade to Supabase: \(error.localizedDescription)")
+                    }
+                }
+            }
+            // ========== BACKEND MODE ==========
+            else {
+                // Close position on backend if we have a coin (position ID)
+                let coin = self.backendPositionId ?? trade.backendPositionId
+                print("🔄 Attempting to close position - coin: \(coin ?? "nil")")
+                
+                if let coin = coin {
+                    do {
+                        print("📤 Calling backend.closePosition(positionId: \"\(coin)\")")
+                        let response = try await self.backend.closePosition(positionId: coin)
+                        
+                        if response.success {
+                            if let closedPosition = response.closedPosition {
+                                self.closePrice = closedPosition.closePrice ?? self.getLivePrice(for: trade.asset)
+                                print("✅ Backend position closed: \(coin) @ $\(closedPosition.closePrice ?? 0)")
+                            } else if let data = response.data {
+                                self.closePrice = data.price
+                                print("✅ Backend position closed: \(coin) @ $\(data.price)")
+                            } else {
+                                self.closePrice = self.getLivePrice(for: trade.asset)
+                            }
+                        } else {
+                            print("⚠️ Backend close returned: \(response.error ?? response.message ?? "Unknown error")")
+                            self.closePrice = self.getLivePrice(for: trade.asset)
+                        }
+                        
+                        if let positions = try? await self.backend.fetchPositions() {
+                            self.balance = positions.accountNav
+                            print("💰 Updated balance from backend: $\(positions.accountNav)")
+                        }
+                        
+                    } catch {
+                        print("❌ Backend close failed: \(error.localizedDescription)")
+                        self.closePrice = self.getLivePrice(for: trade.asset)
+                        self.balance += self.currentPrincipal + self.finalPNL
+                    }
+                } else {
+                    self.closePrice = self.getLivePrice(for: trade.asset)
+                    self.balance += self.currentPrincipal + self.finalPNL
+                }
+            }
+            
+            // Stop PNL updates and lock final PNL
+            self.pnlUpdateTask?.cancel()
+            if !SlotGameState.useMockMode {
+                self.finalPNL = self.currentPNL  // Lock at current live PNL (already set in mock mode)
+            }
+            self.closeTime = Date()
+            
+            // NOW transition to recap with staggered reveal
+            self.spinProgress = .revealing
+            
             // Progressive reveal of slots
             try? await Task.sleep(for: .milliseconds(400))
             withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
@@ -1161,40 +1451,11 @@ class SlotGameState: ObservableObject {
             // Haptic: Reveal complete
             HapticManager.shared.revealComplete()
             
-            // Update balance immediately (user won/lost)
-            self.balance += effectiveBet + self.finalPNL
-            
-            // Total PNL = final unrealized + all realized from sells during trade
-            let totalTradePNL = self.finalPNL + self.realizedPNL
-            
             // Close active trade for push notifications
             await self.closeActiveTradeForNotifications()
             
             // End Live Activity
-            if #available(iOS 16.1, *) {
-                LiveActivityManager.shared.endLiveActivity(finalPNL: self.finalPNL)
-            }
-            
-            // Record trade to Supabase for leaderboard
-            if let userId = userId {
-                let leverageValue = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
-                
-                do {
-                    try await SupabaseManager.shared.recordTrade(
-                        userId: userId,
-                        asset: trade.asset,
-                        direction: trade.direction,
-                        leverage: leverageValue,
-                        entryPrice: self.entryPrice,
-                        exitPrice: self.closePrice,
-                        betAmount: self.totalBuyAmount, // Total amount bought during trade
-                        pnl: totalTradePNL, // Total realized PNL (from sells + final close)
-                        newBalance: self.balance
-                    )
-                } catch {
-                    print("Failed to record trade to Supabase: \(error)")
-                }
-            }
+            LiveActivityManager.shared.endLiveActivity(finalPNL: self.finalPNL)
             
             // Stay on recap screen - user will click "Spin Again" to continue
         }
@@ -1202,75 +1463,1028 @@ class SlotGameState: ObservableObject {
     
     func resetForNewSpin() {
         // End any active Live Activity
-        if #available(iOS 16.1, *) {
-            LiveActivityManager.shared.endLiveActivity()
-        }
+        LiveActivityManager.shared.endLiveActivity()
         
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
             currentTrade = nil
             currentPNL = 0.0
             currentPNLPercent = 0.0
             finalPNL = 0.0
+            currentPrincipal = 0.0
+            subPositions = []
+            chartMarkers = []
+            chartTickCount = 0
+            finalTickHistory = []
             realizedPNL = 0.0
+            realizedPrincipal = 0.0
+            isClosing = false
             spinProgress = .idle
-            positionMultiplier = 1.0
             totalBuys = 1
             totalBuyAmount = 0.0
             totalSells = 0
             totalSellAmount = 0.0
             activeTradeId = nil
+            backendPositionId = nil
+            tradeError = nil
         }
     }
     
     func doubleDown() {
         guard let trade = currentTrade, balance >= trade.betAmount else { return }
         
-        // Deduct additional bet from balance
-        balance -= trade.betAmount
+        // Extract leverage as Int
+        let leverage = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
         
-        // Increase position size
-        positionMultiplier += 1.0
-        
-        // Track buys
-        totalBuys += 1
-        totalBuyAmount += trade.betAmount
-        
-        // Haptic feedback
+        // Haptic feedback immediately
         HapticManager.shared.spinStart()
+        
+        // ========== MOCK MODE: Add position locally ==========
+        if SlotGameState.useMockMode {
+            let currentPrice = getLivePrice(for: trade.asset)
+            let principalAdded = trade.betAmount
+            
+            // Deduct from balance
+            balance -= principalAdded
+            
+            // Create a NEW sub-position at current price
+            let newPosition = SubPosition(
+                principal: principalAdded,
+                entryPrice: currentPrice,
+                timestamp: Date(),
+                coin: trade.asset,
+                sizeMultiplier: 1.0
+            )
+            subPositions.append(newPosition)
+            
+            // Add chart marker for buy
+            let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.5, 1))))
+            let marker = ChartMarker(
+                type: .buy,
+                tickIndex: chartTickCount,
+                pnlValue: normalizedPNL
+            )
+            chartMarkers.append(marker)
+            
+            // Update totals
+            currentPrincipal += principalAdded
+            totalBuys += 1
+            totalBuyAmount += principalAdded
+            
+            print("🎰 MOCK DOUBLE: +$\(String(format: "%.0f", principalAdded)) @ $\(String(format: "%.2f", currentPrice)), Total positions: \(subPositions.count)")
+            return
+        }
+        
+        // ========== BACKEND MODE ==========
+        Task { @MainActor in
+            do {
+                // Calculate position size from collateral, leverage, and current price
+                let currentPrice = self.getLivePrice(for: trade.asset)
+                let notional = trade.betAmount * Double(leverage)
+                let size = notional / currentPrice
+                
+                let response = try await backend.openTrade(
+                    market: trade.asset,
+                    side: trade.direction,
+                    leverage: leverage,
+                    size: size
+                )
+                
+                let tradeData = response.tradeOrPosition
+                if response.success, let newTrade = tradeData {
+                    let entryPriceForNew = newTrade.price
+                    let coin = newTrade.market.replacingOccurrences(of: "-PERP", with: "")
+                    let principalAdded = trade.betAmount
+                    
+                    let newPosition = SubPosition(
+                        principal: principalAdded,
+                        entryPrice: entryPriceForNew,
+                        timestamp: Date(),
+                        coin: coin,
+                        sizeMultiplier: 1.0
+                    )
+                    self.subPositions.append(newPosition)
+                    
+                    let normalizedPNL = CGFloat(max(-1, min(1, self.currentPNL / max(self.currentPrincipal * 0.5, 1))))
+                    let marker = ChartMarker(
+                        type: .buy,
+                        tickIndex: self.chartTickCount,
+                        pnlValue: normalizedPNL
+                    )
+                    self.chartMarkers.append(marker)
+                    
+                    self.currentPrincipal += principalAdded
+                    self.totalBuys += 1
+                    self.totalBuyAmount += principalAdded
+                    
+                    if let positions = try? await self.backend.fetchPositions() {
+                        self.balance = positions.accountNav
+                    }
+                    
+                    print("📈 Double: +$\(String(format: "%.0f", newTrade.isolatedCollateral)) @ $\(String(format: "%.2f", entryPriceForNew)), Total positions: \(self.subPositions.count)")
+                    
+                } else {
+                    print("❌ Double failed: \(response.error ?? "Unknown error")")
+                    HapticManager.shared.positionClosed()
+                }
+                
+            } catch {
+                print("❌ Double backend error: \(error.localizedDescription)")
+                HapticManager.shared.positionClosed()
+            }
+        }
     }
     
     func sellHalf() -> Double {
-        guard positionMultiplier > 1.0, let trade = currentTrade else { return 0 }
+        // Must have at least 2 sub-positions (original + at least 1 double)
+        guard let trade = currentTrade, subPositions.count > 1 else { return 0 }
         
-        // Calculate value of one position unit
-        let unitPNL = currentPNL / positionMultiplier
-        let unitBet = trade.betAmount
-        let cashOutAmount = unitBet + unitPNL
+        // Get the last sub-position (most recent Double)
+        guard let lastPosition = subPositions.last else { return 0 }
         
-        // Add one unit value back to balance
-        balance += cashOutAmount
-        
-        // Track realized PNL (the profit/loss portion, not the principal)
-        realizedPNL += unitPNL
-        
-        // Track sells
-        totalSells += 1
-        totalSellAmount += cashOutAmount
-        
-        // Reduce position size by 1
-        positionMultiplier -= 1.0
-        
-        // Adjust current PNL to reflect remaining position
-        currentPNL -= unitPNL
-        
-        // Haptic feedback
+        // Haptic feedback immediately
         HapticManager.shared.positionClosed()
         
-        return cashOutAmount
+        // Add chart marker for sell
+        let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.5, 1))))
+        let marker = ChartMarker(
+            type: .sell,
+            tickIndex: chartTickCount,
+            pnlValue: normalizedPNL
+        )
+        chartMarkers.append(marker)
+        
+        // Calculate the PNL for this specific sub-position
+        let positionPrincipal = lastPosition.principal * lastPosition.sizeMultiplier
+        
+        // ========== MOCK MODE: Close position locally ==========
+        if SlotGameState.useMockMode {
+            let currentPrice = getLivePrice(for: trade.asset)
+            let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
+            let priceChange = (currentPrice - lastPosition.entryPrice) / lastPosition.entryPrice
+            let isLong = trade.direction == "LONG"
+            let positionPNL = isLong ? priceChange * leverage * positionPrincipal : -priceChange * leverage * positionPrincipal
+            
+            let cashOutAmount = positionPrincipal + positionPNL
+            
+            // Remove this sub-position
+            subPositions.removeLast()
+            
+            // Update current principal (reduce by closed position's principal)
+            currentPrincipal -= positionPrincipal
+            
+            // Track realized amounts
+            realizedPNL += positionPNL
+            realizedPrincipal += positionPrincipal
+            
+            // Track sells
+            totalSells += 1
+            totalSellAmount += cashOutAmount
+            
+            // Add cash out to balance
+            balance += cashOutAmount
+            
+            print("🎰 MOCK SELL 50%: $\(String(format: "%.2f", cashOutAmount)) (Principal: $\(String(format: "%.2f", positionPrincipal)), PNL: $\(String(format: "%.2f", positionPNL)))")
+            
+            return cashOutAmount
+        }
+        
+        // ========== BACKEND MODE ==========
+        let estimatedCashOut = positionPrincipal
+        
+        Task { @MainActor in
+            do {
+                let response = try await backend.closePosition(positionId: lastPosition.coin)
+                
+                if response.success {
+                    let closePrice: Double
+                    if let closedPosition = response.closedPosition {
+                        closePrice = closedPosition.closePrice ?? lastPosition.entryPrice
+                    } else if let closeData = response.data {
+                        closePrice = closeData.price
+                    } else {
+                        closePrice = lastPosition.entryPrice
+                    }
+                    
+                    let leverage = Double(currentTrade?.leverage.replacingOccurrences(of: "x", with: "") ?? "10") ?? 10
+                    let priceChange = (closePrice - lastPosition.entryPrice) / lastPosition.entryPrice
+                    let isLong = currentTrade?.direction == "LONG"
+                    let positionPNL = isLong ? priceChange * leverage * positionPrincipal : -priceChange * leverage * positionPrincipal
+                    
+                    let cashOutAmount = positionPrincipal + positionPNL
+                    
+                    self.subPositions.removeLast()
+                    self.currentPrincipal -= positionPrincipal
+                    self.realizedPNL += positionPNL
+                    self.realizedPrincipal += positionPrincipal
+                    self.totalSells += 1
+                    self.totalSellAmount += cashOutAmount
+                    
+                    if let positions = try? await self.backend.fetchPositions() {
+                        self.balance = positions.accountNav
+                    }
+                    
+                    print("📉 Closed Double: $\(String(format: "%.2f", cashOutAmount)) (Principal: $\(String(format: "%.2f", positionPrincipal)), PNL: $\(String(format: "%.2f", positionPNL)))")
+                    
+                } else {
+                    print("❌ Close failed: \(response.error ?? response.message ?? "Unknown error")")
+                }
+                
+            } catch {
+                print("❌ Close backend error: \(error.localizedDescription)")
+            }
+        }
+        
+        return estimatedCashOut
     }
     
     func liquidate() { closePosition(userId: currentUserId) }
     
     // Store user ID for liquidation callbacks
     var currentUserId: String?
+}
+
+// MARK: - Share Card Rendering
+struct ShareCardRenderer {
+    static func generateShareImage(
+        trade: SlotGameState.MysteryTrade,
+        totalPNL: Double,
+        finalPNL: Double,
+        realizedPNL: Double,
+        entryPrice: Double,
+        closePrice: Double,
+        closeTime: Date,
+        betAmount: Double,
+        totalBuys: Int,
+        totalBuyAmount: Double,
+        totalSells: Int,
+        totalSellAmount: Double,
+        tradeDuration: TimeInterval,
+        profile: UserProfile?,
+        tickHistory: [CGFloat],
+        chartMarkers: [ChartMarker]
+    ) async -> UIImage? {
+        let profileImage = await loadProfileImage(urlString: profile?.profileImageUrl)
+        
+        let view = ShareTradeCard(
+            trade: trade,
+            totalPNL: totalPNL,
+            finalPNL: finalPNL,
+            realizedPNL: realizedPNL,
+            entryPrice: entryPrice,
+            closePrice: closePrice,
+            closeTime: closeTime,
+            betAmount: betAmount,
+            totalBuys: totalBuys,
+            totalBuyAmount: totalBuyAmount,
+            totalSells: totalSells,
+            totalSellAmount: totalSellAmount,
+            tradeDuration: tradeDuration,
+            profile: profile,
+            profileImage: profileImage,
+            tickHistory: tickHistory,
+            chartMarkers: chartMarkers
+        )
+        
+        return await render(view: view, size: CGSize(width: 1200, height: 1200))
+    }
+    
+    @MainActor
+    private static func render<V: View>(view: V, size: CGSize) -> UIImage? {
+        let controller = UIHostingController(rootView: view)
+        controller.view.frame = CGRect(origin: .zero, size: size)
+        controller.view.backgroundColor = .clear
+        
+        // Add to window hierarchy temporarily so images load properly
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        
+        if let window = window {
+            controller.view.alpha = 0 // Hide it
+            window.addSubview(controller.view)
+            controller.view.layoutIfNeeded()
+            
+            // Force layout and image loading
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+            
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { _ in
+                controller.view.alpha = 1 // Show for rendering
+                controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+            }
+            
+            controller.view.removeFromSuperview()
+            return image
+        }
+        
+        // Fallback if no window available
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+        }
+    }
+    
+    private static func loadProfileImage(urlString: String?) async -> UIImage? {
+        guard
+            let urlString = urlString,
+            let url = URL(string: urlString)
+        else { return nil }
+        
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return UIImage(data: data)
+        } catch {
+            return nil
+        }
+    }
+    
+    // MARK: - Formatting Helpers
+    static func formatPrice(_ price: Double) -> String {
+        if price < 0.0001 {
+            return String(format: "$%.8f", price)
+        } else if price < 0.01 {
+            return String(format: "$%.6f", price)
+        } else if price < 1 {
+            return String(format: "$%.4f", price)
+        } else {
+            return String(format: "$%.2f", price)
+        }
+    }
+    
+    static func formatCurrency(_ value: Double) -> String {
+        let sign = value >= 0 ? "+" : "-"
+        return "\(sign)$\(String(format: "%.2f", abs(value)))"
+    }
+    
+    static func formatPercent(_ value: Double) -> String {
+        let sign = value >= 0 ? "+" : "-"
+        return "\(sign)\(String(format: "%.1f", abs(value)))%"
+    }
+    
+    static func formatDuration(_ duration: TimeInterval) -> String {
+        let minutes = Int(duration) / 60
+        let seconds = Int(duration) % 60
+        let tenths = Int((duration.truncatingRemainder(dividingBy: 1)) * 10)
+        if minutes > 0 {
+            return String(format: "%dm %ds", minutes, seconds)
+        } else {
+            return String(format: "%d.%ds", seconds, tenths)
+        }
+    }
+}
+
+// MARK: - Share Card View
+struct ShareTradeCard: View {
+    let trade: SlotGameState.MysteryTrade
+    let totalPNL: Double
+    let finalPNL: Double
+    let realizedPNL: Double
+    let entryPrice: Double
+    let closePrice: Double
+    let closeTime: Date
+    let betAmount: Double
+    let totalBuys: Int
+    let totalBuyAmount: Double
+    let totalSells: Int
+    let totalSellAmount: Double
+    let tradeDuration: TimeInterval
+    let profile: UserProfile?
+    let profileImage: UIImage?
+    let tickHistory: [CGFloat]
+    let chartMarkers: [ChartMarker]
+    
+    private var isProfit: Bool { totalPNL >= 0 }
+    private var accent: Color { isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) }
+    private var percent: Double { (totalPNL / betAmount) * 100 }
+    private var username: String {
+        if let name = profile?.username, !name.isEmpty { return name }
+        if let wallet = profile?.walletAddress {
+            return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+        }
+        return "Hit Trader"
+    }
+    
+    var body: some View {
+        ZStack {
+            // Background image
+            Image("pnlbg")
+                .resizable()
+                .scaledToFill()
+                .frame(width: 1200, height: 1200)
+                .clipped()
+            
+            // Dark overlay for readability
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.7),
+                    Color.black.opacity(0.4),
+                    Color.black.opacity(0.6)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            
+            // Accent color glow overlay
+            RadialGradient(
+                colors: [
+                    accent.opacity(0.15),
+                    Color.clear
+                ],
+                center: .center,
+                startRadius: 100,
+                endRadius: 600
+            )
+            
+            VStack(spacing: 0) {
+                // Header
+                headerSection
+                    .padding(.top, 40)
+                    .padding(.horizontal, 48)
+                
+                Spacer()
+                
+                // Main PNL Display - HUGE and exciting
+                pnlSection
+                    .padding(.horizontal, 48)
+                
+                Spacer()
+                
+                // Chart with markers
+                chartSection
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 32)
+                
+                // Trade info chips
+                tradeChips
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 32)
+                
+                // Footer with branding
+                footerSection
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 40)
+            }
+        }
+        .frame(width: 1200, height: 1200)
+    }
+    
+    // MARK: - Header
+    private var headerSection: some View {
+        HStack {
+            Image("logo1")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(height: 48)
+            
+            Spacer()
+            
+            // Live trade badge
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 12, height: 12)
+                    .shadow(color: accent, radius: 8)
+                
+                Text("TRADE COMPLETE")
+                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .tracking(2)
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 14)
+            .background(
+                Capsule()
+                    .fill(Color.white.opacity(0.08))
+                    .overlay(
+                        Capsule()
+                            .stroke(accent.opacity(0.3), lineWidth: 2)
+                    )
+            )
+        }
+    }
+    
+    // MARK: - PNL Section (HUGE and exciting)
+    private var pnlSection: some View {
+        VStack(spacing: 16) {
+            // Result label with emoji
+            HStack(spacing: 16) {
+                Text(isProfit ? "🚀" : "📉")
+                    .font(.system(size: 64))
+                
+                Text(isProfit ? "PROFIT" : "LOSS")
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .tracking(4)
+                    .foregroundColor(accent)
+            }
+            
+            // MASSIVE PNL amount
+            Text(ShareCardRenderer.formatCurrency(totalPNL))
+                .font(.system(size: 140, weight: .black, design: .rounded))
+                .foregroundColor(.white)
+                .shadow(color: accent.opacity(0.8), radius: 30, x: 0, y: 10)
+                .shadow(color: accent.opacity(0.5), radius: 60, x: 0, y: 20)
+            
+            // Percentage with arrow
+            HStack(spacing: 12) {
+                Image(systemName: isProfit ? "arrow.up.right.circle.fill" : "arrow.down.right.circle.fill")
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundColor(accent)
+                
+                Text(ShareCardRenderer.formatPercent(percent))
+                    .font(.system(size: 48, weight: .black, design: .rounded))
+                    .foregroundColor(accent)
+            }
+            .padding(.horizontal, 32)
+            .padding(.vertical, 16)
+            .background(
+                Capsule()
+                    .fill(accent.opacity(0.15))
+                    .overlay(
+                        Capsule()
+                            .stroke(accent.opacity(0.4), lineWidth: 2)
+                    )
+            )
+        }
+    }
+    
+    // MARK: - Chart Section
+    private var chartSection: some View {
+        ZStack {
+            // Chart background
+            RoundedRectangle(cornerRadius: 24)
+                .fill(Color.black.opacity(0.4))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24)
+                        .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                )
+            
+            // Chart content
+            GeometryReader { geo in
+                let width = geo.size.width - 48
+                let height = geo.size.height - 48
+                
+                ZStack {
+                    // Grid lines
+                    shareChartGrid(width: width, height: height)
+                    
+                    // Entry line (zero line)
+                    shareEntryLine(width: width, height: height)
+                    
+                    // Chart line with fill
+                    if tickHistory.count > 1 {
+                        shareChartLine(width: width, height: height)
+                    }
+                    
+                    // Buy/Sell markers
+                    shareMarkers(width: width, height: height)
+                }
+                .offset(x: 24, y: 24)
+            }
+        }
+        .frame(height: 280)
+    }
+    
+    // MARK: - Chart Grid
+    private func shareChartGrid(width: CGFloat, height: CGFloat) -> some View {
+        Canvas { context, size in
+            // Horizontal lines
+            for i in 0..<5 {
+                let y = height * CGFloat(i) / 4
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: y))
+                path.addLine(to: CGPoint(x: width, y: y))
+                context.stroke(path, with: .color(.white.opacity(0.06)), lineWidth: 1)
+            }
+            
+            // Vertical lines
+            for i in 0..<8 {
+                let x = width * CGFloat(i) / 7
+                var path = Path()
+                path.move(to: CGPoint(x: x, y: 0))
+                path.addLine(to: CGPoint(x: x, y: height))
+                context.stroke(path, with: .color(.white.opacity(0.04)), lineWidth: 1)
+            }
+        }
+        .frame(width: width, height: height)
+    }
+    
+    // MARK: - Entry Line
+    private func shareEntryLine(width: CGFloat, height: CGFloat) -> some View {
+        ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: height / 2))
+                path.addLine(to: CGPoint(x: width, y: height / 2))
+            }
+            .stroke(Color.white.opacity(0.2), style: StrokeStyle(lineWidth: 2, dash: [8, 8]))
+            .frame(width: width, height: height)
+            
+            Text("ENTRY")
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(.white.opacity(0.4))
+                .position(x: 40, y: height / 2 - 14)
+                .frame(width: width, height: height)
+        }
+    }
+    
+    // MARK: - Chart Line
+    private func shareChartLine(width: CGFloat, height: CGFloat) -> some View {
+        let ticks = tickHistory
+        let pointCount = max(ticks.count, 30)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        return ZStack {
+            // Fill gradient
+            Path { path in
+                guard ticks.count > 1 else { return }
+                
+                path.move(to: CGPoint(x: 0, y: height / 2))
+                
+                for (index, tick) in ticks.enumerated() {
+                    let x = CGFloat(index) * stepX
+                    let y = (height / 2) - (tick * height * 0.4)
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+                
+                let lastX = CGFloat(ticks.count - 1) * stepX
+                path.addLine(to: CGPoint(x: lastX, y: height / 2))
+                path.addLine(to: CGPoint(x: 0, y: height / 2))
+                path.closeSubpath()
+            }
+            .fill(
+                LinearGradient(
+                    colors: [
+                        accent.opacity(0.4),
+                        accent.opacity(0.1),
+                        accent.opacity(0)
+                    ],
+                    startPoint: isProfit ? .top : .bottom,
+                    endPoint: isProfit ? .bottom : .top
+                )
+            )
+            .frame(width: width, height: height)
+            
+            // Line stroke
+            Path { path in
+                guard ticks.count > 1 else { return }
+                
+                for (index, tick) in ticks.enumerated() {
+                    let x = CGFloat(index) * stepX
+                    let y = (height / 2) - (tick * height * 0.4)
+                    
+                    if index == 0 {
+                        path.move(to: CGPoint(x: x, y: y))
+                    } else {
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                }
+            }
+            .stroke(
+                LinearGradient(
+                    colors: [accent.opacity(0.5), accent],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ),
+                style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+            )
+            .shadow(color: accent.opacity(0.6), radius: 8)
+            .frame(width: width, height: height)
+            
+            // End dot
+            if let lastTick = ticks.last {
+                let x = CGFloat(ticks.count - 1) * stepX
+                let y = (height / 2) - (lastTick * height * 0.4)
+                
+                Circle()
+                    .fill(accent)
+                    .frame(width: 16, height: 16)
+                    .shadow(color: accent.opacity(0.8), radius: 10)
+                    .position(x: x, y: y)
+                    .frame(width: width, height: height)
+            }
+        }
+    }
+    
+    // MARK: - Buy/Sell Markers
+    private func shareMarkers(width: CGFloat, height: CGFloat) -> some View {
+        let pointCount = max(tickHistory.count, 30)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        return ZStack {
+            ForEach(chartMarkers) { marker in
+                if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
+                    let x = CGFloat(marker.tickIndex) * stepX
+                    let y = (height / 2) - (marker.pnlValue * height * 0.4)
+                    
+                    // Marker with custom images
+                    Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 40, height: 40)
+                        .shadow(color: marker.type.color.opacity(0.8), radius: 8)
+                        .position(x: x, y: y - 28)
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+    
+    // MARK: - Trade Chips
+    private var tradeChips: some View {
+        HStack(spacing: 20) {
+            ShareChip(title: trade.asset, icon: "bitcoinsign.circle.fill", color: Color.orange)
+            ShareChip(title: trade.displayLeverage, icon: "flame.fill", color: Color.yellow)
+            ShareChip(title: trade.direction, icon: trade.direction == "LONG" ? "arrow.up.right" : "arrow.down.right", color: accent)
+            ShareChip(title: ShareCardRenderer.formatDuration(tradeDuration), icon: "clock.fill", color: Color.white.opacity(0.7))
+        }
+    }
+    
+    // MARK: - Footer
+    private var footerSection: some View {
+        HStack {
+            // User info
+            HStack(spacing: 16) {
+                if let image = profileImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.4), radius: 8)
+                } else {
+                    Circle()
+                        .fill(accent.opacity(0.2))
+                        .frame(width: 56, height: 56)
+                        .overlay(
+                            Text(String(username.prefix(1)).uppercased())
+                                .font(.system(size: 24, weight: .black, design: .rounded))
+                                .foregroundColor(.white)
+                        )
+                        .overlay(Circle().stroke(accent.opacity(0.5), lineWidth: 2))
+                }
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(username)
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Text("Entry: \(ShareCardRenderer.formatPrice(entryPrice)) → Close: \(ShareCardRenderer.formatPrice(closePrice))")
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.6))
+                }
+            }
+            
+            Spacer()
+            
+            // Branding
+            VStack(alignment: .trailing, spacing: 6) {
+                Text("hit.one")
+                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                
+                Text("Trade. Win. Share.")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+        }
+    }
+}
+
+// MARK: - Share Chip Component
+private struct ShareChip: View {
+    let title: String
+    let icon: String
+    let color: Color
+    
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(color)
+            
+            Text(title)
+                .font(.system(size: 20, weight: .black, design: .rounded))
+                .foregroundColor(.white)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.white.opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+        )
+    }
+}
+
+// MARK: - Share Card Modal
+struct ShareCardModal: View {
+    let trade: SlotGameState.MysteryTrade
+    let totalPNL: Double
+    let finalPNL: Double
+    let realizedPNL: Double
+    let entryPrice: Double
+    let closePrice: Double
+    let closeTime: Date
+    let betAmount: Double
+    let totalBuys: Int
+    let totalBuyAmount: Double
+    let totalSells: Int
+    let totalSellAmount: Double
+    let tradeDuration: TimeInterval
+    let tickHistory: [CGFloat]
+    let chartMarkers: [ChartMarker]
+    let onDismiss: () -> Void
+    
+    @State private var cardImage: UIImage? = nil
+    @State private var isRendering = true
+    
+    private var isProfit: Bool { totalPNL >= 0 }
+    private var accent: Color { isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) }
+    
+    var body: some View {
+        ZStack {
+            // Background
+            Color.black.ignoresSafeArea()
+            
+            VStack(spacing: 20) {
+                // Header with close button
+                HStack {
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.7))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(Color.white.opacity(0.1)))
+                    }
+                    
+                    Spacer()
+                    
+                    Text("Share Trade")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Spacer()
+                    
+                    // Placeholder for symmetry
+                    Color.clear.frame(width: 36, height: 36)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+                
+                Spacer()
+                
+                // Card Preview (scaled to fit screen)
+                GeometryReader { geo in
+                    let cardAspect: CGFloat = 1.0 // Square card 1200x1200
+                    let availableWidth = geo.size.width - 40
+                    let availableHeight = geo.size.height
+                    let cardWidth = min(availableWidth, availableHeight * cardAspect)
+                    let cardHeight = cardWidth / cardAspect
+                    
+                    ShareTradeCard(
+                        trade: trade,
+                        totalPNL: totalPNL,
+                        finalPNL: finalPNL,
+                        realizedPNL: realizedPNL,
+                        entryPrice: entryPrice,
+                        closePrice: closePrice,
+                        closeTime: closeTime,
+                        betAmount: betAmount,
+                        totalBuys: totalBuys,
+                        totalBuyAmount: totalBuyAmount,
+                        totalSells: totalSells,
+                        totalSellAmount: totalSellAmount,
+                        tradeDuration: tradeDuration,
+                        profile: nil,
+                        profileImage: nil,
+                        tickHistory: tickHistory,
+                        chartMarkers: chartMarkers
+                    )
+                    .frame(width: 1200, height: 1200)
+                    .scaleEffect(cardWidth / 1200)
+                    .frame(width: cardWidth, height: cardHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .shadow(color: accent.opacity(0.3), radius: 20, x: 0, y: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                
+                Spacer()
+                
+                // Share Button
+                Button(action: shareCard) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("Share to...")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                    )
+                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 40)
+            }
+        }
+    }
+    
+    private func shareCard() {
+        // Render the card to an image
+        Task { @MainActor in
+            let image = await renderCardToImage()
+            
+            var items: [Any] = []
+            if let image = image {
+                items.append(image)
+            } else {
+                // Fallback text
+                let isProfitable = totalPNL >= 0
+                let pnlText = isProfitable ? "+$\(String(format: "%.2f", totalPNL))" : "-$\(String(format: "%.2f", abs(totalPNL)))"
+                let shareText = """
+                🎰 Hit Trade Result
+                
+                \(trade.asset) \(trade.displayLeverage) \(trade.direction)
+                \(isProfitable ? "🟢" : "🔴") \(pnlText)
+                
+                Play at hit.one
+                """
+                items.append(shareText)
+            }
+            
+            let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            
+            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+               let rootVC = windowScene.windows.first?.rootViewController {
+                // Find the topmost presented controller
+                var topVC = rootVC
+                while let presented = topVC.presentedViewController {
+                    topVC = presented
+                }
+                topVC.present(activityVC, animated: true)
+            }
+        }
+    }
+    
+    @MainActor
+    private func renderCardToImage() async -> UIImage? {
+        let view = ShareTradeCard(
+            trade: trade,
+            totalPNL: totalPNL,
+            finalPNL: finalPNL,
+            realizedPNL: realizedPNL,
+            entryPrice: entryPrice,
+            closePrice: closePrice,
+            closeTime: closeTime,
+            betAmount: betAmount,
+            totalBuys: totalBuys,
+            totalBuyAmount: totalBuyAmount,
+            totalSells: totalSells,
+            totalSellAmount: totalSellAmount,
+            tradeDuration: tradeDuration,
+            profile: nil,
+            profileImage: nil,
+            tickHistory: tickHistory,
+            chartMarkers: chartMarkers
+        )
+        
+        let size = CGSize(width: 1200, height: 1200)
+        let controller = UIHostingController(rootView: view)
+        controller.view.frame = CGRect(origin: .zero, size: size)
+        controller.view.backgroundColor = .clear
+        
+        // Add to window hierarchy temporarily so images load properly
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        
+        if let window = window {
+            controller.view.alpha = 0
+            window.addSubview(controller.view)
+            controller.view.layoutIfNeeded()
+            
+            // Wait for images to load
+            try? await Task.sleep(for: .milliseconds(200))
+            
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let image = renderer.image { _ in
+                controller.view.alpha = 1
+                controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+            }
+            
+            controller.view.removeFromSuperview()
+            return image
+        }
+        
+        return nil
+    }
 }

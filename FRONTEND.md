@@ -1,0 +1,454 @@
+# Frontend Integration Guide
+
+API documentation for integrating with Hit One Server - a perpetual futures trading platform.
+
+---
+
+## Authentication (Privy)
+
+### Flow
+1. User connects wallet via Privy UI
+2. Privy handles wallet signature
+3. Get auth token: `await privy.getAccessToken()`
+4. Include in all `/api/user/*` requests:
+   ```
+   Authorization: Bearer <token>
+   ```
+
+### First Request Creates Account
+- Calling any authenticated endpoint auto-creates the user
+- New users get **$2000 virtual balance** (testnet)
+- User ID derived from wallet address
+
+---
+
+## API Base URL
+
+```
+Development: http://localhost:3001
+Production:  https://your-domain.com
+```
+
+---
+
+## Public Endpoints (No Auth Required)
+
+### GET /api/prices
+
+Returns current market prices.
+
+```json
+{
+  "prices": {
+    "ETH": 2500.50,
+    "BTC": 45000.25,
+    "SOL": 150.75
+  },
+  "timestamp": 1702345600000
+}
+```
+
+### GET /api/markets
+
+Returns available trading markets.
+
+```json
+{
+  "markets": ["ETH", "BTC", "SOL", "DOGE"]
+}
+```
+
+### GET /api/leaderboard
+
+Returns trader rankings by realized PnL.
+
+**Query Parameters:**
+- `limit` (optional, default: 50, max: 100)
+- `offset` (optional, default: 0)
+
+```json
+{
+  "success": true,
+  "leaderboard": [
+    {
+      "rank": 1,
+      "username": "trader_pro",
+      "walletAddress": "0x1234...5678",
+      "realizedPnl": 5250.75,
+      "totalTrades": 42,
+      "totalVolume": 125000.00
+    }
+  ],
+  "pagination": {
+    "limit": 50,
+    "offset": 0,
+    "total": 187,
+    "hasMore": true
+  }
+}
+```
+
+---
+
+## Authenticated Endpoints
+
+**All require:** `Authorization: Bearer <privy_token>`
+
+### GET /api/user/profile
+
+Get user profile, balance, and stats.
+
+```json
+{
+  "success": true,
+  "user": {
+    "userId": "uuid",
+    "walletAddress": "0x...",
+    "username": "trader_name",
+    "createdAt": 1702345600000,
+    "isNewUser": false
+  },
+  "balance": {
+    "total": 2500.00,
+    "available": 1200.00,
+    "locked": 1000.00,
+    "unrealizedPnl": 150.00,
+    "realizedPnl": 100.00
+  },
+  "stats": {
+    "openPositions": 2,
+    "totalTrades": 5,
+    "totalVolume": 15000.00
+  }
+}
+```
+
+### PATCH /api/user/profile
+
+Update username.
+
+**Request:**
+```json
+{ "username": "new_name" }
+```
+
+**Response:** Updated profile object (same as GET)
+
+### GET /api/user/balance
+
+Get balance only.
+
+```json
+{
+  "balance": {
+    "total": 2500.00,
+    "available": 1200.00,
+    "locked": 1000.00,
+    "unrealizedPnl": 150.00,
+    "realizedPnl": 100.00
+  }
+}
+```
+
+### GET /api/user/positions
+
+Get all open positions with live PnL.
+
+```json
+{
+  "positions": [
+    {
+      "positionId": "uuid",
+      "market": "ETH",
+      "side": "LONG",
+      "size": 0.5,
+      "leverage": 10,
+      "entryPrice": 2500.00,
+      "currentPrice": 2600.00,
+      "notional": 1300.00,
+      "collateral": 130.00,
+      "stopLossPrice": 2375.00,
+      "liquidationPrice": 2325.00,
+      "unrealizedPnl": 50.00,
+      "pnlPercent": 38.46,
+      "openedAt": 1702345600000
+    }
+  ],
+  "count": 1
+}
+```
+
+---
+
+## Trading Endpoints
+
+### POST /api/user/trade
+
+Open a manual position.
+
+**Request:**
+```json
+{
+  "market": "ETH",
+  "side": "LONG",
+  "size": 0.5,
+  "leverage": 10
+}
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Position opened: LONG 0.5 ETH @ $2500.00",
+  "onChainConfirmed": true,
+  "position": {
+    "positionId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "size": 0.5,
+    "leverage": 10,
+    "entryPrice": 2500.00,
+    "notional": 1250.00,
+    "collateral": 125.00,
+    "stopLossPrice": 2375.00,
+    "liquidationPrice": 2325.00
+  }
+}
+```
+
+**Validation Rules:**
+- `side`: `"LONG"` or `"SHORT"`
+- `leverage`: 1-50x
+- `size`: must be positive
+- Collateral (`notional / leverage`) cannot exceed available balance
+
+### POST /api/user/trade/random (SPIN)
+
+Open a random position - randomly picks market, side, and leverage.
+
+**Request:**
+```json
+{ "collateral": 100.00 }
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Spun LONG 0.04 ETH @ $2500.00 with 50x leverage!",
+  "onChainConfirmed": true,
+  "position": { ... }
+}
+```
+
+**Notes:**
+- Minimum collateral: $2 (for $100 notional at 50x)
+- Leverage range: 10-50x (random)
+
+### POST /api/user/close
+
+Close a specific position.
+
+**Request:**
+```json
+{ "positionId": "uuid" }
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Position closed: LONG 0.5 ETH",
+  "onChainConfirmed": true,
+  "closedPosition": {
+    "positionId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "size": 0.5,
+    "entryPrice": 2500.00,
+    "closePrice": 2600.00,
+    "realizedPnl": 50.00,
+    "status": "CLOSED"
+  }
+}
+```
+
+### POST /api/user/close/market
+
+Close all positions for a specific market.
+
+**Request:**
+```json
+{ "market": "ETH" }
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Closed 2 position(s) for ETH",
+  "closedPositions": [
+    {
+      "positionId": "uuid",
+      "side": "LONG",
+      "size": 0.5,
+      "entryPrice": 2500.00,
+      "closePrice": 2600.00,
+      "realizedPnl": 50.00
+    }
+  ]
+}
+```
+
+---
+
+## WebSocket (Real-time Prices)
+
+### Connection
+
+```javascript
+const ws = new WebSocket('ws://localhost:3001');
+```
+
+### Message Types
+
+**Price Updates (every 1 second):**
+```json
+{
+  "type": "prices",
+  "data": {
+    "ETH": 2500.50,
+    "BTC": 45000.25
+  },
+  "timestamp": 1702345600000
+}
+```
+
+**Position Closed Events:**
+```json
+{
+  "type": "position_closed",
+  "data": {
+    "positionId": "uuid",
+    "userId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "realizedPnl": 50.00,
+    "reason": "STOP_LOSS"
+  }
+}
+```
+
+**Keep-alive:**
+```javascript
+// Send ping
+ws.send(JSON.stringify({ type: 'ping' }));
+
+// Server responds with pong
+{ "type": "pong" }
+```
+
+---
+
+## Error Handling
+
+### HTTP Status Codes
+
+| Code | Meaning |
+|------|---------|
+| 200 | Success |
+| 400 | Validation error, insufficient balance, trade failed |
+| 401 | Missing/invalid auth token |
+| 403 | Not authorized (e.g., position belongs to another user) |
+| 404 | Resource not found |
+
+### Error Response Format
+
+```json
+{
+  "error": "Insufficient balance. Required: $500, Available: $200"
+}
+```
+
+---
+
+## Integration Example
+
+```javascript
+// 1. Get auth token from Privy
+const token = await privy.getAccessToken();
+
+// 2. Make authenticated request
+const profile = await fetch('http://localhost:3001/api/user/profile', {
+  headers: {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  }
+}).then(r => r.json());
+
+// 3. Connect WebSocket for real-time prices
+const ws = new WebSocket('ws://localhost:3001');
+ws.onmessage = (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.type === 'prices') {
+    updatePriceDisplay(msg.data);
+  }
+  if (msg.type === 'position_closed') {
+    handlePositionClosed(msg.data);
+  }
+};
+
+// 4. Open a trade
+const trade = await fetch('http://localhost:3001/api/user/trade', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    market: 'ETH',
+    side: 'LONG',
+    size: 0.5,
+    leverage: 10
+  })
+}).then(r => r.json());
+
+// 5. Close the position
+const close = await fetch('http://localhost:3001/api/user/close', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    positionId: trade.position.positionId
+  })
+}).then(r => r.json());
+```
+
+---
+
+## Key Constants
+
+| Constant | Value |
+|----------|-------|
+| Max Leverage | 50x |
+| Initial Balance | $2000 (testnet) |
+| Min SPIN Collateral | $2 |
+| Min Notional (SPIN) | $100 |
+| Price Update Interval | 1 second |
+| Stop Loss Tolerance | 5% before liquidation |
+
+---
+
+## Typical User Flow
+
+1. **Connect Wallet** - Privy handles authentication
+2. **Load Profile** - `GET /api/user/profile` (auto-creates if new)
+3. **Connect WebSocket** - Real-time price updates
+4. **View Markets** - `GET /api/markets` for available pairs
+5. **Open Position** - `POST /api/user/trade` or `/trade/random`
+6. **Monitor Positions** - `GET /api/user/positions` + WebSocket prices
+7. **Close Position** - `POST /api/user/close`
+8. **View Leaderboard** - `GET /api/leaderboard`

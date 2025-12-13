@@ -205,7 +205,7 @@ struct BetControls: View {
                             .progressViewStyle(CircularProgressViewStyle(tint: .white))
                             .scaleEffect(1.5)
                     } else {
-                        Image("HitOne-Logo-White")
+                        Image("logo1")
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 55, height: 55)

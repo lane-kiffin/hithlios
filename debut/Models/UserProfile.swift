@@ -70,34 +70,6 @@ struct UserProfile: Codable, Identifiable {
     }
 }
 
-// MARK: - Leaderboard Entry (for leaderboard queries)
-struct LeaderboardEntry: Codable, Identifiable {
-    let id: String
-    let username: String?
-    let profileImageUrl: String?
-    let totalVolume: Double
-    let totalPnl: Double
-    let totalSpins: Int
-    var rank: Int = 0
-    
-    enum CodingKeys: String, CodingKey {
-        case id
-        case username
-        case profileImageUrl = "profile_image_url"
-        case totalVolume = "total_volume"
-        case totalPnl = "total_pnl"
-        case totalSpins = "total_spins"
-    }
-    
-    // Display name (username or truncated wallet)
-    var displayName: String {
-        if let username = username, !username.isEmpty {
-            return username
-        }
-        return "Anonymous"
-    }
-}
-
 // MARK: - Trade History Model
 struct TradeHistory: Codable, Identifiable {
     let id: String

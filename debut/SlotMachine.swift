@@ -23,7 +23,7 @@ struct SlotMachine: View {
                 
             ModernSlotContainer(
                     title: "LEVERAGE",
-                    value: gameState.currentTrade?.leverage,
+                    value: gameState.currentTrade?.displayLeverage,  // Shows 10x real leverage
                     isLocked: (gameState.spinProgress == .leverageLocked || 
                              gameState.spinProgress == .directionLocked || 
                              gameState.spinProgress == .complete) && !gameState.isRevealing,
@@ -72,13 +72,13 @@ struct ModernSlotContainer: View {
     @State private var spinOffset: CGFloat = 0
     @State private var currentSpinIndex: Int = 0
     
-    // Spinning symbols for each slot type
+    // Spinning symbols for each slot type (leverage shows 10x real values: 100x-500x)
     private var spinSymbols: [String] {
         switch title {
         case "ASSET":
             return ["BTC", "ETH", "SOL", "???", "BTC", "ETH", "SOL", "???"]
         case "LEVERAGE":
-            return ["500x", "600x", "700x", "800x", "900x", "1000x", "???"]
+            return ["100x", "200x", "300x", "400x", "500x", "???"]
         case "SIDE":
             return ["LONG", "SHORT", "???", "LONG", "SHORT", "???"]
         default:
@@ -551,19 +551,28 @@ struct LiveMarketIndicator: View {
 
 // MARK: - Close Button
 struct ClosePositionButton: View {
+    let isClosing: Bool
     let action: () -> Void
     @State private var isPressed = false
     
     var body: some View {
         VStack(spacing: 12) {
             Button(action: {
-                HapticManager.shared.buttonPress()
-                action()
+                if !isClosing {
+                    HapticManager.shared.buttonPress()
+                    action()
+                }
             }) {
                 HStack(spacing: 8) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .black))
-            Text("CLOSE POSITION")
+                    if isClosing {
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                            .scaleEffect(0.8)
+                    } else {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .black))
+                    }
+                    Text(isClosing ? "CLOSING..." : "CLOSE POSITION")
                         .font(.system(size: 14, weight: .black, design: .rounded))
                         .tracking(0.5)
                 }
@@ -573,17 +582,17 @@ struct ClosePositionButton: View {
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 16)
-                            .fill(Color.black.opacity(0.35))
+                            .fill(Color.black.opacity(isClosing ? 0.5 : 0.35))
                             .background(
                                 RoundedRectangle(cornerRadius: 16)
                                     .fill(.ultraThinMaterial)
-                                    .opacity(0.5)
+                                    .opacity(isClosing ? 0.3 : 0.5)
                             )
                         
                         RoundedRectangle(cornerRadius: 16)
                             .stroke(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(0.6), Color.white.opacity(0.2)],
+                                    colors: [Color.white.opacity(isClosing ? 0.3 : 0.6), Color.white.opacity(isClosing ? 0.1 : 0.2)],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
@@ -592,23 +601,32 @@ struct ClosePositionButton: View {
                     }
                 )
                 .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-                .scaleEffect(isPressed ? 0.97 : 1.0)
+                .scaleEffect(isPressed && !isClosing ? 0.97 : 1.0)
             }
             .buttonStyle(PlainButtonStyle())
+            .disabled(isClosing)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in withAnimation(.easeOut(duration: 0.08)) { isPressed = true } }
-                    .onEnded { _ in withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { isPressed = false } }
+                    .onChanged { _ in 
+                        if !isClosing {
+                            withAnimation(.easeOut(duration: 0.08)) { isPressed = true } 
+                        }
+                    }
+                    .onEnded { _ in 
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { isPressed = false } 
+                    }
             )
             
-            // Screenshot hint
-            HStack(spacing: 6) {
-                Image(systemName: "camera.fill")
-                    .font(.system(size: 10))
-                Text("or screenshot to close")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
+            // Screenshot hint (hide when closing)
+            if !isClosing {
+                HStack(spacing: 6) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 10))
+                    Text("or screenshot to close")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                }
+                .foregroundColor(.white.opacity(0.4))
             }
-            .foregroundColor(.white.opacity(0.4))
         }
         .padding(.horizontal, 24)
     }

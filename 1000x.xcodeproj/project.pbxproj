@@ -76,8 +76,8 @@
 		B332F1A12EEBD2CF00C87321 /* Exceptions for "LiveActivityWidget" folder in "LiveActivityWidgetExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Info.plist,
 				AppIntent.swift,
+				Info.plist,
 				LiveActivityWidget.swift,
 				LiveActivityWidgetControl.swift,
 			);
@@ -86,28 +86,26 @@
 		B332F1AD2EEBD39200C87321 /* Exceptions for "debut" folder in "LiveActivityWidgetExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Info.plist,
-				SupabaseManager.swift,
-				PrivyManager.swift,
-				NotificationManager.swift,
-				PriceFeedManager.swift,
-				LiveActivityManager.swift,
-				MainAppView.swift,
-				ContentView.swift,
-				LoginView.swift,
-				ProfileView.swift,
-				StatsView.swift,
-				LeaderboardView.swift,
-				DepositWithdrawView.swift,
-				SlotMachine.swift,
-				TradingChart.swift,
-				TradeRecapView.swift,
 				BetControls.swift,
 				ContainerStyles.swift,
-				HapticManager.swift,
+				ContentView.swift,
 				debutApp.swift,
-				debut.entitlements,
-				Models,
+				DepositWithdrawView.swift,
+				HapticManager.swift,
+				Info.plist,
+				LeaderboardView.swift,
+				LiveActivityManager.swift,
+				LoginView.swift,
+				MainAppView.swift,
+				NotificationManager.swift,
+				PriceFeedManager.swift,
+				PrivyManager.swift,
+				ProfileView.swift,
+				SlotMachine.swift,
+				StatsView.swift,
+				SupabaseManager.swift,
+				TradeRecapView.swift,
+				TradingChart.swift,
 			);
 			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
 		};
@@ -343,7 +341,7 @@
 					};
 				};
 			};
-			buildConfigurationList = B332F11C2EEB96C100C87321 /* Build configuration list for PBXProject "debut" */;
+			buildConfigurationList = B332F11C2EEB96C100C87321 /* Build configuration list for PBXProject "1000x" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -504,7 +502,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				INFOPLIST_FILE = debut/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -563,7 +561,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				INFOPLIST_FILE = debut/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -580,11 +578,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = debut/debut.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_PREPROCESS = NO;
 				INFOPLIST_FILE = debut/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = 1000x;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -592,6 +589,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_PREPROCESS = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -616,11 +614,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = debut/debut.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_PREPROCESS = NO;
 				INFOPLIST_FILE = debut/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = 1000x;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -628,6 +625,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_PREPROCESS = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -650,10 +648,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debutTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -672,10 +670,10 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debutTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -693,7 +691,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
@@ -713,7 +711,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
@@ -735,13 +733,13 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_PREPROCESS = NO;
 				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LiveActivityWidget;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_PREPROCESS = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -767,13 +765,13 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = HU8F8FVF9G;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_PREPROCESS = NO;
 				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LiveActivityWidget;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_PREPROCESS = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -796,7 +794,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		B332F11C2EEB96C100C87321 /* Build configuration list for PBXProject "debut" */ = {
+		B332F11C2EEB96C100C87321 /* Build configuration list for PBXProject "1000x" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				B332F1402EEB96C200C87321 /* Debug */,

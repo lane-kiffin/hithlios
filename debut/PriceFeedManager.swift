@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 // MARK: - Price Feed Manager
-// Connects directly to Binance Futures WebSocket for real-time perp prices
+// Supports both Backend WebSocket and direct Binance Futures WebSocket
 class PriceFeedManager: ObservableObject {
     static let shared = PriceFeedManager()
     
@@ -10,7 +10,8 @@ class PriceFeedManager: ObservableObject {
     @Published var prices: [String: Double] = [
         "BTC": 0,
         "ETH": 0,
-        "SOL": 0
+        "SOL": 0,
+        "DOGE": 0
     ]
     
     @Published var isConnected = false
@@ -21,19 +22,43 @@ class PriceFeedManager: ObservableObject {
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
     
-    // Binance Futures (Perp) WebSocket - Mark Price stream
-    private let wsURL = "wss://fstream.binance.com/stream?streams=btcusdt@markPrice/ethusdt@markPrice/solusdt@markPrice"
+    // Backend WebSocket (primary) or Binance fallback
+    private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"
+    // private let backendWsURL = "ws://localhost:3001"  // Local development
+    private let binanceWsURL = "wss://fstream.binance.com/stream?streams=btcusdt@markPrice/ethusdt@markPrice/solusdt@markPrice"
     
-    // Asset symbols for the game
-    let availableAssets = ["BTC", "ETH", "SOL"]
+    // MOCK MODE: Use Binance for price feeds (set to true to use backend)
+    var useBackend = false  // false = Binance, true = Backend
+    
+    // Asset symbols for the game (expanded for backend)
+    var availableAssets = ["ETH", "BTC", "SOL", "DOGE"]
     
     private init() {
         // Start with fallback prices
         prices = [
             "BTC": 97500,
             "ETH": 3450,
-            "SOL": 185
+            "SOL": 185,
+            "DOGE": 0.35
         ]
+    }
+    
+    // MARK: - Update Price (called from BackendAPIManager)
+    func updatePrice(asset: String, price: Double) {
+        DispatchQueue.main.async {
+            self.prices[asset] = price
+            self.lastUpdate = Date()
+        }
+    }
+    
+    // Update all prices at once
+    func updatePrices(_ newPrices: [String: Double]) {
+        DispatchQueue.main.async {
+            for (asset, price) in newPrices {
+                self.prices[asset] = price
+            }
+            self.lastUpdate = Date()
+        }
     }
     
     // MARK: - Connect
@@ -43,6 +68,8 @@ class PriceFeedManager: ObservableObject {
         let configuration = URLSessionConfiguration.default
         configuration.waitsForConnectivity = true
         session = URLSession(configuration: configuration)
+        
+        let wsURL = useBackend ? backendWsURL : binanceWsURL
         
         guard let url = URL(string: wsURL) else {
             print("Invalid WebSocket URL")
@@ -59,7 +86,7 @@ class PriceFeedManager: ObservableObject {
             self.isConnected = true
         }
         
-        print("🟢 Connected to Binance Futures WebSocket")
+        print("🟢 Connected to \(self.useBackend ? "Backend" : "Binance") WebSocket")
     }
     
     // MARK: - Disconnect
@@ -77,7 +104,7 @@ class PriceFeedManager: ObservableObject {
             self.isConnected = false
         }
         
-        print("🔴 Disconnected from Binance WebSocket")
+        print("🔴 Disconnected from \(useBackend ? "Backend" : "Binance") WebSocket")
     }
     
     // MARK: - Receive Messages
@@ -110,19 +137,40 @@ class PriceFeedManager: ObservableObject {
         guard let data = text.data(using: .utf8) else { return }
         
         do {
-            // Binance stream format: { "stream": "btcusdt@markPrice", "data": {...} }
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let streamData = json["data"] as? [String: Any],
-               let symbol = streamData["s"] as? String,
-               let priceString = streamData["p"] as? String,
-               let price = Double(priceString) {
+            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 
-                // Extract asset from symbol (BTCUSDT -> BTC)
-                let asset = symbol.replacingOccurrences(of: "USDT", with: "")
+                // Backend format: { "type": "prices", "data": { "ETH-PERP": 2500.50, ... } }
+                if let type = json["type"] as? String, type == "prices",
+                   let priceData = json["data"] as? [String: Double] {
+                    DispatchQueue.main.async {
+                        for (key, price) in priceData {
+                            // Strip "-PERP" suffix to get asset name (ETH-PERP -> ETH)
+                            let asset = key.replacingOccurrences(of: "-PERP", with: "")
+                            self.prices[asset] = price
+                        }
+                        self.lastUpdate = Date()
+                    }
+                    return
+                }
                 
-                DispatchQueue.main.async {
-                    self.prices[asset] = price
-                    self.lastUpdate = Date()
+                // Backend pong
+                if let type = json["type"] as? String, type == "pong" {
+                    return
+                }
+                
+                // Binance stream format: { "stream": "btcusdt@markPrice", "data": {...} }
+                if let streamData = json["data"] as? [String: Any],
+                   let symbol = streamData["s"] as? String,
+                   let priceString = streamData["p"] as? String,
+                   let price = Double(priceString) {
+                    
+                    // Extract asset from symbol (BTCUSDT -> BTC)
+                    let asset = symbol.replacingOccurrences(of: "USDT", with: "")
+                    
+                    DispatchQueue.main.async {
+                        self.prices[asset] = price
+                        self.lastUpdate = Date()
+                    }
                 }
             }
         } catch {
@@ -139,10 +187,22 @@ class PriceFeedManager: ObservableObject {
     }
     
     private func sendPing() {
-        webSocketTask?.sendPing { [weak self] error in
-            if let error = error {
-                print("Ping failed: \(error)")
-                self?.handleDisconnect()
+        if useBackend {
+            // Backend expects JSON ping
+            let pingMessage = "{\"type\":\"ping\"}"
+            webSocketTask?.send(.string(pingMessage)) { [weak self] error in
+                if let error = error {
+                    print("Ping failed: \(error)")
+                    self?.handleDisconnect()
+                }
+            }
+        } else {
+            // Binance uses WebSocket ping/pong
+            webSocketTask?.sendPing { [weak self] error in
+                if let error = error {
+                    print("Ping failed: \(error)")
+                    self?.handleDisconnect()
+                }
             }
         }
     }

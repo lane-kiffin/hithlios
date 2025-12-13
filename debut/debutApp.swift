@@ -19,39 +19,70 @@ class AppState: ObservableObject {
 @main
 struct debutApp: App {
     @StateObject private var appState = AppState()
-    @StateObject private var privyManager = PrivyManager()
+    @StateObject private var privyManager = PrivyManager.shared
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @State private var showSplash = true
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if !privyManager.isReady {
-                    // Show loading while Privy initializes
-                    ZStack {
-                        Color.white.edgesIgnoringSafeArea(.all)
-                        ProgressView()
-                            .scaleEffect(1.5)
-                    }
-                } else if privyManager.isAuthenticated {
-                    MainAppView(appState: appState)
+            ZStack {
+                // Solid black background - prevents any white flash
+                Color.black
+                    .ignoresSafeArea(.all)
+                
+                // Main app content
+                Group {
+                    if privyManager.isAuthenticated {
+                        MainAppView(appState: appState)
+                            .environmentObject(privyManager)
+                    } else if privyManager.isReady {
+                        LoginView { userId, walletAddress in
+                            appState.isAuthenticated = true
+                            appState.userId = userId
+                            appState.embeddedWalletAddress = walletAddress
+                        }
                         .environmentObject(privyManager)
-                } else {
-                    LoginView { userId, walletAddress in
-                        appState.isAuthenticated = true
-                        appState.userId = userId
-                        appState.embeddedWalletAddress = walletAddress
+                    } else {
+                        // Show splash while Privy initializes
+                        SplashScreenView()
                     }
-                    .environmentObject(privyManager)
+                }
+                .opacity(showSplash ? 0 : 1)
+                
+                // Splash screen - always visible initially, matches launch screen
+                if showSplash || !privyManager.isReady {
+                    SplashScreenView()
+                        .transition(.opacity)
+                }
+            }
+            .background(Color.black)
+            .onChange(of: privyManager.isReady) { oldValue, newValue in
+                // When Privy is ready, wait a bit then fade out splash smoothly
+                if newValue {
+                    // Minimum display time to ensure smooth transition from launch screen
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        withAnimation(.easeOut(duration: 0.6)) {
+                            showSplash = false
+                        }
+                    }
+                }
+            }
+            .task {
+                // Initialize Privy AFTER first frame renders (non-blocking)
+                // This prevents blocking the launch screen
+                privyManager.ensureInitialized()
+                
+                // Set up token provider for BackendAPIManager
+                BackendAPIManager.shared.tokenProvider = {
+                    await PrivyManager.shared.getAccessToken()
                 }
             }
             .onAppear {
-                // Request Live Activities permission
-                if #available(iOS 16.1, *) {
-                    Task {
-                        let center = UNUserNotificationCenter.current()
-                        let granted = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-                        print("Live Activities permission: \(granted ?? false)")
-                    }
+                // Request Live Activities permission (non-blocking)
+                Task {
+                    let center = UNUserNotificationCenter.current()
+                    let granted = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+                    print("Live Activities permission: \(granted ?? false)")
                 }
             }
         }
@@ -60,10 +91,26 @@ struct debutApp: App {
                 appState.isAuthenticated = true
                 appState.userId = privyManager.userId
                 appState.embeddedWalletAddress = privyManager.embeddedWalletAddress
+                
+                // Connect WebSocket for real-time prices from backend
+                PriceFeedManager.shared.connect()
+                
+                // Fetch initial account info
+                Task {
+                    do {
+                        let positions = try await BackendAPIManager.shared.fetchPositions()
+                        print("✅ Backend connected - Account NAV: $\(positions.accountNav)")
+                    } catch {
+                        print("⚠️ Backend positions fetch failed: \(error.localizedDescription)")
+                    }
+                }
             } else {
                 appState.isAuthenticated = false
                 appState.userId = nil
                 appState.embeddedWalletAddress = nil
+                
+                // Disconnect WebSocket when logged out
+                PriceFeedManager.shared.disconnect()
             }
         }
     }
@@ -88,5 +135,23 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("❌ Failed to register for remote notifications: \(error.localizedDescription)")
+    }
+}
+
+// MARK: - Splash Screen View (matches launch screen exactly)
+struct SplashScreenView: View {
+    var body: some View {
+        ZStack {
+            // Solid black background
+            Color.black
+                .ignoresSafeArea(.all)
+            
+            // Logo centered on black background - matches launch screen
+            Image("logoLS")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: UIScreen.main.bounds.width * 0.9, maxHeight: UIScreen.main.bounds.height * 0.9)
+        }
+        .transition(.opacity)
     }
 }

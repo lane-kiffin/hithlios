@@ -11,6 +11,14 @@ enum ChartOverlayType {
     }
 }
 
+// Chart marker for buy/sell events
+struct ChartMarker: Identifiable {
+    let id = UUID()
+    let type: ChartOverlayType  // .buy or .sell
+    let tickIndex: Int          // Position in tick history
+    let pnlValue: CGFloat       // PNL value at time of marker (for Y position)
+}
+
 // Combined PNL + Chart view - single container
 struct SimpleChartView: View {
     let pnl: Double
@@ -18,6 +26,9 @@ struct SimpleChartView: View {
     let tradeStartTime: Date
     var overlayText: String? = nil
     var overlayType: ChartOverlayType = .buy
+    var markers: [ChartMarker] = []  // Buy/Sell markers to display
+    var onTickUpdate: ((Int) -> Void)? = nil  // Callback with current tick count
+    var onHistoryUpdate: (([CGFloat]) -> Void)? = nil  // Callback with tick history for share card
     
     @State private var glowIntensity: CGFloat = 0.5
     @State private var tickHistory: [CGFloat] = []
@@ -31,9 +42,37 @@ struct SimpleChartView: View {
     @State private var overlayOpacity: Double = 0
     @State private var previousTick: CGFloat = 0
     
-    private let maxTicks = 60
+    // Micro PNL fluctuation between price updates
+    @State private var displayedPNL: Double = 0
+    @State private var pnlNoisePhase: Double = 0
+    @State private var pnlNoiseVelocity: Double = 0
+    @State private var lastRealPNL: Double = 0
+    
+    // Milestone celebration
+    @State private var milestoneText: String? = nil
+    @State private var milestoneEmoji: String = "🔥"
+    @State private var milestoneScale: CGFloat = 0.5
+    @State private var milestoneOpacity: Double = 0
+    @State private var milestoneYOffset: CGFloat = 0
+    @State private var crossedMilestones: Set<Int> = []
+    @State private var showConfetti: Bool = false
+    @State private var confettiParticles: [ConfettiParticle] = []
+    
+    // Show entire trade history (no limit)
+    private let minTicksForDisplay = 30 // Minimum points before we start compressing
     private var isProfitable: Bool { pnl >= 0 }
     private var accentColor: Color { isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) }
+    
+    // Milestones to celebrate
+    private let milestones: [(percent: Int, emoji: String, text: String)] = [
+        (25, "💫", "+25%"),
+        (50, "🔥", "+50%"),
+        (75, "⚡️", "+75%"),
+        (100, "💰", "2X!"),
+        (150, "🚀", "+150%"),
+        (200, "💎", "3X!"),
+        (300, "👑", "4X!")
+    ]
     
     private var pnlPercent: Double { (pnl / betAmount) * 100 }
     
@@ -121,6 +160,16 @@ struct SimpleChartView: View {
                 if overlayText != nil {
                     tradeOverlay
                 }
+                
+                // Milestone Celebration Overlay
+                if milestoneText != nil {
+                    milestoneOverlay
+                }
+                
+                // Confetti Particles
+                if showConfetti {
+                    confettiView
+                }
             }
         }
         .opacity(opacity)
@@ -135,6 +184,7 @@ struct SimpleChartView: View {
             withAnimation(.interpolatingSpring(stiffness: 80, damping: 12)) {
                 displayPNL = newValue
             }
+            checkMilestones(newPNLPercent: (newValue / betAmount) * 100)
         }
         .onChange(of: overlayText) { newValue in
             if newValue != nil {
@@ -190,6 +240,159 @@ struct SimpleChartView: View {
         }
     }
     
+    // MARK: - Milestone Celebration Overlay
+    private var milestoneOverlay: some View {
+        VStack(spacing: 4) {
+            Text(milestoneEmoji)
+                .font(.system(size: 48))
+            
+            if let text = milestoneText {
+                Text(text)
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.3))
+                    .shadow(color: Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.8), radius: 12)
+            }
+        }
+        .scaleEffect(milestoneScale)
+        .opacity(milestoneOpacity)
+        .offset(y: milestoneYOffset)
+    }
+    
+    // MARK: - Confetti View
+    private var confettiView: some View {
+        GeometryReader { geo in
+            ForEach(confettiParticles) { particle in
+                Circle()
+                    .fill(particle.color)
+                    .frame(width: particle.size, height: particle.size)
+                    .position(x: particle.x, y: particle.y)
+                    .opacity(particle.opacity)
+                    .blur(radius: particle.size > 6 ? 0 : 0.5)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+    
+    // MARK: - Milestone Checking
+    private func checkMilestones(newPNLPercent: Double) {
+        guard newPNLPercent > 0 else { return }
+        
+        for milestone in milestones {
+            let milestonePercent = milestone.percent
+            
+            // Check if we crossed this milestone and haven't celebrated it yet
+            if Int(newPNLPercent) >= milestonePercent && !crossedMilestones.contains(milestonePercent) {
+                crossedMilestones.insert(milestonePercent)
+                triggerMilestoneCelebration(emoji: milestone.emoji, text: milestone.text)
+                break // Only trigger one milestone at a time
+            }
+        }
+    }
+    
+    // MARK: - Trigger Milestone Celebration
+    private func triggerMilestoneCelebration(emoji: String, text: String) {
+        milestoneEmoji = emoji
+        milestoneText = text
+        milestoneYOffset = 0
+        
+        // Haptic feedback
+        HapticManager.shared.tradeComplete()
+        
+        // Spawn confetti
+        spawnConfetti()
+        
+        // Animate in with bounce
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) {
+            milestoneScale = 1.2
+            milestoneOpacity = 1.0
+        }
+        
+        // Settle to normal size
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
+                milestoneScale = 1.0
+            }
+        }
+        
+        // Float up and fade out
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            withAnimation(.easeOut(duration: 0.8)) {
+                milestoneOpacity = 0
+                milestoneYOffset = -50
+                milestoneScale = 0.8
+            }
+        }
+        
+        // Clear milestone text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            milestoneText = nil
+            showConfetti = false
+            confettiParticles.removeAll()
+        }
+    }
+    
+    // MARK: - Confetti Spawning
+    private func spawnConfetti() {
+        showConfetti = true
+        confettiParticles.removeAll()
+        
+        let colors: [Color] = [
+            Color(red: 1.0, green: 0.85, blue: 0.3), // Gold
+            Color(red: 0.2, green: 0.95, blue: 0.5), // Green
+            Color(red: 1.0, green: 0.4, blue: 0.4),  // Red
+            Color(red: 0.4, green: 0.8, blue: 1.0),  // Blue
+            Color.white
+        ]
+        
+        // Create initial particles at center
+        for i in 0..<20 {
+            let particle = ConfettiParticle(
+                id: i,
+                x: 180 + CGFloat.random(in: -20...20),
+                y: 120,
+                size: CGFloat.random(in: 4...10),
+                color: colors.randomElement() ?? .white,
+                opacity: 1.0,
+                velocityX: CGFloat.random(in: -8...8),
+                velocityY: CGFloat.random(in: (-12)...(-4))
+            )
+            confettiParticles.append(particle)
+        }
+        
+        // Animate particles outward
+        animateConfetti()
+    }
+    
+    // MARK: - Confetti Animation Loop
+    private func animateConfetti() {
+        // Run animation for ~1.5 seconds
+        var frameCount = 0
+        let maxFrames = 90 // ~1.5s at 60fps
+        
+        Timer.scheduledTimer(withTimeInterval: 1/60, repeats: true) { timer in
+            frameCount += 1
+            
+            if frameCount >= maxFrames || confettiParticles.isEmpty {
+                timer.invalidate()
+                return
+            }
+            
+            for i in 0..<confettiParticles.count {
+                // Apply physics
+                confettiParticles[i].x += confettiParticles[i].velocityX
+                confettiParticles[i].y += confettiParticles[i].velocityY
+                confettiParticles[i].velocityY += 0.3 // Gravity
+                confettiParticles[i].velocityX *= 0.98 // Air resistance
+                confettiParticles[i].opacity -= 0.015 // Fade out
+            }
+        }
+    }
+    
+    // Dynamic color based on displayed PNL (with fluctuation)
+    private var liveAccentColor: Color {
+        displayedPNL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+    }
+    
     // MARK: - PNL Section (Unrealized/Live PNL)
     private var pnlSection: some View {
         HStack {
@@ -197,14 +400,14 @@ struct SimpleChartView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(accentColor)
+                        .fill(liveAccentColor)
                         .frame(width: 8, height: 8)
-                        .shadow(color: accentColor, radius: 4)
+                        .shadow(color: liveAccentColor, radius: 4)
                     
-                    Text(isProfitable ? "WINNING" : "LOSING")
+                    Text(displayedPNL >= 0 ? "WINNING" : "LOSING")
                         .font(.system(size: 9, weight: .black, design: .rounded))
                         .tracking(1)
-                        .foregroundColor(accentColor)
+                        .foregroundColor(liveAccentColor)
                 }
                 
                 // Timer
@@ -229,30 +432,30 @@ struct SimpleChartView: View {
                     .tracking(1)
                     .foregroundColor(.white.opacity(0.4))
                 
-                // Main PNL
+                // Main PNL (with micro-fluctuation)
                 HStack(spacing: 0) {
-                    Text(isProfitable ? "+" : "-")
+                    Text(displayedPNL >= 0 ? "+" : "-")
                         .font(.system(size: 28, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     Text("$")
                         .font(.system(size: 28, weight: .black, design: .rounded))
                         .foregroundColor(.white)
-                    Text(String(format: "%.2f", abs(displayPNL)))
+                    Text(String(format: "%.2f", abs(displayedPNL)))
                         .font(.system(size: 28, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                         .contentTransition(.numericText())
                 }
                 .shadow(color: accentColor.opacity(0.8), radius: 10)
                 
-                // Percentage
+                // Percentage (with micro-fluctuation)
                 HStack(spacing: 4) {
-                    Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                    Image(systemName: displayedPNL >= 0 ? "arrow.up.right" : "arrow.down.right")
                         .font(.system(size: 10, weight: .bold))
-                    Text(String(format: "%.1f%%", abs(pnlPercent)))
+                    Text(String(format: "%.1f%%", abs((displayedPNL / betAmount) * 100)))
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .contentTransition(.numericText())
                 }
-                .foregroundColor(accentColor)
+                .foregroundColor(displayedPNL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
             }
         }
         .padding(.horizontal, 20)
@@ -280,12 +483,41 @@ struct SimpleChartView: View {
                         .offset(x: 16, y: 8)
                 }
                 
+                // Buy/Sell markers
+                markersView(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
                 // Focused dot
                 focusedDot(width: width, height: height)
                     .offset(x: 16, y: 8)
             }
         }
         .padding(.bottom, 12)
+    }
+    
+    // MARK: - Buy/Sell Markers
+    private func markersView(width: CGFloat, height: CGFloat) -> some View {
+        let pointCount = max(tickHistory.count, minTicksForDisplay)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        return ZStack {
+            ForEach(markers) { marker in
+                // Only show if marker is within current tick history
+                if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
+                    let x = CGFloat(marker.tickIndex) * stepX
+                    let y = (height / 2) - (marker.pnlValue * height * 0.4)
+                    
+                    // Marker image
+                    Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 24, height: 24)
+                        .shadow(color: marker.type.color.opacity(0.6), radius: 4)
+                        .position(x: x, y: y - 16) // Position above the chart line
+                }
+            }
+        }
+        .frame(width: width, height: height)
     }
     
     // MARK: - Grid
@@ -328,26 +560,27 @@ struct SimpleChartView: View {
         }
     }
     
-    // MARK: - Chart Line
+    // MARK: - Chart Line (shows entire history)
     private func tickChartLine(width: CGFloat, height: CGFloat) -> some View {
         let ticks = tickHistory
-        let stepX = width / CGFloat(maxTicks - 1)
+        // Scale to fit all history - use max of actual count or minimum for smooth start
+        let pointCount = max(ticks.count, minTicksForDisplay)
+        let stepX = width / CGFloat(pointCount - 1)
         
         return ZStack {
             // Fill
             Path { path in
                 guard ticks.count > 1 else { return }
-                let visibleTicks = Array(ticks.suffix(maxTicks))
                 
                 path.move(to: CGPoint(x: 0, y: height / 2))
                 
-                for (index, tick) in visibleTicks.enumerated() {
+                for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
                     let y = (height / 2) - (tick * height * 0.4)
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 
-                let lastX = CGFloat(visibleTicks.count - 1) * stepX
+                let lastX = CGFloat(ticks.count - 1) * stepX
                 path.addLine(to: CGPoint(x: lastX, y: height / 2))
                 path.addLine(to: CGPoint(x: 0, y: height / 2))
                 path.closeSubpath()
@@ -368,9 +601,8 @@ struct SimpleChartView: View {
             // Line
             Path { path in
                 guard ticks.count > 1 else { return }
-                let visibleTicks = Array(ticks.suffix(maxTicks))
                 
-                for (index, tick) in visibleTicks.enumerated() {
+                for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
                     let y = (height / 2) - (tick * height * 0.4)
                     
@@ -398,7 +630,10 @@ struct SimpleChartView: View {
     private func focusedDot(width: CGFloat, height: CGFloat) -> some View {
         let currentTick = tickHistory.last ?? 0
         let y = (height / 2) - (currentTick * height * 0.4)
-        let x = width - 10
+        // Position dot at the end of the chart line
+        let pointCount = max(tickHistory.count, minTicksForDisplay)
+        let stepX = width / CGFloat(pointCount - 1)
+        let x = CGFloat(tickHistory.count - 1) * stepX
         
         return ZStack {
             // Outer glow pulse (largest, most diffused)
@@ -448,11 +683,18 @@ struct SimpleChartView: View {
     
     // MARK: - Animations
     private func startAnimations() {
-        tickHistory = Array(repeating: 0, count: 10)
+        // Start with more history points for smoother initial chart
+        tickHistory = Array(repeating: 0, count: 20)
         lastPNL = 0
         microNoise = 0
         noiseVelocity = 0
         previousTick = 0
+        
+        // Initialize PNL noise state
+        displayedPNL = pnl
+        lastRealPNL = pnl
+        pnlNoisePhase = Double.random(in: 0...(.pi * 2)) // Random start phase
+        pnlNoiseVelocity = 0
         
         withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
             glowIntensity = 1.0
@@ -463,22 +705,62 @@ struct SimpleChartView: View {
     private func updateTick() {
         elapsedTime = Date().timeIntervalSince(tradeStartTime)
         
-        let normalizedPNL = CGFloat(max(-1, min(1, pnl / (betAmount * 0.5))))
-        lastPNL += (normalizedPNL - lastPNL) * 0.08
+        // Detect if we got a new real price point (PNL changed significantly)
+        let pnlChanged = abs(pnl - lastRealPNL) > 0.001
+        if pnlChanged {
+            lastRealPNL = pnl
+        }
         
-        let randomAccel = CGFloat.random(in: -0.15...0.15)
-        noiseVelocity = noiseVelocity * 0.85 + randomAccel
-        noiseVelocity = max(-0.2, min(0.2, noiseVelocity))
+        // Fluid PNL micro-fluctuation between price updates (±0.05% of bet)
+        // Use smooth sine-wave based oscillation with random drift
+        let fluctuationAmount = betAmount * 0.0005 // 0.05% of bet
+        
+        // Add random acceleration to phase velocity for organic movement
+        let phaseAccel = Double.random(in: -0.3...0.3)
+        pnlNoiseVelocity = pnlNoiseVelocity * 0.92 + phaseAccel
+        pnlNoiseVelocity = max(-0.5, min(0.5, pnlNoiseVelocity))
+        pnlNoisePhase += 0.15 + pnlNoiseVelocity * 0.1
+        
+        // Combine sine waves for more organic fluctuation
+        let primaryWave = sin(pnlNoisePhase)
+        let secondaryWave = sin(pnlNoisePhase * 1.7 + 0.5) * 0.4
+        let tertiaryWave = sin(pnlNoisePhase * 2.3 + 1.2) * 0.2
+        let combinedNoise = (primaryWave + secondaryWave + tertiaryWave) / 1.6
+        
+        // Apply fluctuation to displayed PNL
+        let pnlNoise = combinedNoise * fluctuationAmount
+        displayedPNL = pnl + pnlNoise
+        
+        // Normalize for chart (use displayedPNL with noise)
+        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.5))))
+        lastPNL += (normalizedPNL - lastPNL) * 0.12 // Slightly faster tracking
+        
+        // Additional chart micro-noise for visual texture
+        let randomAccel = CGFloat.random(in: -0.12...0.12)
+        noiseVelocity = noiseVelocity * 0.88 + randomAccel
+        noiseVelocity = max(-0.15, min(0.15, noiseVelocity))
         microNoise += noiseVelocity
-        microNoise = microNoise * 0.95
+        microNoise = microNoise * 0.92
         
-        let newTick = lastPNL + microNoise * 0.15
+        let newTick = lastPNL + microNoise * 0.12
         tickHistory.append(newTick)
         
-        if tickHistory.count > maxTicks + 20 {
-            tickHistory.removeFirst()
-        }
+        // Notify parent of current tick count and history
+        onTickUpdate?(tickHistory.count)
+        onHistoryUpdate?(tickHistory)
     }
+}
+
+// MARK: - Confetti Particle Model
+struct ConfettiParticle: Identifiable {
+    let id: Int
+    var x: CGFloat
+    var y: CGFloat
+    var size: CGFloat
+    var color: Color
+    var opacity: Double
+    var velocityX: CGFloat
+    var velocityY: CGFloat
 }
 
 #Preview {

@@ -3,6 +3,8 @@ import Combine
 import PrivySDK
 
 class PrivyManager: ObservableObject {
+    static let shared = PrivyManager()
+    
     @Published var isAuthenticated = false
     @Published var userId: String?
     @Published var embeddedWalletAddress: String?
@@ -15,8 +17,16 @@ class PrivyManager: ObservableObject {
     
     private var privy: Privy?
     private var authStateTask: Task<Void, Never>?
+    private var isInitialized = false
     
     init() {
+        // Don't initialize synchronously - delay until after first frame
+        // This prevents blocking the launch screen
+    }
+    
+    func ensureInitialized() {
+        guard !isInitialized else { return }
+        isInitialized = true
         initializePrivy()
     }
     
@@ -115,6 +125,29 @@ class PrivyManager: ObservableObject {
         await privy.onNetworkRestored()
     }
     
+    /// Get the current access token for API authentication
+    /// Returns nil if user is not authenticated
+    func getAccessToken() async -> String? {
+        // Get user from currentUser or fetch from privy
+        var user: (any PrivyUser)? = currentUser
+        if user == nil {
+            user = await privy?.getUser()
+        }
+        
+        guard let authenticatedUser = user else {
+            print("No authenticated user found")
+            return nil
+        }
+        
+        do {
+            let token = try await authenticatedUser.getAccessToken()
+            return token
+        } catch {
+            print("Failed to get access token: \(error)")
+            return nil
+        }
+    }
+    
     private func updateWalletAddress(from user: any PrivyUser) {
         // Get the first embedded Ethereum wallet address
         if let wallet = user.embeddedEthereumWallets.first {
@@ -195,6 +228,30 @@ class PrivyManager: ObservableObject {
         Task {
             do {
                 _ = try await privy.sms.loginWithCode(code, sentTo: phoneNumber)
+                // Auth state will be updated via the stream
+                await MainActor.run {
+                    completion(true, nil)
+                }
+            } catch {
+                await MainActor.run {
+                    completion(false, error.localizedDescription)
+                }
+            }
+        }
+    }
+    
+    // MARK: - Google OAuth
+    func loginWithGoogle(completion: @escaping (Bool, String?) -> Void) {
+        guard let privy = privy else {
+            completion(false, "Privy SDK not initialized")
+            return
+        }
+        
+        Task {
+            do {
+                // Use the URL scheme from Info.plist (must match clientId)
+                let appUrlScheme = "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
+                _ = try await privy.oAuth.login(with: .google, appUrlScheme: appUrlScheme)
                 // Auth state will be updated via the stream
                 await MainActor.run {
                     completion(true, nil)
