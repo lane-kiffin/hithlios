@@ -2,7 +2,18 @@ import SwiftUI
 
 struct StatsView: View {
     @Environment(\.dismiss) var dismiss
-    @ObservedObject var backend = BackendAPIManager.shared
+    @ObservedObject var supabaseManager = SupabaseManager.shared
+    @ObservedObject var privyManager: PrivyManager
+    @State private var isLoading = true
+    
+    init(privyManager: PrivyManager? = nil) {
+        // Allow optional privyManager for preview
+        if let privyManager = privyManager {
+            self.privyManager = privyManager
+        } else {
+            self.privyManager = PrivyManager()
+        }
+    }
     
     var body: some View {
         ZStack {
@@ -12,72 +23,434 @@ struct StatsView: View {
                 header
                     .padding(.top, 10)
                 
-                Spacer()
-                
-                // Stats content
-                VStack(spacing: 20) {
-                    Image(systemName: "chart.bar.fill")
-                        .font(.system(size: 60))
-                        .foregroundColor(.blue.opacity(0.6))
-                    
-                    Text("Your Stats")
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    
-                    // Account NAV
-                    VStack(spacing: 8) {
-                        Text("Account Value")
-                            .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.6))
+                if isLoading {
+                    // Skeleton loading state
+                    VStack(spacing: 20) {
+                        SkeletonCircle(size: 60)
                         
-                        Text("$\(String(format: "%.2f", backend.accountNav))")
-                            .font(.system(size: 36, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
-                    }
-                    .padding(.top, 16)
-                    
-                    // Current Leverage
-                    HStack(spacing: 32) {
-                        VStack(spacing: 4) {
-                            Text("\(String(format: "%.0f", backend.currentLeverage * 10))x")  // Display 10x real
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                            Text("Leverage")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.5))
-                        }
+                        SkeletonTextLine(width: 120, height: 24)
                         
-                        VStack(spacing: 4) {
-                            Text("\(backend.positions.count)")
-                                .font(.system(size: 20, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                            Text("Positions")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundColor(.white.opacity(0.5))
+                        VStack(spacing: 8) {
+                            SkeletonTextLine(width: 100, height: 14)
+                            SkeletonTextLine(width: 150, height: 36)
                         }
+                        .padding(.top, 16)
+                        
+                        HStack(spacing: 32) {
+                            VStack(spacing: 4) {
+                                SkeletonTextLine(width: 50, height: 20)
+                                SkeletonTextLine(width: 60, height: 12)
+                            }
+                            
+                            VStack(spacing: 4) {
+                                SkeletonTextLine(width: 30, height: 20)
+                                SkeletonTextLine(width: 70, height: 12)
+                            }
+                        }
+                        .padding(.top, 8)
                     }
-                    .padding(.top, 8)
+                    .padding(32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 24)
+                            .fill(Color.black.opacity(0.3))
+                            .background(
+                                RoundedRectangle(cornerRadius: 24)
+                                    .fill(.ultraThinMaterial)
+                                    .opacity(0.2)
+                            )
+                    )
+                    .padding(.horizontal, 32)
+                } else {
+                    // Stats content from Supabase
+                    let profile = supabaseManager.currentProfile
+                    
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 24) {
+                            // Header Icon and Title
+                            VStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color.blue.opacity(0.3),
+                                                    Color.purple.opacity(0.2)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .frame(width: 80, height: 80)
+                                    
+                                    Image(systemName: "chart.bar.fill")
+                                        .font(.system(size: 36, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.9))
+                                }
+                                
+                                Text("Your Stats")
+                                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white)
+                            }
+                            .padding(.top, 8)
+                            
+                            // Balance and P&L Cards
+                            let totalPnl = profile?.totalPnl ?? 0
+                            let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+                            
+                            HStack(spacing: 12) {
+                                // Balance Card
+                                VStack(spacing: 10) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "dollarsign.circle.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Text("Balance")
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .foregroundColor(.white.opacity(0.7))
+                                    }
+                                    Text("$\(String(format: "%.2f", profile?.balance ?? 0))")
+                                        .font(.system(size: 32, weight: .black, design: .rounded))
+                                        .foregroundColor(.white)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(20)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 20)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    Color.white.opacity(0.15),
+                                                    Color.white.opacity(0.08)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 20)
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.3)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 20)
+                                                .stroke(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            Color.white.opacity(0.2),
+                                                            Color.white.opacity(0.05)
+                                                        ],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    ),
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                )
+                                
+                                // P&L Card
+                                VStack(spacing: 10) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.up.right.circle.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Text("Total P&L")
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .foregroundColor(.white.opacity(0.7))
+                                    }
+                                    Text("\(totalPnl >= 0 ? "+" : "")$\(String(format: "%.2f", totalPnl))")
+                                        .font(.system(size: 32, weight: .black, design: .rounded))
+                                        .foregroundColor(pnlColor)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(20)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 20)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [
+                                                    pnlColor.opacity(0.2),
+                                                    pnlColor.opacity(0.08)
+                                                ],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 20)
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.3)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 20)
+                                                .stroke(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            pnlColor.opacity(0.3),
+                                                            pnlColor.opacity(0.1)
+                                                        ],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    ),
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                )
+                            }
+                            
+                            // Trading Stats Section
+                            if let profile = profile, profile.totalSpins > 0 {
+                                VStack(alignment: .leading, spacing: 16) {
+                                    HStack {
+                                        Image(systemName: "chart.line.uptrend.xyaxis")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Text("Trading Performance")
+                                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                                            .foregroundColor(.white)
+                                        Spacer()
+                                    }
+                                    
+                                    LazyVGrid(columns: [
+                                        GridItem(.flexible()),
+                                        GridItem(.flexible()),
+                                        GridItem(.flexible()),
+                                        GridItem(.flexible())
+                                    ], spacing: 12) {
+                                        StatCard(
+                                            value: "\(profile.totalSpins)",
+                                            label: "Trades",
+                                            icon: "arrow.triangle.2.circlepath",
+                                            color: .white
+                                        )
+                                        
+                                        StatCard(
+                                            value: String(format: "%.1f%%", Double(profile.wins) / Double(profile.totalSpins) * 100),
+                                            label: "Win Rate",
+                                            icon: "checkmark.circle.fill",
+                                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                                        )
+                                        
+                                        StatCard(
+                                            value: "\(profile.wins)",
+                                            label: "Wins",
+                                            icon: "arrow.up.circle.fill",
+                                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                                        )
+                                        
+                                        StatCard(
+                                            value: "\(profile.losses)",
+                                            label: "Losses",
+                                            icon: "arrow.down.circle.fill",
+                                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                                        )
+                                    }
+                                }
+                                .padding(24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 24)
+                                        .fill(Color.black.opacity(0.4))
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.3)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .stroke(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            Color.white.opacity(0.15),
+                                                            Color.white.opacity(0.05)
+                                                        ],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    ),
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                )
+                                
+                                // Volume, XP, and Referrals
+                                LazyVGrid(columns: [
+                                    GridItem(.flexible()),
+                                    GridItem(.flexible()),
+                                    profile.referralCount > 0 ? GridItem(.flexible()) : nil
+                                ].compactMap { $0 }, spacing: 12) {
+                                    StatCard(
+                                        value: "$\(formatVolume(profile.totalVolume))",
+                                        label: "Volume",
+                                        icon: "dollarsign.square.fill",
+                                        color: .white
+                                    )
+                                    
+                                    StatCard(
+                                        value: "\(profile.xp)",
+                                        label: "XP",
+                                        icon: "star.fill",
+                                        color: Color(red: 1.0, green: 0.85, blue: 0.3)
+                                    )
+                                    
+                                    if profile.referralCount > 0 {
+                                        StatCard(
+                                            value: "\(profile.referralCount)",
+                                            label: "Referrals",
+                                            icon: "person.2.fill",
+                                            color: Color(red: 0.4, green: 0.8, blue: 1.0)
+                                        )
+                                    }
+                                }
+                                .padding(24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 24)
+                                        .fill(Color.black.opacity(0.4))
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.3)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .stroke(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            Color.white.opacity(0.15),
+                                                            Color.white.opacity(0.05)
+                                                        ],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    ),
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                )
+                                
+                                // Best/Worst Trades
+                                HStack(spacing: 12) {
+                                    StatCard(
+                                        value: "+$\(String(format: "%.2f", profile.biggestWin))",
+                                        label: "Best Win",
+                                        icon: "trophy.fill",
+                                        color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                                    )
+                                    
+                                    StatCard(
+                                        value: "$\(String(format: "%.2f", abs(profile.biggestLoss)))",
+                                        label: "Worst Loss",
+                                        icon: "exclamationmark.triangle.fill",
+                                        color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                                    )
+                                }
+                                .padding(24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 24)
+                                        .fill(Color.black.opacity(0.4))
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.3)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .stroke(
+                                                    LinearGradient(
+                                                        colors: [
+                                                            Color.white.opacity(0.15),
+                                                            Color.white.opacity(0.05)
+                                                        ],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    ),
+                                                    lineWidth: 1
+                                                )
+                                        )
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 16)
+                        .padding(.bottom, 40)
+                    }
                 }
-                .padding(32)
-                .background(
-                    RoundedRectangle(cornerRadius: 24)
-                        .fill(Color.black.opacity(0.3))
-                        .background(
-                            RoundedRectangle(cornerRadius: 24)
-                                .fill(.ultraThinMaterial)
-                                .opacity(0.2)
-                        )
-                )
-                .padding(.horizontal, 32)
                 
                 Spacer()
             }
         }
         .onAppear {
-            // Refresh stats
+            // Load profile from Supabase
             Task {
-                _ = try? await backend.fetchPositions()
+                isLoading = true
+                guard let userId = privyManager.userId else {
+                    await MainActor.run {
+                        isLoading = false
+                    }
+                    return
+                }
+                
+                await supabaseManager.fetchOrCreateProfile(
+                    privyUserId: userId,
+                    walletAddress: privyManager.embeddedWalletAddress
+                )
+                
+                await MainActor.run {
+                    isLoading = false
+                }
             }
+        }
+    }
+    
+    // MARK: - Format Volume
+    private func formatVolume(_ volume: Double) -> String {
+        if volume >= 1_000_000 {
+            return String(format: "%.1fM", volume / 1_000_000)
+        } else if volume >= 1_000 {
+            return String(format: "%.1fK", volume / 1_000)
+        } else {
+            return String(format: "%.0f", volume)
+        }
+    }
+    
+    // MARK: - Stat Card Component
+    private struct StatCard: View {
+        let value: String
+        let label: String
+        let icon: String
+        let color: Color
+        
+        var body: some View {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.system(size: 14))
+                        .foregroundColor(color.opacity(0.8))
+                    Text(value)
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundColor(color)
+                }
+                Text(label)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .padding(.horizontal, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.08),
+                                Color.white.opacity(0.03)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(.ultraThinMaterial)
+                            .opacity(0.15)
+                    )
+            )
         }
     }
     
@@ -110,5 +483,5 @@ struct StatsView: View {
 }
 
 #Preview {
-    StatsView()
+    StatsView(privyManager: PrivyManager())
 }

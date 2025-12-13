@@ -137,7 +137,17 @@ const userReminders = new Map();
 // BINANCE WEBSOCKET SETUP
 // ============================================
 function connectBinanceWebSocket(asset) {
-  const symbol = `${asset}USDT`.toUpperCase();
+  // Map assets to correct Binance Futures symbols
+  let symbol;
+  if (asset === 'FART') {
+    symbol = 'FARTCOINUSDT';
+  } else if (asset === 'BONK') {
+    symbol = '1000BONKUSDT'; // BONK uses 1000x contract
+  } else if (asset === 'WIF') {
+    symbol = 'WIFUSDT';
+  } else {
+    symbol = `${asset}USDT`.toUpperCase();
+  }
   const wsUrl = `wss://fstream.binance.com/ws/${symbol.toLowerCase()}@markPrice`;
   
   console.log(`[Binance] Connecting to ${symbol} mark price feed...`);
@@ -152,10 +162,13 @@ function connectBinanceWebSocket(asset) {
     try {
       const message = JSON.parse(data.toString());
       if (message.p) {
-        const price = parseFloat(message.p);
+        let price = parseFloat(message.p);
+        // For 1000BONK, the price is already per token (Binance returns mark price per token)
+        // No conversion needed - Binance handles the 1000x contract internally
         priceCache.set(asset, price);
         // Update PNL for all active trades of this asset
         updateTradesForAsset(asset, price);
+        console.log(`[Binance] Price update for ${asset} (${symbol}): $${price}`);
       }
     } catch (error) {
       console.error(`[Binance] Error parsing message for ${asset}:`, error);
@@ -163,7 +176,12 @@ function connectBinanceWebSocket(asset) {
   });
   
   ws.on('error', (error) => {
-    console.error(`[Binance] WebSocket error for ${asset}:`, error);
+    console.error(`[Binance] WebSocket error for ${asset} (${symbol}):`, error.message);
+    // Reconnect after delay
+    setTimeout(() => {
+      console.log(`[Binance] Reconnecting ${asset}...`);
+      connectBinanceWebSocket(asset);
+    }, 5000);
   });
   
   ws.on('close', () => {
@@ -174,8 +192,9 @@ function connectBinanceWebSocket(asset) {
   binanceConnections.set(asset, ws);
 }
 
-// Connect to BTC, ETH, SOL
-['BTC', 'ETH', 'SOL'].forEach(asset => {
+// Connect to FART, BONK, WIF
+// Note: Binance may use different symbol formats - adjust connectBinanceWebSocket if needed
+['FART', 'BONK', 'WIF'].forEach(asset => {
   connectBinanceWebSocket(asset);
 });
 

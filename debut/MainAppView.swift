@@ -119,7 +119,7 @@ struct SlotMachineView: View {
             ProfileView(privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showStats) {
-            StatsView()
+            StatsView(privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showDeposit) {
             DepositWithdrawView(transactionType: .deposit, privyManager: privyManager)
@@ -149,7 +149,8 @@ struct SlotMachineView: View {
                     tradeDuration: gameState.closeTime.timeIntervalSince(trade.timestamp),
                     tickHistory: gameState.finalTickHistory,
                     chartMarkers: gameState.chartMarkers,
-                    onDismiss: { showShareCard = false }
+                    onDismiss: { showShareCard = false },
+                    profile: SupabaseManager.shared.currentProfile
                 )
             }
         }
@@ -262,6 +263,11 @@ struct SlotMachineView: View {
                 .frame(height: 240)
                 .padding(.horizontal, 16)
                 
+                // Balance Display
+                balanceDisplay
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                
                 // Double / 50% Buttons (hide when closing)
                 if !gameState.isClosing {
                     positionButtons(trade: trade)
@@ -297,8 +303,11 @@ struct SlotMachineView: View {
     @ViewBuilder
     private func positionButtons(trade: SlotGameState.MysteryTrade) -> some View {
         let canDouble = gameState.balance >= trade.betAmount
-        // MOCK MODE: Enable 50% when we have doubled (more than 1 sub-position)
-        let canSellHalf = gameState.subPositions.count > 1
+        // Enable 50% when we have at least 1 position
+        let canSellHalf = !gameState.subPositions.isEmpty
+        // Calculate 50% of total principal for display
+        let totalPrincipal = gameState.subPositions.reduce(0) { $0 + ($1.principal * $1.sizeMultiplier) }
+        let halfPrincipal = totalPrincipal * 0.5
         
         HStack(spacing: 12) {
             // Double Button (Green)
@@ -350,15 +359,13 @@ struct SlotMachineView: View {
             }
             .disabled(!canDouble)
             
-            // 50% Button - Closes the last Double position
+            // 50% Button - Sells 50% of total position
             Button(action: {
-                // Get the principal of the last doubled position
-                let lastPositionPrincipal = gameState.subPositions.last?.principal ?? 0
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                     _ = gameState.sellHalf()
                 }
-                // Show sell overlay on chart (show principal of position being closed)
-                showChartOverlay(text: "-$\(String(format: "%.0f", lastPositionPrincipal))", type: .sell)
+                // Show sell overlay on chart (show 50% of total principal)
+                showChartOverlay(text: "-$\(String(format: "%.0f", halfPrincipal))", type: .sell)
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "minus.circle.fill")
@@ -451,6 +458,54 @@ struct SlotMachineView: View {
         .shadow(color: Color.black.opacity(0.2), radius: 8, x: 0, y: 4)
     }
     
+    // MARK: - Balance Display
+    private var balanceDisplay: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "dollarsign.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white.opacity(0.7))
+            
+            Text("Balance")
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.6))
+            
+            Spacer()
+            
+            Text("$\(String(format: "%.2f", gameState.balance))")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.black.opacity(0.3))
+                
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(.ultraThinMaterial)
+                    .opacity(0.2)
+                
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.05), location: 0),
+                                .init(color: Color.clear, location: 0.5)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            }
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.white.opacity(0.1), lineWidth: 1)
+        )
+    }
+    
     // MARK: - Show Chart Overlay
     private func showChartOverlay(text: String, type: ChartOverlayType) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
@@ -480,6 +535,8 @@ struct SlotMachineView: View {
             totalBuyAmount: gameState.totalBuyAmount,
             totalSells: gameState.totalSells,
             totalSellAmount: gameState.totalSellAmount,
+            tickHistory: gameState.finalTickHistory,
+            chartMarkers: gameState.chartMarkers,
             onShare: { showShareCard = true },
             onSpinAgain: {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
@@ -503,7 +560,9 @@ struct SlotMachineView: View {
     private func shareTradeResult(trade: SlotGameState.MysteryTrade) {
         Task { @MainActor in
             // Compose the share card image
-            let profile: UserProfile? = nil // Profile from backend not implemented yet
+            let profile = SupabaseManager.shared.currentProfile
+            print("DEBUG ShareTradeResult - Profile: \(String(describing: profile))")
+            print("DEBUG ShareTradeResult - Username: \(profile?.username ?? "nil"), ImageURL: \(profile?.profileImageUrl ?? "nil")")
             let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL  // 10x for display
             
             let image = await ShareCardRenderer.generateShareImage(
@@ -667,6 +726,12 @@ struct SlotMachineView: View {
             do {
                 let positionsResponse = try await BackendAPIManager.shared.fetchPositions()
                 
+                // Also fetch profile data for share card/footer
+                await SupabaseManager.shared.fetchOrCreateProfile(
+                    privyUserId: userId,
+                    walletAddress: privyManager.embeddedWalletAddress
+                )
+                
                 await MainActor.run {
                     gameState.balance = positionsResponse.accountNav
                     print("✅ Account loaded - NAV: $\(positionsResponse.accountNav), Positions: \(positionsResponse.positions.count)")
@@ -788,8 +853,8 @@ struct SidebarMenu: View {
                             // User info
                             if let walletAddress = privyManager.embeddedWalletAddress {
                                 Text(walletAddress.prefix(6) + "..." + walletAddress.suffix(4))
-                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                                    .foregroundColor(.white.opacity(0.5))
+                                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.7))
                                     .textSelection(.enabled)
                                     .onTapGesture {
                                         UIPasteboard.general.string = walletAddress
@@ -850,12 +915,12 @@ struct SidebarMenu: View {
                         }) {
                             HStack(spacing: 12) {
                                 Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .font(.system(size: 18, weight: .medium))
+                                    .font(.system(size: 20, weight: .semibold))
                                 Text("Logout")
-                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
                                 Spacer()
                             }
-                            .foregroundColor(.red.opacity(0.9))
+                            .foregroundColor(.red)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 16)
                         }
@@ -865,29 +930,46 @@ struct SidebarMenu: View {
                     .frame(width: 280)
                     .background(
                         ZStack {
-                            // Dark glass background
-                            Color.black.opacity(0.85)
+                            // Premium dark glass background
+                            Color.black.opacity(0.95)
                             
-                            // Subtle gradient
+                            // Ultra-thin material blur
+                            RoundedRectangle(cornerRadius: 0)
+                                .fill(.ultraThinMaterial)
+                                .opacity(0.3)
+                            
+                            // Subtle inner glow
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(0.08),
-                                    Color.white.opacity(0.02)
+                                    Color.white.opacity(0.12),
+                                    Color.white.opacity(0.03),
+                                    Color.white.opacity(0.01)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
+                            )
+                            
+                            // Accent glow on left edge
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.15),
+                                    Color.clear
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
                             )
                         }
                         .ignoresSafeArea()
                     )
                     .overlay(
-                        // Right edge highlight
+                        // Stronger right edge highlight
                         Rectangle()
-                            .fill(Color.white.opacity(0.1))
-                            .frame(width: 1)
+                            .fill(Color.white.opacity(0.2))
+                            .frame(width: 2)
                             .ignoresSafeArea(),
                         alignment: .trailing
                     )
+                    .shadow(color: Color.black.opacity(0.5), radius: 20, x: 5, y: 0)
                     .transition(.move(edge: .leading))
                 }
                 
@@ -919,25 +1001,42 @@ struct MenuItemButton: View {
         }) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(.white.opacity(0.7))
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.white)
                     .frame(width: 24)
                 
                 Text(title)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.9))
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
                 
                 Spacer()
                 
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.3))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white.opacity(0.5))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
             .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(isPressed ? Color.white.opacity(0.1) : Color.clear)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(isPressed ? Color.white.opacity(0.15) : Color.clear)
+                    
+                    // Subtle left accent bar when pressed
+                    if isPressed {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.2),
+                                        Color.clear
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    }
+                }
             )
         }
         .buttonStyle(PlainButtonStyle())
@@ -1000,6 +1099,7 @@ class SlotGameState: ObservableObject {
     @Published var chartMarkers: [ChartMarker] = []
     @Published var chartTickCount: Int = 0 // Current tick count from chart
     @Published var finalTickHistory: [CGFloat] = [] // Captured tick history for share card
+    @Published var priceHistory: [Double] = [] // Price history for live activity widget
     
     // Backend API manager
     private var backend: BackendAPIManager { BackendAPIManager.shared }
@@ -1060,9 +1160,9 @@ class SlotGameState: ObservableObject {
     // Fallback prices if WebSocket not connected
     private func getFallbackPrice(for asset: String) -> Double {
         switch asset {
-        case "BTC": return 97500
-        case "ETH": return 3450
-        case "SOL": return 185
+        case "FART": return 0.0001
+        case "BONK": return 0.00002
+        case "WIF": return 2.5
         default: return 100
         }
     }
@@ -1101,8 +1201,8 @@ class SlotGameState: ObservableObject {
             // ========== MOCK MODE: Generate random trade locally ==========
             if SlotGameState.useMockMode {
                 // Random asset from available
-                let assets = ["ETH", "BTC", "SOL"]
-                let randomAsset = assets.randomElement() ?? "ETH"
+                let assets = ["FART", "BONK", "WIF"]
+                let randomAsset = assets.randomElement() ?? "FART"
                 
                 // High leverage for exciting gameplay (500x-1000x simulated)
                 let leverages = [500, 750, 1000]
@@ -1306,6 +1406,12 @@ class SlotGameState: ObservableObject {
                         print("📊 \(trade.asset): \(Int(realLeverage))x | Current $\(String(format: "%.2f", currentPrice)) | Principal: $\(String(format: "%.2f", totalActivePrincipal)) | PNL: $\(String(format: "%.2f", totalPNL))")
                     }
                     
+                    // Track price history for live activity widget (keep last 50 points)
+                    self.priceHistory.append(currentPrice)
+                    if self.priceHistory.count > 50 {
+                        self.priceHistory.removeFirst()
+                    }
+                    
                     // Update Live Activity
                     self.updateLiveActivity(
                         currentPrice: currentPrice,
@@ -1325,12 +1431,18 @@ class SlotGameState: ObservableObject {
     private func updateLiveActivity(currentPrice: Double, elapsedTime: TimeInterval) {
         guard let trade = currentTrade else { return }
         
+        // Convert CGFloat tick history to Double for live activity
+        let tickHist = finalTickHistory.map { Double($0) }
+        
         LiveActivityManager.shared.updateLiveActivity(
             pnl: currentPNL,
             pnlPercent: currentPNLPercent,
             currentPrice: currentPrice,
             entryPrice: entryPrice,
-            elapsedTime: elapsedTime
+            elapsedTime: elapsedTime,
+            priceHistory: priceHistory,
+            tickHistory: tickHist,
+            markers: chartMarkers
         )
     }
     
@@ -1475,6 +1587,7 @@ class SlotGameState: ObservableObject {
             chartMarkers = []
             chartTickCount = 0
             finalTickHistory = []
+            priceHistory = []
             realizedPNL = 0.0
             realizedPrincipal = 0.0
             isClosing = false
@@ -1517,7 +1630,8 @@ class SlotGameState: ObservableObject {
             subPositions.append(newPosition)
             
             // Add chart marker for buy
-            let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.5, 1))))
+            // Reduced divisor (0.25 instead of 0.5) to show more volatility
+            let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
             let marker = ChartMarker(
                 type: .buy,
                 tickIndex: chartTickCount,
@@ -1564,7 +1678,8 @@ class SlotGameState: ObservableObject {
                     )
                     self.subPositions.append(newPosition)
                     
-                    let normalizedPNL = CGFloat(max(-1, min(1, self.currentPNL / max(self.currentPrincipal * 0.5, 1))))
+                    // Reduced divisor (0.25 instead of 0.5) to show more volatility
+                    let normalizedPNL = CGFloat(max(-1, min(1, self.currentPNL / max(self.currentPrincipal * 0.25, 1))))
                     let marker = ChartMarker(
                         type: .buy,
                         tickIndex: self.chartTickCount,
@@ -1595,17 +1710,18 @@ class SlotGameState: ObservableObject {
     }
     
     func sellHalf() -> Double {
-        // Must have at least 2 sub-positions (original + at least 1 double)
-        guard let trade = currentTrade, subPositions.count > 1 else { return 0 }
-        
-        // Get the last sub-position (most recent Double)
-        guard let lastPosition = subPositions.last else { return 0 }
+        // Must have at least 1 sub-position
+        guard let trade = currentTrade, !subPositions.isEmpty else { return 0 }
         
         // Haptic feedback immediately
         HapticManager.shared.positionClosed()
         
+        // Calculate total active principal (sum of all positions)
+        let totalActivePrincipal = subPositions.reduce(0) { $0 + ($1.principal * $1.sizeMultiplier) }
+        let halfPrincipal = totalActivePrincipal * 0.5 // 50% of total position
+        
         // Add chart marker for sell
-        let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.5, 1))))
+        let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
         let marker = ChartMarker(
             type: .sell,
             tickIndex: chartTickCount,
@@ -1613,88 +1729,141 @@ class SlotGameState: ObservableObject {
         )
         chartMarkers.append(marker)
         
-        // Calculate the PNL for this specific sub-position
-        let positionPrincipal = lastPosition.principal * lastPosition.sizeMultiplier
-        
-        // ========== MOCK MODE: Close position locally ==========
+        // ========== MOCK MODE: Close 50% of total position locally ==========
         if SlotGameState.useMockMode {
             let currentPrice = getLivePrice(for: trade.asset)
             let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
-            let priceChange = (currentPrice - lastPosition.entryPrice) / lastPosition.entryPrice
             let isLong = trade.direction == "LONG"
-            let positionPNL = isLong ? priceChange * leverage * positionPrincipal : -priceChange * leverage * positionPrincipal
             
-            let cashOutAmount = positionPrincipal + positionPNL
+            var totalCashOut: Double = 0
+            var totalPNLRealized: Double = 0
+            var remainingPrincipal = halfPrincipal
             
-            // Remove this sub-position
-            subPositions.removeLast()
+            // Close positions proportionally until we've closed 50%
+            var positionsToRemove: [Int] = []
+            for (index, position) in subPositions.enumerated().reversed() {
+                if remainingPrincipal <= 0 { break }
+                
+                let positionActivePrincipal = position.principal * position.sizeMultiplier
+                let principalToClose = min(positionActivePrincipal, remainingPrincipal)
+                let closeRatio = principalToClose / positionActivePrincipal
+                
+                // Calculate PNL for this portion
+                let priceChange = (currentPrice - position.entryPrice) / position.entryPrice
+                let positionPNL = isLong ? priceChange * leverage * principalToClose : -priceChange * leverage * principalToClose
+                
+                totalPNLRealized += positionPNL
+                totalCashOut += principalToClose + positionPNL
+                
+                // Update position size multiplier
+                if closeRatio >= 0.99 {
+                    // Close entire position
+                    positionsToRemove.append(index)
+                    currentPrincipal -= positionActivePrincipal
+                } else {
+                    // Partially close position
+                    subPositions[index].sizeMultiplier *= (1.0 - closeRatio)
+                    currentPrincipal -= principalToClose
+                }
+                
+                remainingPrincipal -= principalToClose
+            }
             
-            // Update current principal (reduce by closed position's principal)
-            currentPrincipal -= positionPrincipal
+            // Remove fully closed positions
+            for index in positionsToRemove.sorted(by: >) {
+                subPositions.remove(at: index)
+            }
             
             // Track realized amounts
-            realizedPNL += positionPNL
-            realizedPrincipal += positionPrincipal
+            realizedPNL += totalPNLRealized
+            realizedPrincipal += halfPrincipal
             
             // Track sells
             totalSells += 1
-            totalSellAmount += cashOutAmount
+            totalSellAmount += totalCashOut
             
             // Add cash out to balance
-            balance += cashOutAmount
+            balance += totalCashOut
             
-            print("🎰 MOCK SELL 50%: $\(String(format: "%.2f", cashOutAmount)) (Principal: $\(String(format: "%.2f", positionPrincipal)), PNL: $\(String(format: "%.2f", positionPNL)))")
+            print("🎰 MOCK SELL 50%: $\(String(format: "%.2f", totalCashOut)) (Principal: $\(String(format: "%.2f", halfPrincipal)), PNL: $\(String(format: "%.2f", totalPNLRealized)))")
             
-            return cashOutAmount
+            return totalCashOut
         }
         
         // ========== BACKEND MODE ==========
-        let estimatedCashOut = positionPrincipal
+        // For backend mode, we'll close positions proportionally
+        // Start with the most recent positions first
+        var totalCashOut: Double = 0
+        var remainingPrincipal = halfPrincipal
         
         Task { @MainActor in
             do {
-                let response = try await backend.closePosition(positionId: lastPosition.coin)
+                // Close positions from newest to oldest until we've closed 50%
+                var positionsToRemove: [Int] = []
                 
-                if response.success {
-                    let closePrice: Double
-                    if let closedPosition = response.closedPosition {
-                        closePrice = closedPosition.closePrice ?? lastPosition.entryPrice
-                    } else if let closeData = response.data {
-                        closePrice = closeData.price
-                    } else {
-                        closePrice = lastPosition.entryPrice
+                for (index, position) in subPositions.enumerated().reversed() {
+                    if remainingPrincipal <= 0 { break }
+                    
+                    let positionActivePrincipal = position.principal * position.sizeMultiplier
+                    let principalToClose = min(positionActivePrincipal, remainingPrincipal)
+                    
+                    // Try to close this position (or portion of it)
+                    let response = try await backend.closePosition(positionId: position.coin)
+                    
+                    if response.success {
+                        let closePrice: Double
+                        if let closedPosition = response.closedPosition {
+                            closePrice = closedPosition.closePrice ?? position.entryPrice
+                        } else if let closeData = response.data {
+                            closePrice = closeData.price
+                        } else {
+                            closePrice = position.entryPrice
+                        }
+                        
+                        let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
+                        let priceChange = (closePrice - position.entryPrice) / position.entryPrice
+                        let isLong = trade.direction == "LONG"
+                        let positionPNL = isLong ? priceChange * leverage * principalToClose : -priceChange * leverage * principalToClose
+                        
+                        let cashOutAmount = principalToClose + positionPNL
+                        totalCashOut += cashOutAmount
+                        
+                        if principalToClose >= positionActivePrincipal * 0.99 {
+                            // Close entire position
+                            positionsToRemove.append(index)
+                            self.currentPrincipal -= positionActivePrincipal
+                        } else {
+                            // Partially close (update multiplier)
+                            self.subPositions[index].sizeMultiplier *= (1.0 - (principalToClose / positionActivePrincipal))
+                            self.currentPrincipal -= principalToClose
+                        }
+                        
+                        self.realizedPNL += positionPNL
+                        self.realizedPrincipal += principalToClose
+                        remainingPrincipal -= principalToClose
                     }
-                    
-                    let leverage = Double(currentTrade?.leverage.replacingOccurrences(of: "x", with: "") ?? "10") ?? 10
-                    let priceChange = (closePrice - lastPosition.entryPrice) / lastPosition.entryPrice
-                    let isLong = currentTrade?.direction == "LONG"
-                    let positionPNL = isLong ? priceChange * leverage * positionPrincipal : -priceChange * leverage * positionPrincipal
-                    
-                    let cashOutAmount = positionPrincipal + positionPNL
-                    
-                    self.subPositions.removeLast()
-                    self.currentPrincipal -= positionPrincipal
-                    self.realizedPNL += positionPNL
-                    self.realizedPrincipal += positionPrincipal
-                    self.totalSells += 1
-                    self.totalSellAmount += cashOutAmount
-                    
-                    if let positions = try? await self.backend.fetchPositions() {
-                        self.balance = positions.accountNav
-                    }
-                    
-                    print("📉 Closed Double: $\(String(format: "%.2f", cashOutAmount)) (Principal: $\(String(format: "%.2f", positionPrincipal)), PNL: $\(String(format: "%.2f", positionPNL)))")
-                    
-                } else {
-                    print("❌ Close failed: \(response.error ?? response.message ?? "Unknown error")")
                 }
+                
+                // Remove fully closed positions
+                for index in positionsToRemove.sorted(by: >) {
+                    self.subPositions.remove(at: index)
+                }
+                
+                self.totalSells += 1
+                self.totalSellAmount += totalCashOut
+                
+                if let positions = try? await self.backend.fetchPositions() {
+                    self.balance = positions.accountNav
+                }
+                
+                print("📉 Closed 50%: $\(String(format: "%.2f", totalCashOut))")
                 
             } catch {
                 print("❌ Close backend error: \(error.localizedDescription)")
             }
         }
         
-        return estimatedCashOut
+        return totalCashOut
     }
     
     func liquidate() { closePosition(userId: currentUserId) }
@@ -1785,7 +1954,7 @@ struct ShareCardRenderer {
         }
     }
     
-    private static func loadProfileImage(urlString: String?) async -> UIImage? {
+    static func loadProfileImage(urlString: String?) async -> UIImage? {
         guard
             let urlString = urlString,
             let url = URL(string: urlString)
@@ -1863,6 +2032,16 @@ struct ShareTradeCard: View {
             return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
         }
         return "Hit Trader"
+    }
+    
+    private var referralLink: String {
+        if let name = profile?.username, !name.isEmpty {
+            return "hit.one/\(name.lowercased())"
+        }
+        if let wallet = profile?.walletAddress {
+            return "hit.one/\(String(wallet.prefix(6)).lowercased())"
+        }
+        return "hit.one"
     }
     
     var body: some View {
@@ -1967,12 +2146,15 @@ struct ShareTradeCard: View {
     // MARK: - PNL Section (HUGE and exciting)
     private var pnlSection: some View {
         VStack(spacing: 16) {
-            // Result label with emoji
+            // Result label with hit marker
             HStack(spacing: 16) {
-                Text(isProfit ? "🚀" : "📉")
-                    .font(.system(size: 64))
+                Image(isProfit ? "green-hit-button" : "red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 64, height: 64)
+                    .shadow(color: accent.opacity(0.6), radius: 8)
                 
-                Text(isProfit ? "PROFIT" : "LOSS")
+                Text(isProfit ? "WIN" : "LOSS")
                     .font(.system(size: 32, weight: .black, design: .rounded))
                     .tracking(4)
                     .foregroundColor(accent)
@@ -2093,6 +2275,17 @@ struct ShareTradeCard: View {
         let pointCount = max(ticks.count, 30)
         let stepX = width / CGFloat(pointCount - 1)
         
+        // Calculate dynamic scaling to ensure chart stays within bounds
+        // Find min/max tick values
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let tickRange = max(abs(minTick), abs(maxTick), 0.01) // Ensure we have a range
+        
+        // Use 50% of height for scaling (more conservative for share card to prevent overflow)
+        // Scale based on actual data range to ensure it fits
+        let maxScale = height * 0.5 // Use 50% of height max
+        let scaleFactor = min(maxScale / tickRange, maxScale) // Scale to fit, but cap at 50%
+        
         return ZStack {
             // Fill gradient
             Path { path in
@@ -2102,7 +2295,8 @@ struct ShareTradeCard: View {
                 
                 for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
-                    let y = (height / 2) - (tick * height * 0.4)
+                    // Scale dynamically to fit within container bounds
+                    let y = (height / 2) - (tick * scaleFactor)
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 
@@ -2130,7 +2324,8 @@ struct ShareTradeCard: View {
                 
                 for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
-                    let y = (height / 2) - (tick * height * 0.4)
+                    // Scale dynamically to fit within container bounds
+                    let y = (height / 2) - (tick * scaleFactor)
                     
                     if index == 0 {
                         path.move(to: CGPoint(x: x, y: y))
@@ -2153,7 +2348,8 @@ struct ShareTradeCard: View {
             // End dot
             if let lastTick = ticks.last {
                 let x = CGFloat(ticks.count - 1) * stepX
-                let y = (height / 2) - (lastTick * height * 0.4)
+                // Scale dynamically to fit within container bounds
+                let y = (height / 2) - (lastTick * scaleFactor)
                 
                 Circle()
                     .fill(accent)
@@ -2170,11 +2366,26 @@ struct ShareTradeCard: View {
         let pointCount = max(tickHistory.count, 30)
         let stepX = width / CGFloat(pointCount - 1)
         
+        // Calculate dynamic scaling to match chart line scaling
+        let ticks = tickHistory
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
+        let maxScale = height * 0.5
+        let scaleFactor = min(maxScale / tickRange, maxScale)
+        
+        // Calculate normalized PNL for final close position
+        // Use same normalization as chart markers (betAmount * 0.25)
+        let normalizedFinalPNL = CGFloat(max(-1, min(1, finalPNL / max(betAmount * 0.25, 1))))
+        let finalTickIndex = tickHistory.count > 0 ? tickHistory.count - 1 : 0
+        
         return ZStack {
+            // Existing buy/sell markers
             ForEach(chartMarkers) { marker in
                 if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
-                    let y = (height / 2) - (marker.pnlValue * height * 0.4)
+                    // Scale dynamically to match chart line and fit within container bounds
+                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
                     
                     // Marker with custom images
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
@@ -2184,6 +2395,19 @@ struct ShareTradeCard: View {
                         .shadow(color: marker.type.color.opacity(0.8), radius: 8)
                         .position(x: x, y: y - 28)
                 }
+            }
+            
+            // Final close marker (red hit marker at the end)
+            if tickHistory.count > 0 {
+                let x = CGFloat(finalTickIndex) * stepX
+                let y = (height / 2) - (normalizedFinalPNL * scaleFactor)
+                
+                Image("red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 40, height: 40)
+                    .shadow(color: Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.8), radius: 8)
+                    .position(x: x, y: y - 28) // Position above the chart line
             }
         }
         .frame(width: width, height: height)
@@ -2237,16 +2461,10 @@ struct ShareTradeCard: View {
             
             Spacer()
             
-            // Branding
-            VStack(alignment: .trailing, spacing: 6) {
-                Text("hit.one")
-                    .font(.system(size: 28, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-                
-                Text("Trade. Win. Share.")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.6))
-            }
+            // Referral Link
+            Text(referralLink)
+                .font(.system(size: 24, weight: .black, design: .rounded))
+                .foregroundColor(.white)
         }
     }
 }
@@ -2298,9 +2516,11 @@ struct ShareCardModal: View {
     let tickHistory: [CGFloat]
     let chartMarkers: [ChartMarker]
     let onDismiss: () -> Void
+    let profile: UserProfile?
     
     @State private var cardImage: UIImage? = nil
     @State private var isRendering = true
+    @State private var profileImage: UIImage? = nil
     
     private var isProfit: Bool { totalPNL >= 0 }
     private var accent: Color { isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) }
@@ -2359,8 +2579,8 @@ struct ShareCardModal: View {
                         totalSells: totalSells,
                         totalSellAmount: totalSellAmount,
                         tradeDuration: tradeDuration,
-                        profile: nil,
-                        profileImage: nil,
+                        profile: profile,
+                        profileImage: profileImage,
                         tickHistory: tickHistory,
                         chartMarkers: chartMarkers
                     )
@@ -2395,11 +2615,19 @@ struct ShareCardModal: View {
                 .padding(.bottom, 40)
             }
         }
+        .task {
+            if profileImage == nil {
+                profileImage = await ShareCardRenderer.loadProfileImage(urlString: profile?.profileImageUrl)
+            }
+        }
     }
     
     private func shareCard() {
         // Render the card to an image
         Task { @MainActor in
+            if profileImage == nil {
+                profileImage = await ShareCardRenderer.loadProfileImage(urlString: profile?.profileImageUrl)
+            }
             let image = await renderCardToImage()
             
             var items: [Any] = []
@@ -2436,6 +2664,16 @@ struct ShareCardModal: View {
     
     @MainActor
     private func renderCardToImage() async -> UIImage? {
+        // Ensure we have the profile image before rendering
+        let resolvedProfileImage: UIImage?
+        if let existing = profileImage {
+            resolvedProfileImage = existing
+        } else {
+            let loaded = await ShareCardRenderer.loadProfileImage(urlString: profile?.profileImageUrl)
+            resolvedProfileImage = loaded
+            profileImage = loaded
+        }
+        
         let view = ShareTradeCard(
             trade: trade,
             totalPNL: totalPNL,
@@ -2450,8 +2688,8 @@ struct ShareCardModal: View {
             totalSells: totalSells,
             totalSellAmount: totalSellAmount,
             tradeDuration: tradeDuration,
-            profile: nil,
-            profileImage: nil,
+            profile: profile,
+            profileImage: resolvedProfileImage,
             tickHistory: tickHistory,
             chartMarkers: chartMarkers
         )

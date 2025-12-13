@@ -57,7 +57,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		B332F1212EEB96C100C87321 /* debut.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = debut.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B332F1212EEB96C100C87321 /* 1000x.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = 1000x.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B332F12E2EEB96C200C87321 /* debutTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = debutTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B332F1382EEB96C200C87321 /* debutUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = debutUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivityWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,12 +66,12 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		B332F1522EEB97C700C87321 /* Exceptions for "debut" folder in "debut" target */ = {
+		B332F1522EEB97C700C87321 /* Exceptions for "debut" folder in "1000x" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = B332F1202EEB96C100C87321 /* debut */;
+			target = B332F1202EEB96C100C87321 /* 1000x */;
 		};
 		B332F1A12EEBD2CF00C87321 /* Exceptions for "LiveActivityWidget" folder in "LiveActivityWidgetExtension" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -87,8 +87,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				BetControls.swift,
-				ContainerStyles.swift,
-				ContentView.swift,
 				debutApp.swift,
 				DepositWithdrawView.swift,
 				HapticManager.swift,
@@ -115,7 +113,7 @@
 		B332F1232EEB96C100C87321 /* debut */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				B332F1522EEB97C700C87321 /* Exceptions for "debut" folder in "debut" target */,
+				B332F1522EEB97C700C87321 /* Exceptions for "debut" folder in "1000x" target */,
 				B332F1AD2EEBD39200C87321 /* Exceptions for "debut" folder in "LiveActivityWidgetExtension" target */,
 			);
 			path = debut;
@@ -196,7 +194,7 @@
 		B332F1222EEB96C100C87321 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				B332F1212EEB96C100C87321 /* debut.app */,
+				B332F1212EEB96C100C87321 /* 1000x.app */,
 				B332F12E2EEB96C200C87321 /* debutTests.xctest */,
 				B332F1382EEB96C200C87321 /* debutUITests.xctest */,
 				B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */,
@@ -216,9 +214,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		B332F1202EEB96C100C87321 /* debut */ = {
+		B332F1202EEB96C100C87321 /* 1000x */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = B332F1422EEB96C200C87321 /* Build configuration list for PBXNativeTarget "debut" */;
+			buildConfigurationList = B332F1422EEB96C200C87321 /* Build configuration list for PBXNativeTarget "1000x" */;
 			buildPhases = (
 				B332F11D2EEB96C100C87321 /* Sources */,
 				B332F11E2EEB96C100C87321 /* Frameworks */,
@@ -233,7 +231,7 @@
 			fileSystemSynchronizedGroups = (
 				B332F1232EEB96C100C87321 /* debut */,
 			);
-			name = debut;
+			name = 1000x;
 			packageProductDependencies = (
 				B332F1582EEB99AC00C87321 /* Privy */,
 				B332F16A2EEBAD5200C87321 /* Functions */,
@@ -243,7 +241,7 @@
 				B332F1722EEBAD5200C87321 /* Supabase */,
 			);
 			productName = debut;
-			productReference = B332F1212EEB96C100C87321 /* debut.app */;
+			productReference = B332F1212EEB96C100C87321 /* 1000x.app */;
 			productType = "com.apple.product-type.application";
 		};
 		B332F12D2EEB96C200C87321 /* debutTests */ = {
@@ -359,7 +357,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				B332F1202EEB96C100C87321 /* debut */,
+				B332F1202EEB96C100C87321 /* 1000x */,
 				B332F12D2EEB96C200C87321 /* debutTests */,
 				B332F1372EEB96C200C87321 /* debutUITests */,
 				B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */,
@@ -432,12 +430,12 @@
 /* Begin PBXTargetDependency section */
 		B332F1302EEB96C200C87321 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = B332F1202EEB96C100C87321 /* debut */;
+			target = B332F1202EEB96C100C87321 /* 1000x */;
 			targetProxy = B332F12F2EEB96C200C87321 /* PBXContainerItemProxy */;
 		};
 		B332F13A2EEB96C200C87321 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = B332F1202EEB96C100C87321 /* debut */;
+			target = B332F1202EEB96C100C87321 /* 1000x */;
 			targetProxy = B332F1392EEB96C200C87321 /* PBXContainerItemProxy */;
 		};
 		B332F19C2EEBD2CF00C87321 /* PBXTargetDependency */ = {
@@ -803,7 +801,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		B332F1422EEB96C200C87321 /* Build configuration list for PBXNativeTarget "debut" */ = {
+		B332F1422EEB96C200C87321 /* Build configuration list for PBXNativeTarget "1000x" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				B332F1432EEB96C200C87321 /* Debug */,

@@ -8,10 +8,9 @@ class PriceFeedManager: ObservableObject {
     
     // Published prices
     @Published var prices: [String: Double] = [
-        "BTC": 0,
-        "ETH": 0,
-        "SOL": 0,
-        "DOGE": 0
+        "FART": 0,
+        "BONK": 0,
+        "WIF": 0
     ]
     
     @Published var isConnected = false
@@ -25,21 +24,24 @@ class PriceFeedManager: ObservableObject {
     // Backend WebSocket (primary) or Binance fallback
     private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"
     // private let backendWsURL = "ws://localhost:3001"  // Local development
-    private let binanceWsURL = "wss://fstream.binance.com/stream?streams=btcusdt@markPrice/ethusdt@markPrice/solusdt@markPrice"
+    // Binance Futures symbols:
+    // - BONK: 1000BONKUSDT (1000x contract)
+    // - FARTCOIN: FARTCOINUSDT
+    // - WIF: WIFUSDT
+    private let binanceWsURL = "wss://fstream.binance.com/stream?streams=fartcoinusdt@markPrice/1000bonkusdt@markPrice/wifusdt@markPrice"
     
     // MOCK MODE: Use Binance for price feeds (set to true to use backend)
     var useBackend = false  // false = Binance, true = Backend
     
-    // Asset symbols for the game (expanded for backend)
-    var availableAssets = ["ETH", "BTC", "SOL", "DOGE"]
+    // Asset symbols for the game
+    var availableAssets = ["FART", "BONK", "WIF"]
     
     private init() {
         // Start with fallback prices
         prices = [
-            "BTC": 97500,
-            "ETH": 3450,
-            "SOL": 185,
-            "DOGE": 0.35
+            "FART": 0.0001,
+            "BONK": 0.00002,
+            "WIF": 2.5
         ]
     }
     
@@ -158,23 +160,39 @@ class PriceFeedManager: ObservableObject {
                     return
                 }
                 
-                // Binance stream format: { "stream": "btcusdt@markPrice", "data": {...} }
+                // Binance stream format: { "stream": "btcusdt@markPrice", "data": { "s": "BTCUSDT", "p": "50000.00", ... } }
                 if let streamData = json["data"] as? [String: Any],
                    let symbol = streamData["s"] as? String,
                    let priceString = streamData["p"] as? String,
                    let price = Double(priceString) {
                     
-                    // Extract asset from symbol (BTCUSDT -> BTC)
-                    let asset = symbol.replacingOccurrences(of: "USDT", with: "")
+                    // Map Binance symbols to our asset names
+                    var asset: String?
+                    let upperSymbol = symbol.uppercased()
+                    if upperSymbol == "FARTCOINUSDT" {
+                        asset = "FART"
+                    } else if upperSymbol == "1000BONKUSDT" {
+                        asset = "BONK"
+                        // For 1000BONK, the price is already per token (not per 1000)
+                        // Binance returns the mark price per token
+                    } else if upperSymbol == "WIFUSDT" {
+                        asset = "WIF"
+                    }
                     
-                    DispatchQueue.main.async {
-                        self.prices[asset] = price
-                        self.lastUpdate = Date()
+                    if let asset = asset {
+                        DispatchQueue.main.async {
+                            self.prices[asset] = price
+                            self.lastUpdate = Date()
+                            print("📊 Price update: \(asset) (\(symbol)) = $\(price)")
+                        }
+                    } else {
+                        print("⚠️ Unknown symbol received: \(symbol)")
                     }
                 }
             }
         } catch {
-            print("Failed to parse message: \(error)")
+            print("❌ Failed to parse message: \(error)")
+            print("Raw message: \(text)")
         }
     }
     
@@ -230,7 +248,7 @@ class PriceFeedManager: ObservableObject {
     
     // MARK: - Get Random Asset
     func getRandomAsset() -> String {
-        return availableAssets.randomElement() ?? "BTC"
+        return availableAssets.randomElement() ?? "FART"
     }
 }
 

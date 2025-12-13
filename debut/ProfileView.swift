@@ -1,9 +1,19 @@
 import SwiftUI
+import PhotosUI
 
 struct ProfileView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var privyManager: PrivyManager
     @ObservedObject var backend = BackendAPIManager.shared
+    @ObservedObject var supabaseManager = SupabaseManager.shared
+    
+    @State private var isEditingUsername = false
+    @State private var editingUsername = ""
+    @State private var isSavingUsername = false
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var isUploadingImage = false
+    @State private var profileImage: UIImage?
+    @State private var isLoading = true
     
     var body: some View {
         ZStack {
@@ -14,28 +24,141 @@ struct ProfileView: View {
                     .padding(.top, 10)
                 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
-                        // Profile Card
-                        profileCard
-                        
-                        // Account Info
-                        accountInfoCard
-                        
-                        // Wallet Address
-                        if let wallet = privyManager.embeddedWalletAddress {
-                            walletCard(address: wallet)
+                    if isLoading {
+                        VStack(spacing: 20) {
+                            // Profile Card Skeleton
+                            VStack(spacing: 20) {
+                                SkeletonCircle(size: 100)
+                                
+                                SkeletonTextLine(width: 120, height: 18)
+                                
+                                SkeletonTextLine(width: 100, height: 12)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(24)
+                            .background(cardBackground)
+                            
+                            // Account Info Skeleton
+                            SkeletonCard()
+                            
+                            // Wallet Card Skeleton
+                            VStack(spacing: 12) {
+                                SkeletonTextLine(width: 60, height: 14)
+                                HStack {
+                                    SkeletonTextLine(width: 120, height: 14)
+                                    Spacer()
+                                    SkeletonView()
+                                        .frame(width: 24, height: 24)
+                                        .clipShape(Circle())
+                                }
+                            }
+                            .padding(20)
+                            .background(cardBackground)
                         }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 16)
+                        .padding(.bottom, 40)
+                    } else {
+                        VStack(spacing: 20) {
+                            // Profile Card
+                            profileCard
+                            
+                            // Account Info
+                            accountInfoCard
+                            
+                            // Wallet Address
+                            if let wallet = privyManager.embeddedWalletAddress {
+                                walletCard(address: wallet)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 16)
+                        .padding(.bottom, 40)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-                    .padding(.bottom, 40)
                 }
             }
         }
         .onAppear {
-            // Refresh account info
+            loadProfile()
+        }
+        .onChange(of: selectedPhoto) { newItem in
             Task {
-                _ = try? await backend.fetchPositions()
+                await loadImage(from: newItem)
+            }
+        }
+    }
+    
+    // MARK: - Load Profile
+    private func loadProfile() {
+        guard let userId = privyManager.userId else { return }
+        
+        Task {
+            await supabaseManager.fetchOrCreateProfile(
+                privyUserId: userId,
+                walletAddress: privyManager.embeddedWalletAddress
+            )
+            
+            // Load profile image if available
+            if let imageUrl = supabaseManager.currentProfile?.profileImageUrl,
+               let url = URL(string: imageUrl) {
+                await loadImageFromURL(url)
+            }
+            
+            await MainActor.run {
+                isLoading = false
+            }
+        }
+    }
+    
+    // MARK: - Load Image from URL
+    private func loadImageFromURL(_ url: URL) async {
+        do {
+            let (data, _) = try await URLSession.shared.data(from: url)
+            await MainActor.run {
+                profileImage = UIImage(data: data)
+            }
+        } catch {
+            print("Failed to load profile image: \(error)")
+        }
+    }
+    
+    // MARK: - Load Image from PhotosPicker
+    private func loadImage(from item: PhotosPickerItem?) async {
+        guard let item = item else { return }
+        
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = UIImage(data: data) else {
+            return
+        }
+        
+        await MainActor.run {
+            profileImage = image
+        }
+        
+        // Upload to Supabase
+        await uploadProfileImage(image)
+    }
+    
+    // MARK: - Upload Profile Image
+    private func uploadProfileImage(_ image: UIImage) async {
+        guard let userId = privyManager.userId,
+              let imageData = image.jpegData(compressionQuality: 0.8) else {
+            return
+        }
+        
+        await MainActor.run {
+            isUploadingImage = true
+        }
+        
+        do {
+            _ = try await supabaseManager.uploadProfileImage(imageData, for: userId)
+            await MainActor.run {
+                isUploadingImage = false
+            }
+        } catch {
+            print("Failed to upload profile image: \(error)")
+            await MainActor.run {
+                isUploadingImage = false
             }
         }
     }
@@ -69,156 +192,679 @@ struct ProfileView: View {
     
     // MARK: - Profile Card
     private var profileCard: some View {
-        VStack(spacing: 16) {
-            // Avatar
+        VStack(spacing: 24) {
+            // Avatar with edit button
             ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.15))
-                    .frame(width: 80, height: 80)
+                // Profile Image or Initial with gradient border
+                if let image = profileImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 120, height: 120)
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(0.4),
+                                            Color.white.opacity(0.1)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 3
+                                )
+                        )
+                        .shadow(color: Color.black.opacity(0.3), radius: 12, x: 0, y: 4)
+                } else {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.25),
+                                    Color.white.opacity(0.1)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 120, height: 120)
+                        .overlay(
+                            Text(profileInitial)
+                                .font(.system(size: 48, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(0.4),
+                                            Color.white.opacity(0.1)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 3
+                                )
+                        )
+                        .shadow(color: Color.black.opacity(0.3), radius: 12, x: 0, y: 4)
+                }
                 
-                Text("🎰")
-                    .font(.system(size: 40))
+                // Upload button overlay
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.black.opacity(0.8),
+                                        Color.black.opacity(0.6)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 36, height: 36)
+                            .shadow(color: Color.black.opacity(0.4), radius: 4, x: 0, y: 2)
+                        
+                        if isUploadingImage {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .scaleEffect(0.8)
+                        } else {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                    }
+                }
+                .offset(x: 42, y: 42)
             }
             
-            // User ID
-            if let userId = privyManager.userId {
-                Text(String(userId.prefix(8)) + "...")
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.6))
+            // Username
+            VStack(spacing: 8) {
+                if isEditingUsername {
+                    HStack(spacing: 12) {
+                        TextField("Username", text: $editingUsername)
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 12)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(Color.white.opacity(0.15))
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .fill(.ultraThinMaterial)
+                                            .opacity(0.2)
+                                    )
+                            )
+                            .autocapitalization(.none)
+                            .autocorrectionDisabled()
+                        
+                        Button(action: saveUsername) {
+                            if isSavingUsername {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .frame(width: 44, height: 44)
+                            } else {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [
+                                                Color(red: 0.2, green: 0.95, blue: 0.5),
+                                                Color(red: 0.15, green: 0.85, blue: 0.4)
+                                            ],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .clipShape(Circle())
+                                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 8, x: 0, y: 4)
+                            }
+                        }
+                        .disabled(isSavingUsername || editingUsername.isEmpty)
+                        
+                        Button(action: {
+                            isEditingUsername = false
+                            editingUsername = supabaseManager.currentProfile?.username ?? ""
+                        }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.red.opacity(0.8),
+                                            Color.red.opacity(0.6)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .clipShape(Circle())
+                        }
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        Text(displayUsername)
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
+                        
+                        Button(action: {
+                            editingUsername = supabaseManager.currentProfile?.username ?? ""
+                            isEditingUsername = true
+                        }) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.8))
+                                .frame(width: 36, height: 36)
+                                .background(
+                                    Circle()
+                                        .fill(Color.white.opacity(0.15))
+                                        .background(
+                                            Circle()
+                                                .fill(.ultraThinMaterial)
+                                                .opacity(0.2)
+                                        )
+                                )
+                        }
+                    }
+                }
+                
+                // Wallet Address
+                if let wallet = privyManager.embeddedWalletAddress {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wallet.pass.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.4))
+                        Text(wallet.prefix(6) + "..." + wallet.suffix(4))
+                            .font(.system(size: 13, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.5))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(0.08))
+                    )
+                }
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(24)
+        .padding(28)
         .background(cardBackground)
+    }
+    
+    // MARK: - Computed Properties
+    private var displayUsername: String {
+        if let username = supabaseManager.currentProfile?.username, !username.isEmpty {
+            return username
+        }
+        if let wallet = privyManager.embeddedWalletAddress {
+            return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+        }
+        return "User"
+    }
+    
+    private var profileInitial: String {
+        if let username = supabaseManager.currentProfile?.username, !username.isEmpty {
+            return String(username.prefix(1).uppercased())
+        }
+        if let wallet = privyManager.embeddedWalletAddress {
+            return String(wallet.prefix(1).uppercased())
+        }
+        return "?"
+    }
+    
+    // MARK: - Save Username
+    private func saveUsername() {
+        guard let userId = privyManager.userId,
+              !editingUsername.isEmpty,
+              !isSavingUsername else { return }
+        
+        isSavingUsername = true
+        
+        Task {
+            do {
+                try await supabaseManager.updateUsername(editingUsername, for: userId)
+                await MainActor.run {
+                    isEditingUsername = false
+                    isSavingUsername = false
+                }
+            } catch {
+                print("Failed to update username: \(error)")
+                await MainActor.run {
+                    isSavingUsername = false
+                }
+            }
+        }
     }
     
     // MARK: - Account Info Card
     private var accountInfoCard: some View {
-        VStack(spacing: 16) {
+        let profile = supabaseManager.currentProfile
+        
+        return VStack(spacing: 20) {
+            // Header
             HStack {
-                Text("Account")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.6))
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.line.uptrend.xyaxis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                    Text("Account Overview")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
                 Spacer()
             }
             
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Account Value")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.5))
-                    Text("$\(String(format: "%.2f", backend.accountNav))")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
-                
-                Spacer()
-                
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text("Leverage")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.5))
-                    Text("\(String(format: "%.0f", backend.currentLeverage * 10))x")  // Display 10x real
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
-            }
+            // Balance and P&L Cards
+            let totalPnl = profile?.totalPnl ?? 0
+            let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
             
-            // Open Positions
-            if !backend.positions.isEmpty {
-                Divider()
-                    .background(Color.white.opacity(0.1))
-                
+            HStack(spacing: 12) {
+                // Balance Card
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Open Positions")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.5))
+                    HStack(spacing: 6) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundColor(.white.opacity(0.6))
+                        Text("Balance")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    Text("$\(String(format: "%.2f", profile?.balance ?? 0))")
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.12),
+                                    Color.white.opacity(0.06)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .background(
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(.ultraThinMaterial)
+                                .opacity(0.2)
+                        )
+                )
+                
+                // P&L Card
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundColor(.white.opacity(0.6))
+                        Text("Total P&L")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    Text("\(totalPnl >= 0 ? "+" : "")$\(String(format: "%.2f", totalPnl))")
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundColor(pnlColor)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    pnlColor.opacity(0.15),
+                                    Color.clear
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .background(
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(.ultraThinMaterial)
+                                .opacity(0.2)
+                        )
+                )
+            }
+            
+            // Stats divider
+            if let profile = profile, profile.totalSpins > 0 {
+                Divider()
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.15),
+                                Color.white.opacity(0.05),
+                                Color.white.opacity(0.15)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .padding(.vertical, 4)
+                
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        Image(systemName: "chart.bar.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.6))
+                        Text("Trading Statistics")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.7))
+                        Spacer()
+                    }
                     
-                    ForEach(backend.positions) { position in
-                        HStack {
-                            Text("\(position.displayName)")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                                .foregroundColor(.white)
-                            
-                            Text(position.side)
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundColor(position.side == "LONG" ? .green : .red)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule()
-                                        .fill((position.side == "LONG" ? Color.green : Color.red).opacity(0.2))
-                                )
-                            
-                            Spacer()
-                            
-                            Text("\(position.unrealizedPnl >= 0 ? "+" : "")$\(String(format: "%.2f", position.unrealizedPnl * 10))")  // 10x display
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .foregroundColor(position.unrealizedPnl >= 0 ? .green : .red)
+                    // Trading Stats Grid
+                    LazyVGrid(columns: [
+                        GridItem(.flexible()),
+                        GridItem(.flexible()),
+                        GridItem(.flexible()),
+                        GridItem(.flexible())
+                    ], spacing: 12) {
+                        StatBox(
+                            value: "\(profile.totalSpins)",
+                            label: "Trades",
+                            icon: "arrow.triangle.2.circlepath",
+                            color: .white
+                        )
+                        
+                        StatBox(
+                            value: String(format: "%.1f%%", profile.totalSpins > 0 ? Double(profile.wins) / Double(profile.totalSpins) * 100 : 0.0),
+                            label: "Win Rate",
+                            icon: "checkmark.circle.fill",
+                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                        )
+                        
+                        StatBox(
+                            value: "\(profile.wins)",
+                            label: "Wins",
+                            icon: "arrow.up.circle.fill",
+                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                        )
+                        
+                        StatBox(
+                            value: "\(profile.losses)",
+                            label: "Losses",
+                            icon: "arrow.down.circle.fill",
+                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                        )
+                    }
+                    
+                    // Volume, XP, and Referrals
+                    LazyVGrid(columns: [
+                        GridItem(.flexible()),
+                        GridItem(.flexible()),
+                        profile.referralCount > 0 ? GridItem(.flexible()) : nil
+                    ].compactMap { $0 }, spacing: 12) {
+                        StatBox(
+                            value: "$\(formatVolume(profile.totalVolume))",
+                            label: "Volume",
+                            icon: "dollarsign.square.fill",
+                            color: .white
+                        )
+                        
+                        StatBox(
+                            value: "\(profile.xp)",
+                            label: "XP",
+                            icon: "star.fill",
+                            color: Color(red: 1.0, green: 0.85, blue: 0.3)
+                        )
+                        
+                        if profile.referralCount > 0 {
+                            StatBox(
+                                value: "\(profile.referralCount)",
+                                label: "Referrals",
+                                icon: "person.2.fill",
+                                color: Color(red: 0.4, green: 0.8, blue: 1.0)
+                            )
                         }
                     }
                 }
             }
         }
-        .padding(20)
+        .padding(24)
         .background(cardBackground)
+    }
+    
+    // MARK: - Stat Box Component
+    private struct StatBox: View {
+        let value: String
+        let label: String
+        let icon: String
+        let color: Color
+        
+        var body: some View {
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 11))
+                        .foregroundColor(color.opacity(0.8))
+                    Text(value)
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .foregroundColor(color)
+                }
+                Text(label)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.white.opacity(0.05))
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(.ultraThinMaterial)
+                            .opacity(0.1)
+                    )
+            )
+        }
     }
     
     // MARK: - Wallet Card
     private func walletCard(address: String) -> some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("Wallet")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.6))
-                Spacer()
+        HStack(spacing: 12) {
+            Image(systemName: "wallet.pass.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(.white.opacity(0.7))
+                .frame(width: 40, height: 40)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.15),
+                                    Color.white.opacity(0.08)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .background(
+                            Circle()
+                                .fill(.ultraThinMaterial)
+                                .opacity(0.2)
+                        )
+                )
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Wallet Address")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(address.prefix(6) + "..." + address.suffix(4))
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white)
             }
             
-            HStack {
-                Text(address.prefix(6) + "..." + address.suffix(4))
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white)
-                
-                Spacer()
-                
-                Button(action: {
-                    UIPasteboard.general.string = address
-                    HapticManager.shared.selectionChanged()
-                }) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 14))
-                        .foregroundColor(.white.opacity(0.6))
-                }
+            Spacer()
+            
+            Button(action: {
+                UIPasteboard.general.string = address
+                HapticManager.shared.selectionChanged()
+            }) {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.7))
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(Color.white.opacity(0.1))
+                            .background(
+                                Circle()
+                                    .fill(.ultraThinMaterial)
+                                    .opacity(0.2)
+                            )
+                    )
             }
         }
         .padding(20)
         .background(cardBackground)
+    }
+    
+    // MARK: - Format Volume
+    private func formatVolume(_ volume: Double) -> String {
+        if volume >= 1_000_000 {
+            return String(format: "%.1fM", volume / 1_000_000)
+        } else if volume >= 1_000 {
+            return String(format: "%.1fK", volume / 1_000)
+        } else {
+            return String(format: "%.0f", volume)
+        }
     }
     
     // MARK: - Card Background
     private var cardBackground: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 20)
-                .fill(Color.black.opacity(0.45))
+            RoundedRectangle(cornerRadius: 24)
+                .fill(Color.black.opacity(0.4))
             
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 24)
                 .fill(.ultraThinMaterial)
-                .opacity(0.25)
+                .opacity(0.3)
             
-            RoundedRectangle(cornerRadius: 20)
+            RoundedRectangle(cornerRadius: 24)
                 .fill(
                     LinearGradient(
                         stops: [
-                            .init(color: Color.white.opacity(0.05), location: 0),
-                            .init(color: Color.clear, location: 0.25)
+                            .init(color: Color.white.opacity(0.08), location: 0),
+                            .init(color: Color.white.opacity(0.02), location: 0.5),
+                            .init(color: Color.clear, location: 1.0)
                         ],
-                        startPoint: .top,
-                        endPoint: .bottom
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
                 )
+            
+            RoundedRectangle(cornerRadius: 24)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.15),
+                            Color.white.opacity(0.05)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         }
-        .shadow(color: Color.black.opacity(0.15), radius: 2, x: 0, y: 1)
-        .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: 8)
+        .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
+        .shadow(color: Color.black.opacity(0.4), radius: 20, x: 0, y: 10)
+    }
+}
+
+// MARK: - Async Profile Image Component
+struct AsyncProfileImage: View {
+    let imageUrl: String?
+    let size: CGFloat
+    let initial: String
+    
+    @State private var loadedImage: UIImage?
+    @State private var isLoading = false
+    
+    init(imageUrl: String?, size: CGFloat = 40, initial: String = "?") {
+        self.imageUrl = imageUrl
+        self.size = size
+        self.initial = initial
+    }
+    
+    var body: some View {
+        Group {
+            if let image = loadedImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else {
+                Circle()
+                    .fill(Color.white.opacity(0.15))
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Group {
+                            if isLoading {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .scaleEffect(0.6)
+                            } else {
+                                Text(initial)
+                                    .font(.system(size: size * 0.4, weight: .bold, design: .rounded))
+                                    .foregroundColor(.white)
+                            }
+                        }
+                    )
+            }
+        }
+        .onAppear {
+            loadImage()
+        }
+        .onChange(of: imageUrl) { _ in
+            loadImage()
+        }
+    }
+    
+    private func loadImage() {
+        guard let urlString = imageUrl,
+              let url = URL(string: urlString),
+              loadedImage == nil else { return }
+        
+        isLoading = true
+        
+        Task {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if let image = UIImage(data: data) {
+                    await MainActor.run {
+                        loadedImage = image
+                        isLoading = false
+                    }
+                } else {
+                    await MainActor.run {
+                        isLoading = false
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    isLoading = false
+                }
+            }
+        }
     }
 }
 

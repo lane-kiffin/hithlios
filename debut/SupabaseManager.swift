@@ -405,6 +405,52 @@ class SupabaseManager: ObservableObject {
         return true
     }
     
+    // MARK: - Leaderboard
+    
+    /// Fetch leaderboard from Supabase profiles table, ordered by total_pnl
+    @MainActor
+    func fetchLeaderboard(limit: Int = 50, offset: Int = 0) async throws -> [LeaderboardEntry] {
+        guard let client = client else {
+            return []
+        }
+        
+        // Fetch profiles ordered by total_pnl descending
+        let profiles: [UserProfile] = try await client
+            .from("profiles")
+            .select()
+            .order("total_pnl", ascending: false)
+            .range(from: offset, to: offset + limit - 1)
+            .execute()
+            .value
+        
+        // Convert to LeaderboardEntry format with rank
+        return profiles.enumerated().map { index, profile in
+            // Use wallet address or fallback to user ID prefix
+            let walletAddr: String
+            if let wallet = profile.walletAddress, !wallet.isEmpty {
+                walletAddr = wallet
+            } else {
+                // Fallback: use first 6 and last 4 chars of user ID
+                let id = profile.id
+                if id.count >= 10 {
+                    walletAddr = String(id.prefix(6)) + "..." + String(id.suffix(4))
+                } else {
+                    walletAddr = id.prefix(6) + "..."
+                }
+            }
+            
+            return LeaderboardEntry(
+                rank: offset + index + 1,
+                username: profile.username,
+                walletAddress: walletAddr,
+                realizedPnl: profile.totalPnl, // Real PNL value from Supabase
+                totalTrades: profile.totalSpins,
+                totalVolume: profile.totalVolume,
+                profileImageUrl: profile.profileImageUrl
+            )
+        }
+    }
+    
     // MARK: - Helpers
     
     private func generateReferralCode(for userId: String) -> String {

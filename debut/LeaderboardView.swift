@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LeaderboardView: View {
     @Environment(\.dismiss) var dismiss
+    @ObservedObject var supabaseManager = SupabaseManager.shared
     @State private var entries: [LeaderboardEntry] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -19,11 +20,17 @@ struct LeaderboardView: View {
                 header
                 
                 if isLoading {
-                    Spacer()
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                        .scaleEffect(1.2)
-                    Spacer()
+                    // Skeleton loading state
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(0..<10, id: \.self) { _ in
+                                SkeletonRow()
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                        .padding(.bottom, 40)
+                    }
                 } else if let error = errorMessage {
                     Spacer()
                     errorView(message: error)
@@ -59,9 +66,9 @@ struct LeaderboardView: View {
         
         Task {
             do {
-                let response = try await BackendAPIManager.shared.fetchLeaderboard()
+                let leaderboardEntries = try await supabaseManager.fetchLeaderboard(limit: 50, offset: 0)
                 await MainActor.run {
-                    self.entries = response.leaderboard
+                    self.entries = leaderboardEntries
                     self.isLoading = false
                 }
             } catch {
@@ -126,7 +133,8 @@ struct LeaderboardView: View {
     
     // MARK: - Leaderboard Row
     private func leaderboardRow(entry: LeaderboardEntry) -> some View {
-        let displayPnl = entry.realizedPnl * 10  // 10x display to match leverage display
+        // Use actual PNL from Supabase (no 10x multiplier needed)
+        let displayPnl = entry.realizedPnl
         let isProfitable = displayPnl >= 0
         let pnlColor = isProfitable ? accentGreen : accentRed
         
@@ -136,28 +144,69 @@ struct LeaderboardView: View {
                 if entry.rank <= 3 {
                     Circle()
                         .fill(rankColor(for: entry.rank))
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
+                        .shadow(color: rankColor(for: entry.rank).opacity(0.4), radius: 6, x: 0, y: 2)
                     Text("\(entry.rank)")
-                        .font(.system(size: 14, weight: .black, design: .rounded))
+                        .font(.system(size: 16, weight: .black, design: .rounded))
                         .foregroundColor(.black)
                 } else {
                     Text("\(entry.rank)")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundColor(.white.opacity(0.6))
-                        .frame(width: 32)
+                        .frame(width: 36)
                 }
             }
             
-            // Name
-            VStack(alignment: .leading, spacing: 2) {
+            // Profile Image (if available)
+            if let imageUrl = entry.profileImageUrl {
+                AsyncProfileImage(imageUrl: imageUrl, size: 40, initial: String(entry.displayName.prefix(1).uppercased()))
+            } else {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.2),
+                                Color.white.opacity(0.1)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 40, height: 40)
+                    .overlay(
+                        Text(String(entry.displayName.prefix(1).uppercased()))
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                    )
+            }
+            
+            // Name and Stats
+            VStack(alignment: .leading, spacing: 4) {
                 Text(entry.displayName)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundColor(.white)
                     .lineLimit(1)
                 
-                Text("\(entry.totalTrades) trades")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.4))
+                // Volume and # of spins after username
+                HStack(spacing: 12) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.5))
+                        Text("$\(formatVolume(entry.totalVolume))")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.5))
+                        Text("\(entry.totalTrades) spins")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                }
             }
             
             Spacer()
@@ -165,42 +214,59 @@ struct LeaderboardView: View {
             // PNL
             VStack(alignment: .trailing, spacing: 2) {
                 Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", displayPnl))")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundColor(pnlColor)
-                
-                Text("$\(formatVolume(entry.totalVolume)) vol")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.4))
+                    .shadow(color: pnlColor.opacity(0.3), radius: 2, x: 0, y: 1)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
         .background(
             ZStack {
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.black.opacity(0.3))
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.black.opacity(0.35))
                 
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 16)
                     .fill(.ultraThinMaterial)
-                    .opacity(0.15)
+                    .opacity(0.2)
+                
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.06),
+                                Color.white.opacity(0.02)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
                 
                 // Highlight for top 3
                 if entry.rank <= 3 {
-                    RoundedRectangle(cornerRadius: 14)
+                    RoundedRectangle(cornerRadius: 16)
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    rankColor(for: entry.rank).opacity(0.15),
+                                    rankColor(for: entry.rank).opacity(0.2),
+                                    rankColor(for: entry.rank).opacity(0.05),
                                     Color.clear
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
                         )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16)
+                                .stroke(
+                                    rankColor(for: entry.rank).opacity(0.3),
+                                    lineWidth: 1
+                                )
+                        )
                 }
             }
         )
-        .shadow(color: Color.black.opacity(0.15), radius: 4, x: 0, y: 2)
+        .shadow(color: Color.black.opacity(0.2), radius: 6, x: 0, y: 3)
     }
     
     // MARK: - Helpers

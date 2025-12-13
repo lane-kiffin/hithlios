@@ -40,7 +40,10 @@ class LiveActivityManager {
             currentPrice: entryPrice,
             entryPrice: entryPrice,
             isProfitable: true,
-            elapsedTime: 0
+            elapsedTime: 0,
+            priceHistory: [entryPrice], // Start with entry price
+            tickHistory: [0.0], // Start with zero PNL
+            markers: [] // No markers initially
         )
         
         let activityContent = ActivityContent(
@@ -79,11 +82,42 @@ class LiveActivityManager {
         pnlPercent: Double,
         currentPrice: Double,
         entryPrice: Double,
-        elapsedTime: TimeInterval
+        elapsedTime: TimeInterval,
+        priceHistory: [Double] = [],
+        tickHistory: [Double] = [],
+        markers: [ChartMarker] = []
     ) {
         guard let activity = currentActivity else { return }
         
         let isProfitable = pnl >= 0
+        
+        // Use provided price history or build from current price
+        var priceHist = priceHistory
+        if priceHist.isEmpty {
+            // Build history from previous state
+            let previousHistory = activity.content.state.priceHistory
+            priceHist = Array(previousHistory.suffix(49)) // Keep last 49
+            priceHist.append(currentPrice) // Add current price
+        } else {
+            // Limit to last 50 points
+            priceHist = Array(priceHist.suffix(50))
+        }
+        
+        // Use provided tick history or keep existing (full history, no limit)
+        var tickHist = tickHistory
+        if tickHist.isEmpty {
+            // Keep existing tick history (full history)
+            tickHist = activity.content.state.tickHistory
+        }
+        
+        // Convert ChartMarker to ActivityMarker
+        let activityMarkers = markers.map { marker in
+            TradeActivityAttributes.ActivityMarker(
+                type: marker.type == .buy ? "buy" : "sell",
+                tickIndex: marker.tickIndex,
+                pnlValue: Double(marker.pnlValue)
+            )
+        }
         
         let updatedState = TradeActivityAttributes.ContentState(
             pnl: pnl,
@@ -91,7 +125,10 @@ class LiveActivityManager {
             currentPrice: currentPrice,
             entryPrice: entryPrice,
             isProfitable: isProfitable,
-            elapsedTime: elapsedTime
+            elapsedTime: elapsedTime,
+            priceHistory: priceHist,
+            tickHistory: tickHist,
+            markers: activityMarkers
         )
         
         let updatedContent = ActivityContent(
@@ -116,7 +153,10 @@ class LiveActivityManager {
                 currentPrice: activity.content.state.currentPrice,
                 entryPrice: activity.content.state.entryPrice,
                 isProfitable: finalPNL >= 0,
-                elapsedTime: activity.content.state.elapsedTime
+                elapsedTime: activity.content.state.elapsedTime,
+                priceHistory: activity.content.state.priceHistory,
+                tickHistory: activity.content.state.tickHistory,
+                markers: activity.content.state.markers
             )
             
             let finalContent = ActivityContent(

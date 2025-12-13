@@ -3,6 +3,13 @@ import ActivityKit
 
 // MARK: - Live Activity Attributes
 struct TradeActivityAttributes: ActivityAttributes {
+    // Simplified marker for Live Activity (must be Codable)
+    struct ActivityMarker: Codable, Hashable {
+        var type: String // "buy" or "sell"
+        var tickIndex: Int
+        var pnlValue: Double
+    }
+    
     public struct ContentState: Codable, Hashable {
         // Dynamic stateful properties about your activity go here!
         var pnl: Double
@@ -11,6 +18,9 @@ struct TradeActivityAttributes: ActivityAttributes {
         var entryPrice: Double
         var isProfitable: Bool
         var elapsedTime: TimeInterval
+        var priceHistory: [Double] // Price history for chart display (last 50 points)
+        var tickHistory: [Double] // PNL tick history for chart (full history, normalized)
+        var markers: [ActivityMarker] // Buy/sell markers for chart
     }
     
     // Fixed non-changing properties about your activity go here!

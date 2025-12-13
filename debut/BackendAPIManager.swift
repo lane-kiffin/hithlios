@@ -347,6 +347,7 @@ struct LeaderboardEntry: Codable, Identifiable {
     let realizedPnl: Double
     let totalTrades: Int
     let totalVolume: Double
+    var profileImageUrl: String? // Optional - may come from backend or Supabase
     
     var id: Int { rank }
     
@@ -355,6 +356,13 @@ struct LeaderboardEntry: Codable, Identifiable {
             return name
         }
         return String(walletAddress.prefix(6)) + "..." + String(walletAddress.suffix(4))
+    }
+    
+    // Helper to create updated entry with profile image
+    func withProfileImage(_ imageUrl: String?) -> LeaderboardEntry {
+        var updated = self
+        updated.profileImageUrl = imageUrl
+        return updated
     }
 }
 

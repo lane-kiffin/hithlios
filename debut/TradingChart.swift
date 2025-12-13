@@ -500,12 +500,21 @@ struct SimpleChartView: View {
         let pointCount = max(tickHistory.count, minTicksForDisplay)
         let stepX = width / CGFloat(pointCount - 1)
         
+        // Calculate dynamic scaling to match chart line scaling
+        let ticks = tickHistory
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
+        let maxScale = height * 0.6
+        let scaleFactor = min(maxScale / tickRange, maxScale)
+        
         return ZStack {
             ForEach(markers) { marker in
                 // Only show if marker is within current tick history
                 if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
-                    let y = (height / 2) - (marker.pnlValue * height * 0.4)
+                    // Scale dynamically to match chart line and fit within container bounds
+                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
                     
                     // Marker image
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
@@ -567,6 +576,17 @@ struct SimpleChartView: View {
         let pointCount = max(ticks.count, minTicksForDisplay)
         let stepX = width / CGFloat(pointCount - 1)
         
+        // Calculate dynamic scaling to ensure chart stays within bounds
+        // Find min/max tick values
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let tickRange = max(abs(minTick), abs(maxTick), 0.01) // Ensure we have a range
+        
+        // Use 60% of height for scaling (more than share card for better visibility, but still contained)
+        // Scale based on actual data range to ensure it fits
+        let maxScale = height * 0.6 // Use 60% of height max
+        let scaleFactor = min(maxScale / tickRange, maxScale) // Scale to fit, but cap at 60%
+        
         return ZStack {
             // Fill
             Path { path in
@@ -576,7 +596,8 @@ struct SimpleChartView: View {
                 
                 for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
-                    let y = (height / 2) - (tick * height * 0.4)
+                    // Scale dynamically to fit within container bounds
+                    let y = (height / 2) - (tick * scaleFactor)
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 
@@ -604,7 +625,8 @@ struct SimpleChartView: View {
                 
                 for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
-                    let y = (height / 2) - (tick * height * 0.4)
+                    // Scale dynamically to fit within container bounds
+                    let y = (height / 2) - (tick * scaleFactor)
                     
                     if index == 0 {
                         path.move(to: CGPoint(x: x, y: y))
@@ -629,7 +651,17 @@ struct SimpleChartView: View {
     // MARK: - Focused Price Indicator (Dot Indicator)
     private func focusedDot(width: CGFloat, height: CGFloat) -> some View {
         let currentTick = tickHistory.last ?? 0
-        let y = (height / 2) - (currentTick * height * 0.4)
+        
+        // Calculate dynamic scaling to match chart line scaling
+        let ticks = tickHistory
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
+        let maxScale = height * 0.6
+        let scaleFactor = min(maxScale / tickRange, maxScale)
+        
+        // Scale dynamically to match chart line and fit within container bounds
+        let y = (height / 2) - (currentTick * scaleFactor)
         // Position dot at the end of the chart line
         let pointCount = max(tickHistory.count, minTicksForDisplay)
         let stepX = width / CGFloat(pointCount - 1)
@@ -732,7 +764,8 @@ struct SimpleChartView: View {
         displayedPNL = pnl + pnlNoise
         
         // Normalize for chart (use displayedPNL with noise)
-        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.5))))
+        // Reduced divisor (0.25 instead of 0.5) to show more volatility
+        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.25))))
         lastPNL += (normalizedPNL - lastPNL) * 0.12 // Slightly faster tracking
         
         // Additional chart micro-noise for visual texture

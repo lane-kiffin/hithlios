@@ -76,7 +76,7 @@ struct ModernSlotContainer: View {
     private var spinSymbols: [String] {
         switch title {
         case "ASSET":
-            return ["BTC", "ETH", "SOL", "???", "BTC", "ETH", "SOL", "???"]
+            return ["FART", "BONK", "WIF", "???", "FART", "BONK", "WIF", "???"]
         case "LEVERAGE":
             return ["100x", "200x", "300x", "400x", "500x", "???"]
         case "SIDE":
