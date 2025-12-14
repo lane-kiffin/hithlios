@@ -4,6 +4,7 @@ struct LoginView: View {
     @EnvironmentObject var privyManager: PrivyManager
     @State private var selectedMethod: AuthMethod? = nil
     @State private var emailInput = ""
+    @State private var phoneInput = ""
     @State private var codeInput = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -11,7 +12,7 @@ struct LoginView: View {
     @State private var logoScale: CGFloat = 0.9
     @State private var contentOpacity: CGFloat = 0
 
-    enum AuthMethod { case email, google }
+    enum AuthMethod { case email, phone }
 
     var onAuthenticated: ((String?, String?) -> Void)?
 
@@ -23,34 +24,58 @@ struct LoginView: View {
             VStack(spacing: 0) {
                 Spacer()
                 
-                // Logo centered
-                VStack(spacing: 24) {
+                // Logo centered in the middle of the screen
+                VStack(spacing: 20) {
                     Image("logo1")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(height: 80)
+                        .frame(height: 90)
                         .scaleEffect(logoScale)
                     
-                    // Tagline
-                    Text("one hit can change your life")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .foregroundColor(.black)
+                    // Tagline directly under logo
+                    Text("one hit can change\nyour life")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundColor(.white)
                         .multilineTextAlignment(.center)
+                        .lineSpacing(4)
                 }
                 .opacity(contentOpacity)
                 
                 Spacer()
                 
-                // Auth buttons at bottom
-                VStack(spacing: 0) {
+                // Bottom section with buttons only
+                VStack(spacing: 16) {
+                    // Auth buttons
                     if selectedMethod == nil {
                         authMethodSelection
                     } else {
                         authForm
                     }
+                    
+                    // Terms text
+                    if selectedMethod == nil {
+                        VStack(spacing: 2) {
+                            Text("By signing up, you agree to our")
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundColor(.white.opacity(0.6))
+                            HStack(spacing: 4) {
+                                Text("Terms of Service")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.85))
+                                Text("and")
+                                    .font(.system(size: 13, weight: .regular))
+                                    .foregroundColor(.white.opacity(0.6))
+                                Text("Privacy Policy.")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.85))
+                            }
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 8)
+                    }
                 }
-                .padding(.horizontal, 32)
-                .padding(.bottom, 40)
+                .padding(.horizontal, 50)
+                .padding(.bottom, 50)
                 .opacity(contentOpacity)
             }
         }
@@ -71,20 +96,22 @@ struct LoginView: View {
     }
     
     private var authMethodSelection: some View {
-        VStack(spacing: 12) {
-            // Google button (white/light style)
+        VStack(spacing: 14) {
+            // Phone button (light/white style - like Apple button)
             SignInButton(
-                iconType: .google,
-                title: "Sign up with Google",
+                icon: "",
+                title: "Sign in with 📱",
                 style: .light
             ) {
-                loginWithGoogle()
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    selectedMethod = .phone
+                }
             }
             
-            // Email button (dark style)
+            // Email button (dark style - like Google button)
             SignInButton(
                 icon: "envelope.fill",
-                title: "Sign up with Email",
+                title: "Sign in with Email",
                 style: .dark
             ) {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
@@ -94,42 +121,42 @@ struct LoginView: View {
         }
     }
     
-    private func loginWithGoogle() {
-        guard !isLoading else { return }
-        isLoading = true
-        errorMessage = nil
-        
-        privyManager.loginWithGoogle { success, error in
-            Task { @MainActor in
-                isLoading = false
-                if !success {
-                    withAnimation { errorMessage = error ?? "Failed to sign in with Google." }
-                }
-            }
-        }
-    }
-    
     private var authForm: some View {
         VStack(spacing: 14) {
             if !codeSent {
-                LiquidTextField(
-                    placeholder: "Enter your email",
-                    text: $emailInput,
-                    keyboardType: .emailAddress
-                )
+                if selectedMethod == .phone {
+                    LiquidTextField(
+                        placeholder: "Enter your phone number",
+                        text: $phoneInput,
+                        keyboardType: .phonePad
+                    )
 
-                LiquidPrimaryButton(
-                    title: isLoading ? "Sending..." : "Send Code",
-                    isLoading: isLoading,
-                    isDisabled: emailInput.isEmpty,
-                    action: sendCode
-                )
+                    LiquidPrimaryButton(
+                        title: isLoading ? "Sending..." : "Send Code",
+                        isLoading: isLoading,
+                        isDisabled: phoneInput.isEmpty,
+                        action: sendPhoneCode
+                    )
+                } else {
+                    LiquidTextField(
+                        placeholder: "Enter your email",
+                        text: $emailInput,
+                        keyboardType: .emailAddress
+                    )
+
+                    LiquidPrimaryButton(
+                        title: isLoading ? "Sending..." : "Send Code",
+                        isLoading: isLoading,
+                        isDisabled: emailInput.isEmpty,
+                        action: sendCode
+                    )
+                }
             } else {
                 VStack(spacing: 4) {
                     Text("Code sent to")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundColor(.white.opacity(0.5))
-                    Text(emailInput)
+                    Text(selectedMethod == .phone ? phoneInput : emailInput)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                 }
@@ -140,7 +167,13 @@ struct LoginView: View {
                     title: isLoading ? "Signing in..." : "Continue",
                     isLoading: isLoading,
                     isDisabled: codeInput.isEmpty,
-                    action: loginWithCode
+                    action: {
+                        if selectedMethod == .phone {
+                            loginWithPhoneCode()
+                        } else {
+                            loginWithCode()
+                        }
+                    }
                 )
 
                 Button(action: {
@@ -150,7 +183,7 @@ struct LoginView: View {
                         errorMessage = nil
                     }
                 }) {
-                    Text("Change email")
+                    Text(selectedMethod == .phone ? "Change phone" : "Change email")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundColor(.white.opacity(0.5))
                 }
@@ -160,6 +193,7 @@ struct LoginView: View {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                     selectedMethod = nil
                     emailInput = ""
+                    phoneInput = ""
                     codeInput = ""
                     codeSent = false
                     errorMessage = nil
@@ -201,12 +235,44 @@ struct LoginView: View {
         }
     }
 
+    private func sendPhoneCode() {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+
+        privyManager.sendSMSCode(to: phoneInput) { success, error in
+            Task { @MainActor in
+                isLoading = false
+                if success {
+                    withAnimation { codeSent = true }
+                } else {
+                    withAnimation { errorMessage = error ?? "Failed to send code." }
+                }
+            }
+        }
+    }
+    
     private func loginWithCode() {
         guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
 
         privyManager.loginWithEmailCode(codeInput, sentTo: emailInput) { success, error in
+            Task { @MainActor in
+                isLoading = false
+                if !success {
+                    withAnimation { errorMessage = error ?? "Failed to sign in." }
+                }
+            }
+        }
+    }
+    
+    private func loginWithPhoneCode() {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+
+        privyManager.loginWithSMSCode(codeInput, sentTo: phoneInput) { success, error in
             Task { @MainActor in
                 isLoading = false
                 if !success {
@@ -249,7 +315,7 @@ struct SignInButton: View {
     
     enum IconType {
         case system(String)
-        case google
+        case twitter
     }
     
     let iconType: IconType
@@ -267,7 +333,7 @@ struct SignInButton: View {
         self.action = action
     }
     
-    // Init for special icons like Google
+    // Init for special icons like Twitter/X
     init(iconType: IconType, title: String, style: Style, action: @escaping () -> Void) {
         self.iconType = iconType
         self.title = title
@@ -276,7 +342,7 @@ struct SignInButton: View {
     }
     
     private var backgroundColor: Color {
-        style == .light ? .white : Color(white: 0.12)
+        style == .light ? .white : Color(red: 0.11, green: 0.11, blue: 0.12)
     }
     
     private var textColor: Color {
@@ -292,7 +358,7 @@ struct SignInButton: View {
                 iconView
                 
                 Text(title)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(textColor)
             }
             .frame(maxWidth: .infinity)
@@ -301,13 +367,7 @@ struct SignInButton: View {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(backgroundColor)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(style == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.1), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 4)
-            .scaleEffect(isPressed ? 0.98 : 1.0)
-            .opacity(isPressed ? 0.9 : 1.0)
+            .scaleEffect(isPressed ? 0.97 : 1.0)
         }
         .buttonStyle(PlainButtonStyle())
         .simultaneousGesture(
@@ -316,12 +376,12 @@ struct SignInButton: View {
                     if !isPressed {
                         HapticManager.shared.selectionChanged()
                     }
-                    withAnimation(.easeOut(duration: 0.1)) {
+                    withAnimation(.easeOut(duration: 0.08)) {
                         isPressed = true
                     }
                 }
                 .onEnded { _ in
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
                         isPressed = false
                     }
                 }
@@ -332,36 +392,27 @@ struct SignInButton: View {
     private var iconView: some View {
         switch iconType {
         case .system(let name):
-            Image(systemName: name)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundColor(textColor)
-        case .google:
-            GoogleIcon()
+            if !name.isEmpty {
+                Image(systemName: name)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(textColor)
+            }
+        case .twitter:
+            XIcon(color: textColor)
         }
     }
 }
 
-// MARK: - Google Icon
-struct GoogleIcon: View {
+// MARK: - X (Twitter) Icon
+struct XIcon: View {
+    var color: Color = .white
+    
     var body: some View {
-        ZStack {
-            // Google "G" logo colors
-            Text("G")
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.26, green: 0.52, blue: 0.96), // Blue
-                            Color(red: 0.92, green: 0.26, blue: 0.21), // Red
-                            Color(red: 0.98, green: 0.74, blue: 0.02), // Yellow
-                            Color(red: 0.20, green: 0.66, blue: 0.33)  // Green
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        }
-        .frame(width: 22, height: 22)
+        // X logo - stylized letter X
+        Text("𝕏")
+            .font(.system(size: 22, weight: .bold))
+            .foregroundColor(color)
+            .frame(width: 24, height: 24)
     }
 }
 

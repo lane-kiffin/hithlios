@@ -85,6 +85,13 @@ class BackendAPIManager: ObservableObject {
             throw BackendError.badRequest
         case 404:
             throw BackendError.notFound
+        case 502, 503, 504:
+            // Bad Gateway / Service Unavailable / Gateway Timeout
+            if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errorMessage = errorJson["message"] as? String {
+                throw BackendError.serverError(httpResponse.statusCode, errorMessage)
+            }
+            throw BackendError.serverError(httpResponse.statusCode, "Server unavailable (502)")
         case 500:
             if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errorMessage = errorJson["error"] as? String {

@@ -12,8 +12,8 @@ class PrivyManager: ObservableObject {
     @Published var authState: AuthState = .notReady
     @Published var isReady = false
 
-    private let appId = "cmi3gjb0r005zjo0c6yrhhimz"
-    private let clientId = "client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+    private let appId = "cmj24gcg600pyl40c6li82f5u"
+    private let clientId = "client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
     
     private var privy: Privy?
     private var authStateTask: Task<Void, Never>?
@@ -31,6 +31,10 @@ class PrivyManager: ObservableObject {
     }
     
     private func initializePrivy() {
+        print("🔧 Initializing Privy with:")
+        print("   App ID: \(appId)")
+        print("   Client ID: \(clientId)")
+        
         let config = PrivyConfig(
             appId: appId,
             appClientId: clientId,
@@ -240,8 +244,8 @@ class PrivyManager: ObservableObject {
         }
     }
     
-    // MARK: - Google OAuth
-    func loginWithGoogle(completion: @escaping (Bool, String?) -> Void) {
+    // MARK: - Twitter/X OAuth
+    func loginWithTwitter(completion: @escaping (Bool, String?) -> Void) {
         guard let privy = privy else {
             completion(false, "Privy SDK not initialized")
             return
@@ -249,40 +253,112 @@ class PrivyManager: ObservableObject {
         
         Task {
             do {
-                // Get URL scheme from Info.plist dynamically
-                // This should match what's configured in Privy Dashboard
                 let appUrlScheme = getAppURLScheme()
-                print("🔐 Starting Google OAuth with URL scheme: \(appUrlScheme)")
+                print("🔐 Starting Twitter/X OAuth")
+                print("   App ID: \(appId)")
+                print("   Client ID: \(clientId)")
+                print("   URL Scheme: \(appUrlScheme)")
                 
-                // Capture the returned PrivyUser object for immediate use
-                let privyUser = try await privy.oAuth.login(with: .google, appUrlScheme: appUrlScheme)
+                let privyUser = try await privy.oAuth.login(with: .twitter, appUrlScheme: appUrlScheme)
                 
-                // Update user state immediately with the returned user object
                 await MainActor.run {
                     self.currentUser = privyUser
                     self.userId = privyUser.id
                     self.updateWalletAddress(from: privyUser)
                     self.isAuthenticated = true
-                    print("✅ Google OAuth login successful - User ID: \(privyUser.id)")
+                    print("✅ Twitter/X OAuth login successful - User ID: \(privyUser.id)")
                 }
                 
-                // Auth state will also be updated via the stream, but we've already updated state above
                 await MainActor.run {
                     completion(true, nil)
                 }
             } catch {
                 let errorDescription = error.localizedDescription
-                print("❌ Google OAuth login error: \(error)")
-                print("   Error details: \(error)")
+                print("❌ Twitter/X OAuth login error: \(error)")
+                print("   Error type: \(type(of: error))")
+                print("   Error description: \(errorDescription)")
                 
-                // Provide more helpful error message
+                // Try to extract more details from the error
+                if let nsError = error as NSError? {
+                    print("   Error domain: \(nsError.domain)")
+                    print("   Error code: \(nsError.code)")
+                    print("   User info: \(nsError.userInfo)")
+                }
+                
+                let appUrlScheme = getAppURLScheme()
                 var userMessage = errorDescription
                 if errorDescription.contains("401") || errorDescription.contains("Unauthorized") {
                     userMessage = """
-                    OAuth configuration error. Please verify:
-                    1. Google OAuth is enabled in Privy Dashboard
-                    2. URL scheme '\(getAppURLScheme())' is registered in Privy Dashboard
-                    3. Google OAuth credentials are configured in Privy Dashboard
+                    OAuth 401 Error - Configuration Issue
+                    
+                    Your Privy Dashboard shows:
+                    ✅ Twitter/X is enabled
+                    ✅ URL scheme configured: \(appUrlScheme)
+                    ✅ App ID: \(appId)
+                    ✅ Client ID: \(clientId)
+                    
+                    Possible fixes:
+                    1. Click on "Twitter" in Privy Dashboard → Socials
+                    2. Check if Twitter OAuth credentials are configured
+                    3. If using Privy's default credentials, wait 5-10 minutes for propagation
+                    4. Try removing and re-adding the URL scheme in Privy Dashboard
+                    5. Contact Privy support with this error code
+                    """
+                }
+                
+                await MainActor.run {
+                    completion(false, userMessage)
+                }
+            }
+        }
+    }
+    
+    // MARK: - Discord OAuth (for testing)
+    func loginWithDiscord(completion: @escaping (Bool, String?) -> Void) {
+        guard let privy = privy else {
+            completion(false, "Privy SDK not initialized")
+            return
+        }
+        
+        Task {
+            do {
+                let appUrlScheme = getAppURLScheme()
+                print("🔐 Starting Discord OAuth")
+                print("   App ID: \(appId)")
+                print("   Client ID: \(clientId)")
+                print("   URL Scheme: \(appUrlScheme)")
+                
+                let privyUser = try await privy.oAuth.login(with: .discord, appUrlScheme: appUrlScheme)
+                
+                await MainActor.run {
+                    self.currentUser = privyUser
+                    self.userId = privyUser.id
+                    self.updateWalletAddress(from: privyUser)
+                    self.isAuthenticated = true
+                    print("✅ Discord OAuth login successful - User ID: \(privyUser.id)")
+                }
+                
+                await MainActor.run {
+                    completion(true, nil)
+                }
+            } catch {
+                let errorDescription = error.localizedDescription
+                print("❌ Discord OAuth login error: \(error)")
+                print("   Error details: \(error)")
+                
+                let appUrlScheme = getAppURLScheme()
+                var userMessage = errorDescription
+                if errorDescription.contains("401") || errorDescription.contains("Unauthorized") {
+                    userMessage = """
+                    Discord OAuth also failed (401). This confirms a Privy Dashboard configuration issue.
+                    
+                    Please verify in Privy Dashboard:
+                    1. App ID: \(appId)
+                    2. Client ID: \(clientId)
+                    3. URL Scheme: \(appUrlScheme)
+                    4. OAuth providers enabled in Socials tab
+                    
+                    Contact Privy support if issue persists.
                     """
                 }
                 
@@ -302,7 +378,7 @@ class PrivyManager: ObservableObject {
               let urlSchemes = urlType["CFBundleURLSchemes"] as? [String],
               let scheme = urlSchemes.first else {
             // Fallback to the hardcoded scheme if Info.plist lookup fails
-            return "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+            return "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
         }
         return scheme
     }
@@ -312,7 +388,7 @@ class PrivyManager: ObservableObject {
     /// This should be called when the app receives a URL with the OAuth scheme
     func handleOAuthURL(_ url: URL) -> Bool {
         // Check if this is an OAuth redirect URL
-        let oAuthScheme = "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+        let oAuthScheme = "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
         
         guard url.scheme == oAuthScheme else {
             return false

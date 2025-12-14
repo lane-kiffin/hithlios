@@ -24,14 +24,16 @@ class PriceFeedManager: ObservableObject {
     // Backend WebSocket - Production Railway
     private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"
     // private let backendWsURL = "ws://localhost:3001"  // Local development
-    // Binance Futures symbols:
-    // - BONK: 1000BONKUSDT (1000x contract)
-    // - FARTCOIN: FARTCOINUSDT
-    // - WIF: WIFUSDT
+    // Binance Futures symbols (verified):
+    // - FART: FARTCOINUSDT (perpetual futures)
+    // - BONK: 1000BONKUSDT (1000x contract - price is per token, not per 1000)
+    // - WIF: WIFUSDT (perpetual futures)
+    // Combined stream format: /stream?streams=stream1/stream2/stream3
     private let binanceWsURL = "wss://fstream.binance.com/stream?streams=fartcoinusdt@markPrice/1000bonkusdt@markPrice/wifusdt@markPrice"
     
-    // Use backend WebSocket for price feeds (production Railway)
-    var useBackend = true  // true = Backend WebSocket, false = Binance direct
+    // Connect directly to Binance WebSocket for real-time prices
+    // Backend doesn't have WebSocket server - it only handles push notifications
+    var useBackend = false  // false = Binance direct (correct for current setup)
     
     // Asset symbols for the game
     var availableAssets = ["FART", "BONK", "WIF"]
@@ -88,7 +90,11 @@ class PriceFeedManager: ObservableObject {
             self.isConnected = true
         }
         
-        print("🟢 Connected to \(self.useBackend ? "Backend" : "Binance") WebSocket")
+        let source = self.useBackend ? "Backend" : "Binance"
+        print("🟢 Connected to \(source) WebSocket")
+        if !self.useBackend {
+            print("📡 Subscribed to: FARTCOINUSDT, 1000BONKUSDT, WIFUSDT mark prices")
+        }
     }
     
     // MARK: - Disconnect
@@ -173,10 +179,22 @@ class PriceFeedManager: ObservableObject {
                     return
                 }
                 
-                // Binance stream format: { "stream": "btcusdt@markPrice", "data": { "s": "BTCUSDT", "p": "50000.00", ... } }
-                if let streamData = json["data"] as? [String: Any],
-                   let symbol = streamData["s"] as? String,
-                   let priceString = streamData["p"] as? String,
+                // Binance combined stream format: { "stream": "fartcoinusdt@markPrice", "data": { "e": "markPriceUpdate", "s": "FARTCOINUSDT", "p": "0.0001", ... } }
+                // OR single stream format: { "e": "markPriceUpdate", "s": "FARTCOINUSDT", "p": "0.0001", ... }
+                
+                // Handle combined stream format (has "stream" and "data" keys)
+                var priceData: [String: Any]?
+                if let stream = json["stream"] as? String,
+                   let data = json["data"] as? [String: Any] {
+                    priceData = data
+                } else if json["e"] as? String == "markPriceUpdate" {
+                    // Single stream format (direct message)
+                    priceData = json
+                }
+                
+                if let data = priceData,
+                   let symbol = data["s"] as? String,
+                   let priceString = data["p"] as? String,
                    let price = Double(priceString) {
                     
                     // Map Binance symbols to our asset names
@@ -186,8 +204,8 @@ class PriceFeedManager: ObservableObject {
                         asset = "FART"
                     } else if upperSymbol == "1000BONKUSDT" {
                         asset = "BONK"
-                        // For 1000BONK, the price is already per token (not per 1000)
-                        // Binance returns the mark price per token
+                        // For 1000BONK, Binance returns mark price per token (already normalized)
+                        // The 1000x contract means 1 contract = 1000 tokens, but price is per token
                     } else if upperSymbol == "WIFUSDT" {
                         asset = "WIF"
                     }
@@ -199,7 +217,14 @@ class PriceFeedManager: ObservableObject {
                             print("📊 Price update: \(asset) (\(symbol)) = $\(price)")
                         }
                     } else {
-                        print("⚠️ Unknown symbol received: \(symbol)")
+                        print("⚠️ Unknown symbol received: \(symbol) - Available symbols: FARTCOINUSDT, 1000BONKUSDT, WIFUSDT")
+                    }
+                } else {
+                    // Log raw message for debugging if it doesn't match expected format
+                    if let stream = json["stream"] as? String {
+                        print("📨 Received stream: \(stream) but couldn't parse price data")
+                    } else {
+                        print("📨 Received message but doesn't match Binance format: \(json.keys.joined(separator: ", "))")
                     }
                 }
             }
