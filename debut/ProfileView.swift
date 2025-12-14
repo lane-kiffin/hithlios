@@ -5,7 +5,7 @@ struct ProfileView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var privyManager: PrivyManager
     @ObservedObject var backend = BackendAPIManager.shared
-    @ObservedObject var supabaseManager = SupabaseManager.shared
+    // Supabase removed - using backend API instead
     
     @State private var isEditingUsername = false
     @State private var editingUsername = ""
@@ -14,6 +14,7 @@ struct ProfileView: View {
     @State private var isUploadingImage = false
     @State private var profileImage: UIImage?
     @State private var isLoading = true
+    @State private var currentProfile: UserProfileResponse?
     
     var body: some View {
         ZStack {
@@ -90,22 +91,21 @@ struct ProfileView: View {
     
     // MARK: - Load Profile
     private func loadProfile() {
-        guard let userId = privyManager.userId else { return }
+        guard privyManager.userId != nil else { return }
         
         Task {
-            await supabaseManager.fetchOrCreateProfile(
-                privyUserId: userId,
-                walletAddress: privyManager.embeddedWalletAddress
-            )
-            
-            // Load profile image if available
-            if let imageUrl = supabaseManager.currentProfile?.profileImageUrl,
-               let url = URL(string: imageUrl) {
-                await loadImageFromURL(url)
-            }
-            
-            await MainActor.run {
-                isLoading = false
+            do {
+                let profileResponse = try await backend.fetchProfile()
+                await MainActor.run {
+                    currentProfile = profileResponse
+                    editingUsername = profileResponse.user.username ?? ""
+                    isLoading = false
+                }
+            } catch {
+                print("⚠️ Failed to load profile: \(error.localizedDescription)")
+                await MainActor.run {
+                    isLoading = false
+                }
             }
         }
     }
@@ -140,27 +140,10 @@ struct ProfileView: View {
     }
     
     // MARK: - Upload Profile Image
+    // Profile image upload not supported by backend yet
     private func uploadProfileImage(_ image: UIImage) async {
-        guard let userId = privyManager.userId,
-              let imageData = image.jpegData(compressionQuality: 0.8) else {
-            return
-        }
-        
-        await MainActor.run {
-            isUploadingImage = true
-        }
-        
-        do {
-            _ = try await supabaseManager.uploadProfileImage(imageData, for: userId)
-            await MainActor.run {
-                isUploadingImage = false
-            }
-        } catch {
-            print("Failed to upload profile image: \(error)")
-            await MainActor.run {
-                isUploadingImage = false
-            }
-        }
+        // Disabled - backend doesn't support profile images yet
+        print("⚠️ Profile image upload not supported by backend yet")
     }
     
     // MARK: - Header
@@ -332,7 +315,7 @@ struct ProfileView: View {
                         
                         Button(action: {
                             isEditingUsername = false
-                            editingUsername = supabaseManager.currentProfile?.username ?? ""
+                            editingUsername = currentProfile?.user.username ?? ""
                         }) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 16, weight: .bold))
@@ -359,7 +342,7 @@ struct ProfileView: View {
                             .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
                         
                         Button(action: {
-                            editingUsername = supabaseManager.currentProfile?.username ?? ""
+                            editingUsername = currentProfile?.user.username ?? ""
                             isEditingUsername = true
                         }) {
                             Image(systemName: "pencil")
@@ -405,7 +388,7 @@ struct ProfileView: View {
     
     // MARK: - Computed Properties
     private var displayUsername: String {
-        if let username = supabaseManager.currentProfile?.username, !username.isEmpty {
+        if let username = currentProfile?.user.username, !username.isEmpty {
             return username
         }
         if let wallet = privyManager.embeddedWalletAddress {
@@ -415,7 +398,7 @@ struct ProfileView: View {
     }
     
     private var profileInitial: String {
-        if let username = supabaseManager.currentProfile?.username, !username.isEmpty {
+        if let username = currentProfile?.user.username, !username.isEmpty {
             return String(username.prefix(1).uppercased())
         }
         if let wallet = privyManager.embeddedWalletAddress {
@@ -434,7 +417,7 @@ struct ProfileView: View {
         
         Task {
             do {
-                try await supabaseManager.updateUsername(editingUsername, for: userId)
+                _ = try await backend.updateUsername(editingUsername)
                 await MainActor.run {
                     isEditingUsername = false
                     isSavingUsername = false
@@ -450,7 +433,7 @@ struct ProfileView: View {
     
     // MARK: - Account Info Card
     private var accountInfoCard: some View {
-        let profile = supabaseManager.currentProfile
+        let profile = currentProfile
         
         return VStack(spacing: 20) {
             // Header
@@ -467,7 +450,8 @@ struct ProfileView: View {
             }
             
             // Balance and P&L Cards
-            let totalPnl = profile?.totalPnl ?? 0
+            let totalPnl = profile?.balance.realizedPnl ?? 0
+            let balance = profile?.balance.total ?? 0
             let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
             
             HStack(spacing: 12) {
@@ -481,7 +465,7 @@ struct ProfileView: View {
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundColor(.white.opacity(0.6))
                     }
-                    Text("$\(String(format: "%.2f", profile?.balance ?? 0))")
+                    Text("$\(String(format: "%.2f", balance))")
                         .font(.system(size: 24, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                 }
@@ -543,7 +527,7 @@ struct ProfileView: View {
             }
             
             // Stats divider
-            if let profile = profile, profile.totalSpins > 0 {
+            if let profile = profile, profile.stats.totalTrades > 0 {
                 Divider()
                     .background(
                         LinearGradient(
@@ -573,66 +557,48 @@ struct ProfileView: View {
                     LazyVGrid(columns: [
                         GridItem(.flexible()),
                         GridItem(.flexible()),
-                        GridItem(.flexible()),
                         GridItem(.flexible())
                     ], spacing: 12) {
                         StatBox(
-                            value: "\(profile.totalSpins)",
+                            value: "\(profile.stats.totalTrades)",
                             label: "Trades",
                             icon: "arrow.triangle.2.circlepath",
                             color: .white
                         )
                         
                         StatBox(
-                            value: String(format: "%.1f%%", profile.totalSpins > 0 ? Double(profile.wins) / Double(profile.totalSpins) * 100 : 0.0),
-                            label: "Win Rate",
-                            icon: "checkmark.circle.fill",
+                            value: "$\(formatVolume(profile.stats.totalVolume))",
+                            label: "Volume",
+                            icon: "dollarsign.circle.fill",
                             color: Color(red: 0.2, green: 0.95, blue: 0.5)
                         )
                         
                         StatBox(
-                            value: "\(profile.wins)",
-                            label: "Wins",
-                            icon: "arrow.up.circle.fill",
-                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                        )
-                        
-                        StatBox(
-                            value: "\(profile.losses)",
-                            label: "Losses",
-                            icon: "arrow.down.circle.fill",
-                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                            value: "\(profile.stats.openPositions)",
+                            label: "Open",
+                            icon: "chart.bar.fill",
+                            color: Color.blue
                         )
                     }
                     
-                    // Volume, XP, and Referrals
+                    // Additional Stats (Volume already shown above, showing realized PnL here)
                     LazyVGrid(columns: [
                         GridItem(.flexible()),
-                        GridItem(.flexible()),
-                        profile.referralCount > 0 ? GridItem(.flexible()) : nil
-                    ].compactMap { $0 }, spacing: 12) {
+                        GridItem(.flexible())
+                    ], spacing: 12) {
                         StatBox(
-                            value: "$\(formatVolume(profile.totalVolume))",
-                            label: "Volume",
+                            value: "$\(formatVolume(profile.stats.totalVolume))",
+                            label: "Total Volume",
                             icon: "dollarsign.square.fill",
                             color: .white
                         )
                         
                         StatBox(
-                            value: "\(profile.xp)",
-                            label: "XP",
-                            icon: "star.fill",
-                            color: Color(red: 1.0, green: 0.85, blue: 0.3)
+                            value: "\(profile.balance.realizedPnl >= 0 ? "+" : "")$\(String(format: "%.2f", profile.balance.realizedPnl))",
+                            label: "Realized P&L",
+                            icon: "arrow.up.right.circle.fill",
+                            color: profile.balance.realizedPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
                         )
-                        
-                        if profile.referralCount > 0 {
-                            StatBox(
-                                value: "\(profile.referralCount)",
-                                label: "Referrals",
-                                icon: "person.2.fill",
-                                color: Color(red: 0.4, green: 0.8, blue: 1.0)
-                            )
-                        }
                     }
                 }
             }

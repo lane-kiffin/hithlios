@@ -12,8 +12,8 @@ class PrivyManager: ObservableObject {
     @Published var authState: AuthState = .notReady
     @Published var isReady = false
 
-    private let appId = "cmj24gcg600pyl40c6li82f5u"
-    private let clientId = "client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
+    private let appId = "cmi3gjb0r005zjo0c6yrhhimz"
+    private let clientId = "client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
     
     private var privy: Privy?
     private var authStateTask: Task<Void, Never>?
@@ -249,19 +249,81 @@ class PrivyManager: ObservableObject {
         
         Task {
             do {
-                // Use the URL scheme from Info.plist (must match clientId)
-                let appUrlScheme = "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
-                _ = try await privy.oAuth.login(with: .google, appUrlScheme: appUrlScheme)
-                // Auth state will be updated via the stream
+                // Get URL scheme from Info.plist dynamically
+                // This should match what's configured in Privy Dashboard
+                let appUrlScheme = getAppURLScheme()
+                print("🔐 Starting Google OAuth with URL scheme: \(appUrlScheme)")
+                
+                // Capture the returned PrivyUser object for immediate use
+                let privyUser = try await privy.oAuth.login(with: .google, appUrlScheme: appUrlScheme)
+                
+                // Update user state immediately with the returned user object
+                await MainActor.run {
+                    self.currentUser = privyUser
+                    self.userId = privyUser.id
+                    self.updateWalletAddress(from: privyUser)
+                    self.isAuthenticated = true
+                    print("✅ Google OAuth login successful - User ID: \(privyUser.id)")
+                }
+                
+                // Auth state will also be updated via the stream, but we've already updated state above
                 await MainActor.run {
                     completion(true, nil)
                 }
             } catch {
+                let errorDescription = error.localizedDescription
+                print("❌ Google OAuth login error: \(error)")
+                print("   Error details: \(error)")
+                
+                // Provide more helpful error message
+                var userMessage = errorDescription
+                if errorDescription.contains("401") || errorDescription.contains("Unauthorized") {
+                    userMessage = """
+                    OAuth configuration error. Please verify:
+                    1. Google OAuth is enabled in Privy Dashboard
+                    2. URL scheme '\(getAppURLScheme())' is registered in Privy Dashboard
+                    3. Google OAuth credentials are configured in Privy Dashboard
+                    """
+                }
+                
                 await MainActor.run {
-                    completion(false, error.localizedDescription)
+                    completion(false, userMessage)
                 }
             }
         }
+    }
+    
+    /// Get the app's URL scheme from Info.plist
+    /// This should match the scheme registered in Privy Dashboard
+    private func getAppURLScheme() -> String {
+        // Get URL schemes from Info.plist
+        guard let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]],
+              let urlType = urlTypes.first,
+              let urlSchemes = urlType["CFBundleURLSchemes"] as? [String],
+              let scheme = urlSchemes.first else {
+            // Fallback to the hardcoded scheme if Info.plist lookup fails
+            return "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+        }
+        return scheme
+    }
+    
+    // MARK: - Handle OAuth URL Redirects
+    /// Handle OAuth redirect URLs from external providers (Google, Apple, etc.)
+    /// This should be called when the app receives a URL with the OAuth scheme
+    func handleOAuthURL(_ url: URL) -> Bool {
+        // Check if this is an OAuth redirect URL
+        let oAuthScheme = "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+        
+        guard url.scheme == oAuthScheme else {
+            return false
+        }
+        
+        // Privy SDK should handle the URL automatically, but we log it for debugging
+        print("📱 Received OAuth redirect URL: \(url)")
+        
+        // The Privy SDK will automatically process the OAuth callback
+        // and update the auth state via the authStateStream
+        return true
     }
     
     private func createEmbeddedWallet() {

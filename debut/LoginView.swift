@@ -23,28 +23,25 @@ struct LoginView: View {
             VStack(spacing: 0) {
                 Spacer()
                 
-                // Header
-                VStack(spacing: 20) {
+                // Logo centered
+                VStack(spacing: 24) {
                     Image("logo1")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(height: 44)
+                        .frame(height: 80)
                         .scaleEffect(logoScale)
-
-                    VStack(spacing: 6) {
-                        Text("Welcome")
-                            .font(.system(size: 26, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
-                        
-                        Text("Sign in to start trading")
-                            .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.5))
-                    }
+                    
+                    // Tagline
+                    Text("one hit can change your life")
+                        .font(.system(size: 28, weight: .black, design: .rounded))
+                        .foregroundColor(.black)
+                        .multilineTextAlignment(.center)
                 }
-                .padding(.bottom, 36)
                 .opacity(contentOpacity)
-
-                // Auth buttons (no container)
+                
+                Spacer()
+                
+                // Auth buttons at bottom
                 VStack(spacing: 0) {
                     if selectedMethod == nil {
                         authMethodSelection
@@ -53,10 +50,8 @@ struct LoginView: View {
                     }
                 }
                 .padding(.horizontal, 32)
+                .padding(.bottom, 40)
                 .opacity(contentOpacity)
-                
-                Spacer()
-                Spacer()
             }
         }
         .onChange(of: privyManager.isAuthenticated) { oldValue, newValue in
@@ -236,7 +231,7 @@ struct LoginBackground: View {
                     .clipped()
                 
                 LinearGradient(
-                    colors: [Color.black.opacity(0.4), Color.clear, Color.black.opacity(0.5)],
+                    colors: [Color.black.opacity(0.2), Color.clear, Color.black.opacity(0.3)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -297,7 +292,7 @@ struct SignInButton: View {
                 iconView
                 
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundColor(textColor)
             }
             .frame(maxWidth: .infinity)
@@ -338,7 +333,7 @@ struct SignInButton: View {
         switch iconType {
         case .system(let name):
             Image(systemName: name)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 20, weight: .bold, design: .rounded))
                 .foregroundColor(textColor)
         case .google:
             GoogleIcon()
@@ -352,7 +347,7 @@ struct GoogleIcon: View {
         ZStack {
             // Google "G" logo colors
             Text("G")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
                 .foregroundStyle(
                     LinearGradient(
                         colors: [
@@ -366,7 +361,7 @@ struct GoogleIcon: View {
                     )
                 )
         }
-        .frame(width: 20, height: 20)
+        .frame(width: 22, height: 22)
     }
 }
 

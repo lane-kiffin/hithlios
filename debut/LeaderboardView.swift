@@ -2,7 +2,6 @@ import SwiftUI
 
 struct LeaderboardView: View {
     @Environment(\.dismiss) var dismiss
-    @ObservedObject var supabaseManager = SupabaseManager.shared
     @State private var entries: [LeaderboardEntry] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -66,9 +65,9 @@ struct LeaderboardView: View {
         
         Task {
             do {
-                let leaderboardEntries = try await supabaseManager.fetchLeaderboard(limit: 50, offset: 0)
+                let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
                 await MainActor.run {
-                    self.entries = leaderboardEntries
+                    self.entries = response.leaderboard
                     self.isLoading = false
                 }
             } catch {

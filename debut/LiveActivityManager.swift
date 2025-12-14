@@ -103,15 +103,17 @@ class LiveActivityManager {
             priceHist = Array(priceHist.suffix(50))
         }
         
-        // Use provided tick history or keep existing (full history, no limit)
+        // Use provided tick history or keep existing, but limit to last 50 points
         var tickHist = tickHistory
         if tickHist.isEmpty {
-            // Keep existing tick history (full history)
+            // Keep existing tick history but limit it
             tickHist = activity.content.state.tickHistory
         }
+        // Limit tick history to last 50 points to prevent payload size issues
+        tickHist = Array(tickHist.suffix(50))
         
-        // Convert ChartMarker to ActivityMarker
-        let activityMarkers = markers.map { marker in
+        // Convert ChartMarker to ActivityMarker and limit to last 20 markers
+        let activityMarkers = Array(markers.suffix(20)).map { marker in
             TradeActivityAttributes.ActivityMarker(
                 type: marker.type == .buy ? "buy" : "sell",
                 tickIndex: marker.tickIndex,

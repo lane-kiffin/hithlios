@@ -21,7 +21,7 @@ class PriceFeedManager: ObservableObject {
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
     
-    // Backend WebSocket (primary) or Binance fallback
+    // Backend WebSocket - Production Railway
     private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"
     // private let backendWsURL = "ws://localhost:3001"  // Local development
     // Binance Futures symbols:
@@ -30,8 +30,8 @@ class PriceFeedManager: ObservableObject {
     // - WIF: WIFUSDT
     private let binanceWsURL = "wss://fstream.binance.com/stream?streams=fartcoinusdt@markPrice/1000bonkusdt@markPrice/wifusdt@markPrice"
     
-    // MOCK MODE: Use Binance for price feeds (set to true to use backend)
-    var useBackend = false  // false = Binance, true = Backend
+    // Use backend WebSocket for price feeds (production Railway)
+    var useBackend = true  // true = Backend WebSocket, false = Binance direct
     
     // Asset symbols for the game
     var availableAssets = ["FART", "BONK", "WIF"]
@@ -157,6 +157,19 @@ class PriceFeedManager: ObservableObject {
                 
                 // Backend pong
                 if let type = json["type"] as? String, type == "pong" {
+                    return
+                }
+                
+                // Backend position_closed event
+                if let type = json["type"] as? String, type == "position_closed",
+                   let positionData = json["data"] as? [String: Any] {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(
+                            name: Notification.Name("positionClosed"),
+                            object: nil,
+                            userInfo: positionData
+                        )
+                    }
                     return
                 }
                 

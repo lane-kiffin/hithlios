@@ -56,6 +56,11 @@ struct debutApp: App {
                 }
             }
             .background(Color.black)
+            .onOpenURL { url in
+                // Handle OAuth redirect URLs
+                print("📱 App received URL: \(url)")
+                _ = privyManager.handleOAuthURL(url)
+            }
             .onChange(of: privyManager.isReady) { oldValue, newValue in
                 // When Privy is ready, wait a bit then fade out splash smoothly
                 if newValue {

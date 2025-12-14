@@ -19,8 +19,8 @@ struct TradeActivityAttributes: ActivityAttributes {
         var isProfitable: Bool
         var elapsedTime: TimeInterval
         var priceHistory: [Double] // Price history for chart display (last 50 points)
-        var tickHistory: [Double] // PNL tick history for chart (full history, normalized)
-        var markers: [ActivityMarker] // Buy/sell markers for chart
+        var tickHistory: [Double] // PNL tick history for chart (last 50 points, normalized)
+        var markers: [ActivityMarker] // Buy/sell markers for chart (last 20 markers)
     }
     
     // Fixed non-changing properties about your activity go here!

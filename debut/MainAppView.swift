@@ -150,7 +150,7 @@ struct SlotMachineView: View {
                     tickHistory: gameState.finalTickHistory,
                     chartMarkers: gameState.chartMarkers,
                     onDismiss: { showShareCard = false },
-                    profile: SupabaseManager.shared.currentProfile
+                    profile: nil  // Profile not available from backend yet
                 )
             }
         }
@@ -161,10 +161,43 @@ struct SlotMachineView: View {
         // Connect to price feed and load profile on appear
         .onAppear {
             priceFeed.connect()
+            
+            // Load balance immediately if authenticated (don't wait for profile)
+            if privyManager.userId != nil {
+                Task {
+                    await loadBalanceImmediately()
+                }
+            }
+            
             loadUserProfile()
+            
+            // Listen for WebSocket position_closed events
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("positionClosed"),
+                object: nil,
+                queue: .main
+            ) { notification in
+                if let positionData = notification.userInfo as? [String: Any],
+                   let positionId = positionData["positionId"] as? String,
+                   let currentPositionId = gameState.backendPositionId,
+                   positionId == currentPositionId {
+                    // Our position was closed (e.g., stop loss, liquidation)
+                    print("⚠️ Position closed via WebSocket: \(positionId)")
+                    gameState.closePosition()
+                }
+            }
+        }
+        // Also load balance when authentication state changes
+        .onChange(of: privyManager.isAuthenticated) { oldValue, newValue in
+            if newValue && privyManager.userId != nil {
+                Task {
+                    await loadBalanceImmediately()
+                }
+            }
         }
         .onDisappear {
             priceFeed.disconnect()
+            NotificationCenter.default.removeObserver(self, name: Notification.Name("positionClosed"), object: nil)
         }
         // Sync balance when backend account NAV changes
         .onChange(of: BackendAPIManager.shared.accountNav) { newBalance in
@@ -302,23 +335,17 @@ struct SlotMachineView: View {
     // MARK: - Position Buttons (Double / 50%)
     @ViewBuilder
     private func positionButtons(trade: SlotGameState.MysteryTrade) -> some View {
-        let canDouble = gameState.balance >= trade.betAmount
-        // Enable 50% when we have at least 1 position
-        let canSellHalf = !gameState.subPositions.isEmpty
+        // Double and 50% buttons disabled - not yet supported by backend
+        let canDouble = false  // Disabled: backend doesn't support double yet
+        let canSellHalf = false  // Disabled: backend doesn't support 50% sell yet
         // Calculate 50% of total principal for display
         let totalPrincipal = gameState.subPositions.reduce(0) { $0 + ($1.principal * $1.sizeMultiplier) }
         let halfPrincipal = totalPrincipal * 0.5
         
         HStack(spacing: 12) {
-            // Double Button (Green)
+            // Double Button (Green) - DISABLED
             Button(action: {
-                // Show principal amount being added (same as original bet)
-                let principalToAdd = trade.betAmount
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    gameState.doubleDown()
-                }
-                // Show principal overlay on chart
-                showChartOverlay(text: "+$\(String(format: "%.0f", principalToAdd))", type: .buy)
+                // Disabled - backend doesn't support double yet
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "plus.circle.fill")
@@ -359,13 +386,9 @@ struct SlotMachineView: View {
             }
             .disabled(!canDouble)
             
-            // 50% Button - Sells 50% of total position
+            // 50% Button - DISABLED (backend doesn't support partial closes yet)
             Button(action: {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    _ = gameState.sellHalf()
-                }
-                // Show sell overlay on chart (show 50% of total principal)
-                showChartOverlay(text: "-$\(String(format: "%.0f", halfPrincipal))", type: .sell)
+                // Disabled - backend doesn't support 50% sell yet
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "minus.circle.fill")
@@ -560,9 +583,7 @@ struct SlotMachineView: View {
     private func shareTradeResult(trade: SlotGameState.MysteryTrade) {
         Task { @MainActor in
             // Compose the share card image
-            let profile = SupabaseManager.shared.currentProfile
-            print("DEBUG ShareTradeResult - Profile: \(String(describing: profile))")
-            print("DEBUG ShareTradeResult - Username: \(profile?.username ?? "nil"), ImageURL: \(profile?.profileImageUrl ?? "nil")")
+            // Profile not available from backend yet - pass nil
             let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL  // 10x for display
             
             let image = await ShareCardRenderer.generateShareImage(
@@ -579,7 +600,7 @@ struct SlotMachineView: View {
                 totalSells: gameState.totalSells,
                 totalSellAmount: gameState.totalSellAmount,
                 tradeDuration: gameState.closeTime.timeIntervalSince(trade.timestamp),
-                profile: profile,
+                profile: nil,  // Profile not available from backend yet
                 tickHistory: gameState.finalTickHistory,
                 chartMarkers: gameState.chartMarkers
             )
@@ -697,47 +718,87 @@ struct SlotMachineView: View {
         }
     }
     
-    // MARK: - Load User Profile
-    private func loadUserProfile() {
-        guard let userId = privyManager.userId else { return }
+    // MARK: - Load Balance Immediately
+    @MainActor
+    private func loadBalanceImmediately() async {
+        guard privyManager.userId != nil else {
+            print("⚠️ Cannot load balance: userId is nil")
+            return
+        }
         
-        Task {
-            // ========== MOCK MODE: Use Supabase for profile ==========
-            if SlotGameState.useMockMode {
-                // Fetch/create profile from Supabase
-                await SupabaseManager.shared.fetchOrCreateProfile(
-                    privyUserId: userId,
-                    walletAddress: privyManager.embeddedWalletAddress
-                )
-                
-                await MainActor.run {
-                    // Sync balance from Supabase profile
-                    if let profile = SupabaseManager.shared.currentProfile {
-                        gameState.balance = profile.balance  // Sync with Supabase
-                        print("✅ Profile loaded from Supabase - Balance: $\(profile.balance)")
-                    } else {
-                        print("✅ Using default balance: $\(gameState.balance)")
+        if SlotGameState.useMockMode {
+            // MOCK MODE: Use Supabase profile for balance
+            if let profile = SupabaseManager.shared.currentProfile {
+                gameState.balance = profile.balance
+                print("✅ Balance loaded from Supabase: $\(String(format: "%.2f", profile.balance))")
+            } else {
+                // Default balance if profile not loaded yet
+                gameState.balance = 10000.0
+                print("✅ Using default balance: $10000.00")
+            }
+        } else {
+            // BACKEND MODE: Fetch balance from backend
+            do {
+                // Fetch balance immediately on app start
+                let balanceResponse = try await BackendAPIManager.shared.fetchBalance()
+                // Use available balance for display (what user can bet with)
+                gameState.balance = balanceResponse.balance.available
+                print("✅ Balance loaded immediately: Available=$\(String(format: "%.2f", balanceResponse.balance.available)), Total=$\(String(format: "%.2f", balanceResponse.balance.total)), Locked=$\(String(format: "%.2f", balanceResponse.balance.locked)), UnrealizedPnl=$\(String(format: "%.2f", balanceResponse.balance.unrealizedPnl))")
+            } catch {
+                print("⚠️ Failed to load balance: \(error.localizedDescription)")
+                // Don't set balance to 0 on error - keep existing value
+                // But if balance is still 0, try again after a short delay
+                if gameState.balance == 0.0 {
+                    print("🔄 Balance is 0, retrying in 1 second...")
+                    try? await Task.sleep(for: .seconds(1))
+                    if privyManager.userId != nil {
+                        if let balanceResponse = try? await BackendAPIManager.shared.fetchBalance() {
+                            gameState.balance = balanceResponse.balance.available
+                            print("✅ Balance loaded on retry: $\(String(format: "%.2f", balanceResponse.balance.available))")
+                        }
                     }
                 }
-                return
             }
-            
-            // ========== BACKEND MODE ==========
-            do {
-                let positionsResponse = try await BackendAPIManager.shared.fetchPositions()
-                
-                // Also fetch profile data for share card/footer
+        }
+    }
+    
+    // MARK: - Load User Profile
+    private func loadUserProfile() {
+        guard privyManager.userId != nil else { return }
+        
+        if SlotGameState.useMockMode {
+            // MOCK MODE: Use Supabase profile
+            Task {
                 await SupabaseManager.shared.fetchOrCreateProfile(
-                    privyUserId: userId,
+                    privyUserId: privyManager.userId!,
                     walletAddress: privyManager.embeddedWalletAddress
                 )
-                
                 await MainActor.run {
-                    gameState.balance = positionsResponse.accountNav
-                    print("✅ Account loaded - NAV: $\(positionsResponse.accountNav), Positions: \(positionsResponse.positions.count)")
+                    if let profile = SupabaseManager.shared.currentProfile {
+                        gameState.balance = profile.balance
+                        print("✅ Profile loaded from Supabase - Balance: $\(String(format: "%.2f", profile.balance))")
+                    }
                 }
-            } catch {
-                print("⚠️ Backend account fetch failed: \(error.localizedDescription)")
+            }
+        } else {
+            // BACKEND MODE: Fetch profile from backend
+            Task {
+                do {
+                    // Fetch profile for stats/username
+                    let profileResponse = try await BackendAPIManager.shared.fetchProfile()
+                    
+                    // Also fetch positions (for PNL updates)
+                    _ = try? await BackendAPIManager.shared.fetchPositions()
+                    
+                    await MainActor.run {
+                        // Update balance from profile (in case it changed)
+                        // Use available balance for display (what user can bet with)
+                        gameState.balance = profileResponse.balance.available
+                        print("✅ Profile loaded - Balance: Available=$\(profileResponse.balance.available), Total=$\(profileResponse.balance.total), Positions: \(BackendAPIManager.shared.positions.count)")
+                    }
+                } catch {
+                    print("⚠️ Backend profile fetch failed: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -1064,7 +1125,7 @@ struct SubPosition: Identifiable {
 
 // MARK: - Game State
 class SlotGameState: ObservableObject {
-    @Published var balance: Double = 2000.0 // Default testnet balance
+    @Published var balance: Double = 0.0 // Will be loaded from backend
     @Published var betAmount: Double = 10.0
     @Published var isSpinning = false
     @Published var isClosing = false  // Track when close is in progress
@@ -1077,12 +1138,12 @@ class SlotGameState: ObservableObject {
     @Published var subPositions: [SubPosition] = [] // Track each entry separately
     @Published var realizedPNL: Double = 0.0 // Profit/loss already cashed out via sells
     
-    // MOCK MODE: Display values directly (no 10x multiplier)
-    // To restore 10x effect for production, multiply by 10
-    var displayPNL: Double { currentPNL }  // Was: currentPNL * 10
-    var displayFinalPNL: Double { finalPNL }  // Was: finalPNL * 10
-    var displayRealizedPNL: Double { realizedPNL }  // Was: realizedPNL * 10
-    var displayPNLPercent: Double { currentPNLPercent }  // Was: currentPNLPercent * 10
+    // Display PNL with 10x multiplier to match 10x leverage display
+    // Backend returns real PNL (e.g., $10), we display 10x (e.g., $100) to match displayed leverage
+    var displayPNL: Double { currentPNL * 10 }
+    var displayFinalPNL: Double { finalPNL * 10 }
+    var displayRealizedPNL: Double { realizedPNL * 10 }
+    var displayPNLPercent: Double { currentPNLPercent * 10 }
     @Published var realizedPrincipal: Double = 0.0 // Principal already cashed out via sells
     @Published var totalBuys: Int = 1 // Number of buys (initial + doubles)
     @Published var totalBuyAmount: Double = 0.0 // Total $ bought
@@ -1167,11 +1228,45 @@ class SlotGameState: ObservableObject {
         }
     }
 
-    // MOCK MODE flag - set to false to use backend API
+    // Use mock mode + Supabase + Binance price feeds until backend Redis is fixed
     static let useMockMode = true
     
     func placeBet(userId: String? = nil) {
-        guard !isSpinning && balance >= betAmount && !hasActiveTrade else { return }
+        guard !isSpinning && !hasActiveTrade else { return }
+        
+        if SlotGameState.useMockMode {
+            // Mock mode: Use local balance check and proceed directly
+            guard balance >= betAmount else {
+                tradeError = "Insufficient balance. Available: $\(String(format: "%.2f", balance))"
+                return
+            }
+            proceedWithBet(userId: userId)
+        } else {
+            // Backend mode: Validate balance from backend before placing bet
+            Task {
+                do {
+                    let balanceResponse = try await backend.fetchBalance()
+                    let availableBalance = balanceResponse.balance.available
+                    guard availableBalance >= betAmount else {
+                        await MainActor.run {
+                            tradeError = "Insufficient balance. Available: $\(String(format: "%.2f", availableBalance))"
+                        }
+                        return
+                    }
+                    await MainActor.run {
+                        balance = balanceResponse.balance.available
+                        proceedWithBet(userId: userId)
+                    }
+                } catch {
+                    await MainActor.run {
+                        tradeError = "Failed to check balance: \(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+    
+    private func proceedWithBet(userId: String? = nil) {
 
         // Store userId for liquidation callbacks
         currentUserId = userId
@@ -1191,48 +1286,38 @@ class SlotGameState: ObservableObject {
         realizedPNL = 0.0
         realizedPrincipal = 0.0
         
-        // Deduct balance immediately
-        balance -= betAmount
-        
         // Haptic: Spin start
         HapticManager.shared.spinStart()
 
         Task { @MainActor in
-            // ========== MOCK MODE: Generate random trade locally ==========
             if SlotGameState.useMockMode {
-                // Random asset from available
+                // MOCK MODE: Generate random trade locally
                 let assets = ["FART", "BONK", "WIF"]
-                let randomAsset = assets.randomElement() ?? "FART"
-                
-                // High leverage for exciting gameplay (500x-1000x simulated)
-                let leverages = [500, 750, 1000]
-                let randomLeverage = leverages.randomElement() ?? 500
-                
-                // Random direction
+                let leverages = ["500x", "750x", "1000x"]
                 let directions = ["LONG", "SHORT"]
-                let randomDirection = directions.randomElement() ?? "LONG"
                 
-                // Get current price from Binance feed
-                let currentPrice = self.getLivePrice(for: randomAsset)
+                let asset = assets.randomElement() ?? "FART"
+                let leverage = leverages.randomElement() ?? "500x"
+                let direction = directions.randomElement() ?? "LONG"
+                let entryPrice = getLivePrice(for: asset)
                 
-                self.entryPrice = currentPrice
-                self.backendPositionId = "\(randomAsset)-MOCK-\(UUID().uuidString.prefix(8))"
-                
+                // Create mock trade
                 var mysteryTrade = MysteryTrade(
                     betAmount: self.betAmount,
-                    asset: randomAsset,
-                    leverage: "\(randomLeverage)x",
-                    direction: randomDirection
+                    asset: asset,
+                    leverage: leverage,
+                    direction: direction
                 )
-                mysteryTrade.backendPositionId = self.backendPositionId
                 self.currentTrade = mysteryTrade
+                self.entryPrice = entryPrice
+                self.backendPositionId = nil
                 
                 // Create first sub-position
                 let firstPosition = SubPosition(
                     principal: self.betAmount,
-                    entryPrice: currentPrice,
+                    entryPrice: entryPrice,
                     timestamp: Date(),
-                    coin: randomAsset,
+                    coin: asset,
                     sizeMultiplier: 1.0
                 )
                 self.subPositions = [firstPosition]
@@ -1242,69 +1327,76 @@ class SlotGameState: ObservableObject {
                 // Add initial buy marker
                 self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
                 
-                print("🎰 MOCK SPIN: \(randomDirection) \(randomAsset) @ $\(String(format: "%.2f", currentPrice)) with \(randomLeverage)x leverage")
-            }
-            // ========== BACKEND MODE (commented out for mock) ==========
-            else {
-                // Call backend to open random trade (SPIN)
+                // Deduct bet from balance
+                self.balance -= self.betAmount
+                
+                print("✅ Mock SPIN: \(direction) \(asset) @ $\(entryPrice) with \(leverage) leverage")
+                
+            } else {
+                // BACKEND MODE: Call backend to open random trade (SPIN)
                 do {
                     // Send collateral (betAmount) to backend
                     let response = try await backend.spin(collateral: self.betAmount)
+                
+                // Handle both new (position) and legacy (trade) response formats
+                let tradeData = response.tradeOrPosition
+                if response.success, let trade = tradeData {
+                    // Update with real backend data
+                    // Market comes as "ETH-PERP" or "ETH", extract just "ETH"
+                    let asset = trade.market.replacingOccurrences(of: "-PERP", with: "")
+                    self.entryPrice = trade.price
+                    // Use positionId if available, otherwise use asset name
+                    self.backendPositionId = response.position?.positionId ?? asset
                     
-                    // Handle both new (position) and legacy (trade) response formats
-                    let tradeData = response.tradeOrPosition
-                    if response.success, let trade = tradeData {
-                        // Update with real backend data
-                        // Market comes as "ETH-PERP" or "ETH", extract just "ETH"
-                        let asset = trade.market.replacingOccurrences(of: "-PERP", with: "")
-                        self.entryPrice = trade.price
-                        // Use positionId if available, otherwise use asset name
-                        self.backendPositionId = response.position?.positionId ?? asset
-                        
-                        // Create trade with backend values
-                        let leverageInt = Int(trade.userLeverage.rounded())
-                        var mysteryTrade = MysteryTrade(
-                            betAmount: self.betAmount,
-                            asset: asset,
-                            leverage: "\(leverageInt)x",
-                            direction: trade.direction
-                        )
-                        mysteryTrade.backendPositionId = response.position?.positionId ?? asset
-                        self.currentTrade = mysteryTrade
-                        
-                        // Create first sub-position with backend data
-                        let firstPosition = SubPosition(
-                            principal: self.betAmount,
-                            entryPrice: trade.price,
-                            timestamp: Date(),
-                            coin: asset,
-                            sizeMultiplier: 1.0
-                        )
-                        self.subPositions = [firstPosition]
-                        self.currentPrincipal = self.betAmount
-                        self.totalBuyAmount = self.betAmount
-                        
-                        // Add initial buy marker
-                        self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
-                        
-                        print("✅ Backend SPIN: \(trade.direction) \(asset) @ $\(trade.price) with \(leverageInt)x leverage")
-                        
-                    } else {
-                        throw BackendError.validationError(response.error ?? "Spin failed")
+                    // Create trade with backend values
+                    let leverageInt = Int(trade.userLeverage.rounded())
+                    var mysteryTrade = MysteryTrade(
+                        betAmount: self.betAmount,
+                        asset: asset,
+                        leverage: "\(leverageInt)x",
+                        direction: trade.direction
+                    )
+                    mysteryTrade.backendPositionId = response.position?.positionId ?? asset
+                    self.currentTrade = mysteryTrade
+                    
+                    // Create first sub-position with backend data
+                    let firstPosition = SubPosition(
+                        principal: self.betAmount,
+                        entryPrice: trade.price,
+                        timestamp: Date(),
+                        coin: asset,
+                        sizeMultiplier: 1.0
+                    )
+                    self.subPositions = [firstPosition]
+                    self.currentPrincipal = self.betAmount
+                    self.totalBuyAmount = self.betAmount
+                    
+                    // Add initial buy marker
+                    self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
+                    
+                    // Update balance from backend after opening trade
+                    if let balanceResponse = try? await backend.fetchBalance() {
+                        self.balance = balanceResponse.balance.available
+                        print("✅ Balance updated from backend: $\(balanceResponse.balance.available)")
                     }
                     
+                    print("✅ Backend SPIN: \(trade.direction) \(asset) @ $\(trade.price) with \(leverageInt)x leverage")
+                    
+                } else {
+                    throw BackendError.validationError(response.error ?? "Spin failed")
+                }
+                
                 } catch {
                     print("❌ Backend trade failed: \(error.localizedDescription)")
                     self.tradeError = error.localizedDescription
                     self.isSpinning = false
                     self.spinProgress = .idle
-                    self.balance += self.betAmount // Refund on failure
                     HapticManager.shared.positionClosed()
                     return
                 }
             }
             
-            // Animation sequence
+            // Animation sequence (runs for both mock and backend mode)
             try? await Task.sleep(for: .milliseconds(600))
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                 self.spinProgress = .assetLocked
@@ -1346,6 +1438,13 @@ class SlotGameState: ObservableObject {
             }
             
             self.startPNLUpdates()
+            
+            // Immediately fetch PNL (backend mode only)
+            if !SlotGameState.useMockMode, let trade = self.currentTrade {
+                Task {
+                    await self.updatePNLFromBackend(trade: trade)
+                }
+            }
         }
     }
     
@@ -1362,48 +1461,60 @@ class SlotGameState: ObservableObject {
     }
     
     private var pnlUpdateTask: Task<Void, Never>?
+    private var backendPNLTask: Task<Void, Never>?
+    private var balanceUpdateTask: Task<Void, Never>?
+    @Published var lastBackendPNLUpdate: Date?
+    private var lastBalanceUpdate: Date = Date.distantPast
     
     private var lastPriceLogTime: Date = Date.distantPast
     
     private func startPNLUpdates() {
         pnlUpdateTask?.cancel()
-        pnlUpdateTask = Task {
-            while hasActiveTrade {
-                try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second
+        backendPNLTask?.cancel()
+        balanceUpdateTask?.cancel()
+        
+        // Start backend PNL fetch task (every 1 second) - only fetches positions, not profile
+        backendPNLTask = Task {
+            while hasActiveTrade && !isClosing {
+                try? await Task.sleep(for: .seconds(1))
                 await MainActor.run {
-                    guard self.hasActiveTrade, let trade = self.currentTrade else { return }
+                    guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { return }
+                    Task {
+                        await self.updatePNLFromBackend(trade: trade)
+                    }
+                }
+            }
+        }
+        
+        // Start balance update task (every 5 seconds) - separate from PNL updates
+        balanceUpdateTask = Task {
+            while hasActiveTrade && !isClosing {
+                try? await Task.sleep(for: .seconds(5))
+                await MainActor.run {
+                    guard self.hasActiveTrade && !self.isClosing else { return }
+                    Task {
+                        await self.updateBalanceFromBackend()
+                    }
+                }
+            }
+        }
+        
+            // Start local price/UI update task (every 200ms for smooth UI)
+            pnlUpdateTask = Task {
+                while hasActiveTrade && !isClosing {
+                    try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second
+                    await MainActor.run {
+                        guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { return }
                     
                     // Get LIVE price from backend WebSocket
                     let currentPrice = self.getLivePrice(for: trade.asset)
-                    // IMPORTANT: Use REAL leverage for calculations (not display leverage)
-                    let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
-                    let isLong = trade.direction == "LONG"
-                    
-                    // Calculate PNL for each sub-position separately, then sum
-                    var totalPNL: Double = 0
-                    var totalActivePrincipal: Double = 0
-                    
-                    for subPos in self.subPositions {
-                        let activePrincipal = subPos.principal * subPos.sizeMultiplier
-                        if activePrincipal > 0 {
-                            let priceChange = (currentPrice - subPos.entryPrice) / subPos.entryPrice
-                            // Use REAL leverage for calculation
-                            let subPNL = isLong ? priceChange * realLeverage * activePrincipal : -priceChange * realLeverage * activePrincipal
-                            totalPNL += subPNL
-                            totalActivePrincipal += activePrincipal
-                        }
-                    }
-                    
-                    self.currentPNL = totalPNL
-                    self.currentPrincipal = totalActivePrincipal
-                    
-                    // Percent is relative to total principal invested
-                    self.currentPNLPercent = totalActivePrincipal > 0 ? (totalPNL / totalActivePrincipal) * 100 : 0
                     
                     // Log price every 2 seconds for debugging
                     if Date().timeIntervalSince(self.lastPriceLogTime) >= 2.0 {
                         self.lastPriceLogTime = Date()
-                        print("📊 \(trade.asset): \(Int(realLeverage))x | Current $\(String(format: "%.2f", currentPrice)) | Principal: $\(String(format: "%.2f", totalActivePrincipal)) | PNL: $\(String(format: "%.2f", totalPNL))")
+                        let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
+                        let source = self.lastBackendPNLUpdate != nil ? "BACKEND" : "WAITING"
+                        print("📊 \(trade.asset): \(Int(realLeverage))x | Current $\(String(format: "%.2f", currentPrice)) | Principal: $\(String(format: "%.2f", self.currentPrincipal)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [\(source)]")
                     }
                     
                     // Track price history for live activity widget (keep last 50 points)
@@ -1427,6 +1538,72 @@ class SlotGameState: ObservableObject {
         }
     }
     
+    // MARK: - Update PNL from Backend
+    @MainActor
+    private func updatePNLFromBackend(trade: MysteryTrade) async {
+        // Don't fetch if closing or no active trade
+        guard !isClosing, hasActiveTrade, currentTrade != nil else {
+            return
+        }
+        
+        do {
+            // Fetch positions from backend (does NOT fetch profile - much faster)
+            let positionsResponse = try await backend.fetchPositions()
+            
+            // Find matching position by coin/market or positionId
+            let asset = trade.asset
+            let positionId = trade.backendPositionId ?? self.backendPositionId
+            
+            let matchingPosition = positionsResponse.positions.first(where: { pos in
+                // Match by positionId if available
+                if let posId = positionId, let posPositionId = pos.positionId {
+                    return posPositionId == posId
+                }
+                // Fallback: match by market/coin
+                return pos.market == asset || pos.coin == asset || pos.market == "\(asset)-PERP"
+            })
+            
+            if let position = matchingPosition {
+                // Use backend's unrealized PNL (this is the REAL PNL from backend)
+                self.currentPNL = position.unrealizedPnl
+                
+                // Calculate principal from collateral (notional / leverage) or use collateral directly
+                let principal = position.collateral ?? (position.notional ?? 0) / position.leverage
+                self.currentPrincipal = principal
+                
+                // Use backend's unrealized PNL percent
+                self.currentPNLPercent = position.unrealizedPnlPercent
+                
+                // Mark that we got backend data
+                self.lastBackendPNLUpdate = Date()
+                
+                print("✅ PNL from backend: $\(String(format: "%.2f", position.unrealizedPnl)) | Principal: $\(String(format: "%.2f", principal)) | %: \(String(format: "%.2f", position.unrealizedPnlPercent))%")
+            } else {
+                // Position not found - might have been closed
+                print("⚠️ Position not found in backend for \(asset) (positionId: \(positionId ?? "nil"))")
+            }
+        } catch {
+            print("⚠️ Failed to fetch PNL from backend: \(error.localizedDescription)")
+            // PNL will remain at last known value until next successful fetch
+        }
+    }
+    
+    // MARK: - Update Balance from Backend (separate, less frequent)
+    @MainActor
+    private func updateBalanceFromBackend() async {
+        // Only update if it's been at least 4 seconds since last update
+        guard Date().timeIntervalSince(lastBalanceUpdate) >= 4.0 else { return }
+        
+        do {
+            let balanceResponse = try await backend.fetchBalance()
+            self.balance = balanceResponse.balance.available
+            self.lastBalanceUpdate = Date()
+            print("💰 Balance updated: $\(String(format: "%.2f", balanceResponse.balance.available))")
+        } catch {
+            print("⚠️ Failed to fetch balance: \(error.localizedDescription)")
+        }
+    }
+    
     // MARK: - Live Activity Updates
     private func updateLiveActivity(currentPrice: Double, elapsedTime: TimeInterval) {
         guard let trade = currentTrade else { return }
@@ -1435,8 +1612,8 @@ class SlotGameState: ObservableObject {
         let tickHist = finalTickHistory.map { Double($0) }
         
         LiveActivityManager.shared.updateLiveActivity(
-            pnl: currentPNL,
-            pnlPercent: currentPNLPercent,
+            pnl: displayPNL,  // Use 10x display PNL to match leverage display
+            pnlPercent: displayPNLPercent,  // Use 10x display percent
             currentPrice: currentPrice,
             entryPrice: entryPrice,
             elapsedTime: elapsedTime,
@@ -1449,6 +1626,11 @@ class SlotGameState: ObservableObject {
     func closePosition(userId: String? = nil) {
         guard let trade = currentTrade, !isClosing else { return }
         
+        // IMMEDIATELY cancel all update tasks to prevent API spam
+        pnlUpdateTask?.cancel()
+        backendPNLTask?.cancel()
+        balanceUpdateTask?.cancel()
+        
         // Set closing state - chart stays live, PNL keeps updating
         isClosing = true
         
@@ -1456,86 +1638,75 @@ class SlotGameState: ObservableObject {
         HapticManager.shared.positionClosed()
         
         Task { @MainActor in
-            // ========== MOCK MODE: Close locally ==========
             if SlotGameState.useMockMode {
-                // Get current price for close
+                // MOCK MODE: Close position locally
                 self.closePrice = self.getLivePrice(for: trade.asset)
-                
-                // Calculate final PNL and update balance (principal + PNL)
                 self.finalPNL = self.currentPNL
-                let totalPNL = self.finalPNL + self.realizedPNL
-                self.balance += self.currentPrincipal + self.finalPNL
                 
-                print("🎰 MOCK CLOSE: \(trade.asset) @ $\(String(format: "%.2f", self.closePrice)) | PNL: $\(String(format: "%.2f", self.finalPNL))")
+                // Add final PNL back to balance
+                self.balance += self.betAmount + self.finalPNL
+                print("✅ Mock position closed @ $\(self.closePrice) | PNL: $\(self.finalPNL) | New balance: $\(self.balance)")
+            } else {
+                // BACKEND MODE: Close position on backend
+                let positionId = self.backendPositionId ?? trade.backendPositionId
+                print("🔄 Attempting to close position - positionId: \(positionId ?? "nil")")
                 
-                // Record trade to Supabase
-                if let userId = self.currentUserId {
-                    let leverage = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
+                if let posId = positionId {
                     do {
-                        try await SupabaseManager.shared.recordTrade(
-                            userId: userId,
-                            asset: trade.asset,
-                            direction: trade.direction,
-                            leverage: leverage,
-                            entryPrice: self.entryPrice,
-                            exitPrice: self.closePrice,
-                            betAmount: self.totalBuyAmount,
-                            pnl: totalPNL,
-                            newBalance: self.balance
-                        )
-                        print("✅ Trade recorded to Supabase")
-                    } catch {
-                        print("⚠️ Failed to record trade to Supabase: \(error.localizedDescription)")
-                    }
-                }
-            }
-            // ========== BACKEND MODE ==========
-            else {
-                // Close position on backend if we have a coin (position ID)
-                let coin = self.backendPositionId ?? trade.backendPositionId
-                print("🔄 Attempting to close position - coin: \(coin ?? "nil")")
-                
-                if let coin = coin {
-                    do {
-                        print("📤 Calling backend.closePosition(positionId: \"\(coin)\")")
-                        let response = try await self.backend.closePosition(positionId: coin)
+                        print("📤 Calling backend.closePosition(positionId: \"\(posId)\")")
+                        let response = try await self.backend.closePosition(positionId: posId)
                         
                         if response.success {
                             if let closedPosition = response.closedPosition {
                                 self.closePrice = closedPosition.closePrice ?? self.getLivePrice(for: trade.asset)
-                                print("✅ Backend position closed: \(coin) @ $\(closedPosition.closePrice ?? 0)")
+                                // Use realized PNL from backend
+                                if let realizedPnl = closedPosition.realizedPnl {
+                                    self.finalPNL = realizedPnl
+                                } else {
+                                    self.finalPNL = self.currentPNL
+                                }
+                                print("✅ Backend position closed: \(posId) @ $\(closedPosition.closePrice ?? 0) | PNL: $\(self.finalPNL)")
                             } else if let data = response.data {
                                 self.closePrice = data.price
-                                print("✅ Backend position closed: \(coin) @ $\(data.price)")
+                                self.finalPNL = self.currentPNL
+                                print("✅ Backend position closed: \(posId) @ $\(data.price)")
                             } else {
                                 self.closePrice = self.getLivePrice(for: trade.asset)
+                                self.finalPNL = self.currentPNL
                             }
                         } else {
                             print("⚠️ Backend close returned: \(response.error ?? response.message ?? "Unknown error")")
                             self.closePrice = self.getLivePrice(for: trade.asset)
+                            self.finalPNL = self.currentPNL
                         }
                         
-                        if let positions = try? await self.backend.fetchPositions() {
-                            self.balance = positions.accountNav
-                            print("💰 Updated balance from backend: $\(positions.accountNav)")
+                        // Always update balance from backend after close (use balance endpoint, not positions)
+                        if let balanceResponse = try? await self.backend.fetchBalance() {
+                            self.balance = balanceResponse.balance.available
+                            print("💰 Updated balance from backend: $\(balanceResponse.balance.available)")
                         }
                         
                     } catch {
                         print("❌ Backend close failed: \(error.localizedDescription)")
                         self.closePrice = self.getLivePrice(for: trade.asset)
-                        self.balance += self.currentPrincipal + self.finalPNL
+                        self.finalPNL = self.currentPNL
+                        // Try to update balance anyway
+                        if let balanceResponse = try? await self.backend.fetchBalance() {
+                            self.balance = balanceResponse.balance.available
+                        }
                     }
                 } else {
+                    print("⚠️ No positionId available to close")
                     self.closePrice = self.getLivePrice(for: trade.asset)
-                    self.balance += self.currentPrincipal + self.finalPNL
+                    self.finalPNL = self.currentPNL
                 }
             }
             
-            // Stop PNL updates and lock final PNL
+            // Tasks already cancelled at start of closePosition, but ensure they're stopped
             self.pnlUpdateTask?.cancel()
-            if !SlotGameState.useMockMode {
-                self.finalPNL = self.currentPNL  // Lock at current live PNL (already set in mock mode)
-            }
+            self.backendPNLTask?.cancel()
+            self.balanceUpdateTask?.cancel()
+            self.finalPNL = self.currentPNL  // Lock at current live PNL from backend
             self.closeTime = Date()
             
             // NOW transition to recap with staggered reveal
@@ -1574,6 +1745,10 @@ class SlotGameState: ObservableObject {
     }
     
     func resetForNewSpin() {
+        // Cancel any running PNL update tasks
+        pnlUpdateTask?.cancel()
+        backendPNLTask?.cancel()
+        balanceUpdateTask?.cancel()
         // End any active Live Activity
         LiveActivityManager.shared.endLiveActivity()
         
@@ -1603,7 +1778,8 @@ class SlotGameState: ObservableObject {
     }
     
     func doubleDown() {
-        guard let trade = currentTrade, balance >= trade.betAmount else { return }
+        // Double not supported by backend yet - button is disabled
+        guard let trade = currentTrade else { return }
         
         // Extract leverage as Int
         let leverage = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
@@ -1611,44 +1787,8 @@ class SlotGameState: ObservableObject {
         // Haptic feedback immediately
         HapticManager.shared.spinStart()
         
-        // ========== MOCK MODE: Add position locally ==========
-        if SlotGameState.useMockMode {
-            let currentPrice = getLivePrice(for: trade.asset)
-            let principalAdded = trade.betAmount
-            
-            // Deduct from balance
-            balance -= principalAdded
-            
-            // Create a NEW sub-position at current price
-            let newPosition = SubPosition(
-                principal: principalAdded,
-                entryPrice: currentPrice,
-                timestamp: Date(),
-                coin: trade.asset,
-                sizeMultiplier: 1.0
-            )
-            subPositions.append(newPosition)
-            
-            // Add chart marker for buy
-            // Reduced divisor (0.25 instead of 0.5) to show more volatility
-            let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
-            let marker = ChartMarker(
-                type: .buy,
-                tickIndex: chartTickCount,
-                pnlValue: normalizedPNL
-            )
-            chartMarkers.append(marker)
-            
-            // Update totals
-            currentPrincipal += principalAdded
-            totalBuys += 1
-            totalBuyAmount += principalAdded
-            
-            print("🎰 MOCK DOUBLE: +$\(String(format: "%.0f", principalAdded)) @ $\(String(format: "%.2f", currentPrice)), Total positions: \(subPositions.count)")
-            return
-        }
-        
-        // ========== BACKEND MODE ==========
+        // Double not supported by backend yet - button is disabled
+        // This code is kept for future implementation
         Task { @MainActor in
             do {
                 // Calculate position size from collateral, leverage, and current price
@@ -1691,11 +1831,23 @@ class SlotGameState: ObservableObject {
                     self.totalBuys += 1
                     self.totalBuyAmount += principalAdded
                     
-                    if let positions = try? await self.backend.fetchPositions() {
-                        self.balance = positions.accountNav
+                    // Fetch updated PNL from backend (includes all positions)
+                    if let _ = try? await self.backend.fetchPositions() {
+                        // Find matching position and update PNL
+                        if let trade = self.currentTrade,
+                           let matchingPos = BackendAPIManager.shared.positions.first(where: { $0.market == trade.asset || $0.coin == trade.asset }) {
+                            self.currentPNL = matchingPos.unrealizedPnl
+                            self.currentPNLPercent = matchingPos.unrealizedPnlPercent
+                            self.currentPrincipal = matchingPos.collateral ?? (matchingPos.notional ?? 0) / matchingPos.leverage
+                        }
                     }
                     
-                    print("📈 Double: +$\(String(format: "%.0f", newTrade.isolatedCollateral)) @ $\(String(format: "%.2f", entryPriceForNew)), Total positions: \(self.subPositions.count)")
+                    // Update balance separately (less frequently - only after position changes)
+                    if let balanceResponse = try? await self.backend.fetchBalance() {
+                        self.balance = balanceResponse.balance.available
+                    }
+                    
+                    print("📈 Double: +$\(String(format: "%.0f", newTrade.isolatedCollateral)) @ $\(String(format: "%.2f", entryPriceForNew))")
                     
                 } else {
                     print("❌ Double failed: \(response.error ?? "Unknown error")")
@@ -1729,141 +1881,9 @@ class SlotGameState: ObservableObject {
         )
         chartMarkers.append(marker)
         
-        // ========== MOCK MODE: Close 50% of total position locally ==========
-        if SlotGameState.useMockMode {
-            let currentPrice = getLivePrice(for: trade.asset)
-            let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
-            let isLong = trade.direction == "LONG"
-            
-            var totalCashOut: Double = 0
-            var totalPNLRealized: Double = 0
-            var remainingPrincipal = halfPrincipal
-            
-            // Close positions proportionally until we've closed 50%
-            var positionsToRemove: [Int] = []
-            for (index, position) in subPositions.enumerated().reversed() {
-                if remainingPrincipal <= 0 { break }
-                
-                let positionActivePrincipal = position.principal * position.sizeMultiplier
-                let principalToClose = min(positionActivePrincipal, remainingPrincipal)
-                let closeRatio = principalToClose / positionActivePrincipal
-                
-                // Calculate PNL for this portion
-                let priceChange = (currentPrice - position.entryPrice) / position.entryPrice
-                let positionPNL = isLong ? priceChange * leverage * principalToClose : -priceChange * leverage * principalToClose
-                
-                totalPNLRealized += positionPNL
-                totalCashOut += principalToClose + positionPNL
-                
-                // Update position size multiplier
-                if closeRatio >= 0.99 {
-                    // Close entire position
-                    positionsToRemove.append(index)
-                    currentPrincipal -= positionActivePrincipal
-                } else {
-                    // Partially close position
-                    subPositions[index].sizeMultiplier *= (1.0 - closeRatio)
-                    currentPrincipal -= principalToClose
-                }
-                
-                remainingPrincipal -= principalToClose
-            }
-            
-            // Remove fully closed positions
-            for index in positionsToRemove.sorted(by: >) {
-                subPositions.remove(at: index)
-            }
-            
-            // Track realized amounts
-            realizedPNL += totalPNLRealized
-            realizedPrincipal += halfPrincipal
-            
-            // Track sells
-            totalSells += 1
-            totalSellAmount += totalCashOut
-            
-            // Add cash out to balance
-            balance += totalCashOut
-            
-            print("🎰 MOCK SELL 50%: $\(String(format: "%.2f", totalCashOut)) (Principal: $\(String(format: "%.2f", halfPrincipal)), PNL: $\(String(format: "%.2f", totalPNLRealized)))")
-            
-            return totalCashOut
-        }
-        
-        // ========== BACKEND MODE ==========
-        // For backend mode, we'll close positions proportionally
-        // Start with the most recent positions first
-        var totalCashOut: Double = 0
-        var remainingPrincipal = halfPrincipal
-        
-        Task { @MainActor in
-            do {
-                // Close positions from newest to oldest until we've closed 50%
-                var positionsToRemove: [Int] = []
-                
-                for (index, position) in subPositions.enumerated().reversed() {
-                    if remainingPrincipal <= 0 { break }
-                    
-                    let positionActivePrincipal = position.principal * position.sizeMultiplier
-                    let principalToClose = min(positionActivePrincipal, remainingPrincipal)
-                    
-                    // Try to close this position (or portion of it)
-                    let response = try await backend.closePosition(positionId: position.coin)
-                    
-                    if response.success {
-                        let closePrice: Double
-                        if let closedPosition = response.closedPosition {
-                            closePrice = closedPosition.closePrice ?? position.entryPrice
-                        } else if let closeData = response.data {
-                            closePrice = closeData.price
-                        } else {
-                            closePrice = position.entryPrice
-                        }
-                        
-                        let leverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
-                        let priceChange = (closePrice - position.entryPrice) / position.entryPrice
-                        let isLong = trade.direction == "LONG"
-                        let positionPNL = isLong ? priceChange * leverage * principalToClose : -priceChange * leverage * principalToClose
-                        
-                        let cashOutAmount = principalToClose + positionPNL
-                        totalCashOut += cashOutAmount
-                        
-                        if principalToClose >= positionActivePrincipal * 0.99 {
-                            // Close entire position
-                            positionsToRemove.append(index)
-                            self.currentPrincipal -= positionActivePrincipal
-                        } else {
-                            // Partially close (update multiplier)
-                            self.subPositions[index].sizeMultiplier *= (1.0 - (principalToClose / positionActivePrincipal))
-                            self.currentPrincipal -= principalToClose
-                        }
-                        
-                        self.realizedPNL += positionPNL
-                        self.realizedPrincipal += principalToClose
-                        remainingPrincipal -= principalToClose
-                    }
-                }
-                
-                // Remove fully closed positions
-                for index in positionsToRemove.sorted(by: >) {
-                    self.subPositions.remove(at: index)
-                }
-                
-                self.totalSells += 1
-                self.totalSellAmount += totalCashOut
-                
-                if let positions = try? await self.backend.fetchPositions() {
-                    self.balance = positions.accountNav
-                }
-                
-                print("📉 Closed 50%: $\(String(format: "%.2f", totalCashOut))")
-                
-            } catch {
-                print("❌ Close backend error: \(error.localizedDescription)")
-            }
-        }
-        
-        return totalCashOut
+        // 50% sell not supported by backend yet - button is disabled
+        // This code is kept for future implementation
+        return 0
     }
     
     func liquidate() { closePosition(userId: currentUserId) }

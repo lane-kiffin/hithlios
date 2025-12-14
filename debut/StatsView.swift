@@ -2,9 +2,10 @@ import SwiftUI
 
 struct StatsView: View {
     @Environment(\.dismiss) var dismiss
-    @ObservedObject var supabaseManager = SupabaseManager.shared
+    @ObservedObject var backend = BackendAPIManager.shared
     @ObservedObject var privyManager: PrivyManager
     @State private var isLoading = true
+    @State private var currentProfile: UserProfileResponse?
     
     init(privyManager: PrivyManager? = nil) {
         // Allow optional privyManager for preview
@@ -61,8 +62,8 @@ struct StatsView: View {
                     )
                     .padding(.horizontal, 32)
                 } else {
-                    // Stats content from Supabase
-                    let profile = supabaseManager.currentProfile
+                    // Stats content from backend
+                    let profile = currentProfile
                     
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 24) {
@@ -94,7 +95,7 @@ struct StatsView: View {
                             .padding(.top, 8)
                             
                             // Balance and P&L Cards
-                            let totalPnl = profile?.totalPnl ?? 0
+                            let totalPnl = profile?.balance.realizedPnl ?? 0
                             let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
                             
                             HStack(spacing: 12) {
@@ -108,7 +109,7 @@ struct StatsView: View {
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                                             .foregroundColor(.white.opacity(0.7))
                                     }
-                                    Text("$\(String(format: "%.2f", profile?.balance ?? 0))")
+                                    Text("$\(String(format: "%.2f", profile?.balance.total ?? 0))")
                                         .font(.system(size: 32, weight: .black, design: .rounded))
                                         .foregroundColor(.white)
                                 }
@@ -198,7 +199,7 @@ struct StatsView: View {
                             }
                             
                             // Trading Stats Section
-                            if let profile = profile, profile.totalSpins > 0 {
+                            if let profile = profile, profile.stats.totalTrades > 0 {
                                 VStack(alignment: .leading, spacing: 16) {
                                     HStack {
                                         Image(systemName: "chart.line.uptrend.xyaxis")
@@ -213,35 +214,27 @@ struct StatsView: View {
                                     LazyVGrid(columns: [
                                         GridItem(.flexible()),
                                         GridItem(.flexible()),
-                                        GridItem(.flexible()),
                                         GridItem(.flexible())
                                     ], spacing: 12) {
                                         StatCard(
-                                            value: "\(profile.totalSpins)",
+                                            value: "\(profile.stats.totalTrades)",
                                             label: "Trades",
                                             icon: "arrow.triangle.2.circlepath",
                                             color: .white
                                         )
                                         
                                         StatCard(
-                                            value: String(format: "%.1f%%", Double(profile.wins) / Double(profile.totalSpins) * 100),
-                                            label: "Win Rate",
-                                            icon: "checkmark.circle.fill",
+                                            value: "$\(formatVolume(profile.stats.totalVolume))",
+                                            label: "Volume",
+                                            icon: "dollarsign.circle.fill",
                                             color: Color(red: 0.2, green: 0.95, blue: 0.5)
                                         )
                                         
                                         StatCard(
-                                            value: "\(profile.wins)",
-                                            label: "Wins",
-                                            icon: "arrow.up.circle.fill",
-                                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                                        )
-                                        
-                                        StatCard(
-                                            value: "\(profile.losses)",
-                                            label: "Losses",
-                                            icon: "arrow.down.circle.fill",
-                                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                                            value: "\(profile.stats.openPositions)",
+                                            label: "Open",
+                                            icon: "chart.bar.fill",
+                                            color: Color.blue
                                         )
                                     }
                                 }
@@ -270,34 +263,24 @@ struct StatsView: View {
                                         )
                                 )
                                 
-                                // Volume, XP, and Referrals
+                                // Volume and Open Positions
                                 LazyVGrid(columns: [
                                     GridItem(.flexible()),
-                                    GridItem(.flexible()),
-                                    profile.referralCount > 0 ? GridItem(.flexible()) : nil
-                                ].compactMap { $0 }, spacing: 12) {
+                                    GridItem(.flexible())
+                                ], spacing: 12) {
                                     StatCard(
-                                        value: "$\(formatVolume(profile.totalVolume))",
+                                        value: "$\(formatVolume(profile.stats.totalVolume))",
                                         label: "Volume",
                                         icon: "dollarsign.square.fill",
                                         color: .white
                                     )
                                     
                                     StatCard(
-                                        value: "\(profile.xp)",
-                                        label: "XP",
-                                        icon: "star.fill",
-                                        color: Color(red: 1.0, green: 0.85, blue: 0.3)
+                                        value: "\(profile.stats.openPositions)",
+                                        label: "Open",
+                                        icon: "chart.bar.fill",
+                                        color: Color.blue
                                     )
-                                    
-                                    if profile.referralCount > 0 {
-                                        StatCard(
-                                            value: "\(profile.referralCount)",
-                                            label: "Referrals",
-                                            icon: "person.2.fill",
-                                            color: Color(red: 0.4, green: 0.8, blue: 1.0)
-                                        )
-                                    }
                                 }
                                 .padding(24)
                                 .background(
@@ -324,20 +307,20 @@ struct StatsView: View {
                                         )
                                 )
                                 
-                                // Best/Worst Trades
+                                // Additional Stats
                                 HStack(spacing: 12) {
                                     StatCard(
-                                        value: "+$\(String(format: "%.2f", profile.biggestWin))",
-                                        label: "Best Win",
-                                        icon: "trophy.fill",
+                                        value: "$\(String(format: "%.2f", profile.balance.available))",
+                                        label: "Available",
+                                        icon: "wallet.pass.fill",
                                         color: Color(red: 0.2, green: 0.95, blue: 0.5)
                                     )
                                     
                                     StatCard(
-                                        value: "$\(String(format: "%.2f", abs(profile.biggestLoss)))",
-                                        label: "Worst Loss",
-                                        icon: "exclamationmark.triangle.fill",
-                                        color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                                        value: "$\(String(format: "%.2f", profile.balance.locked))",
+                                        label: "Locked",
+                                        icon: "lock.fill",
+                                        color: Color.orange
                                     )
                                 }
                                 .padding(24)
@@ -376,23 +359,27 @@ struct StatsView: View {
             }
         }
         .onAppear {
-            // Load profile from Supabase
+            // Load profile from backend
             Task {
                 isLoading = true
-                guard let userId = privyManager.userId else {
+                guard privyManager.userId != nil else {
                     await MainActor.run {
                         isLoading = false
                     }
                     return
                 }
                 
-                await supabaseManager.fetchOrCreateProfile(
-                    privyUserId: userId,
-                    walletAddress: privyManager.embeddedWalletAddress
-                )
-                
-                await MainActor.run {
-                    isLoading = false
+                do {
+                    let profileResponse = try await backend.fetchProfile()
+                    await MainActor.run {
+                        currentProfile = profileResponse
+                        isLoading = false
+                    }
+                } catch {
+                    print("⚠️ Failed to load stats: \(error.localizedDescription)")
+                    await MainActor.run {
+                        isLoading = false
+                    }
                 }
             }
         }

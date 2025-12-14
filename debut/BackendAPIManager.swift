@@ -7,7 +7,7 @@ import Combine
 class BackendAPIManager: ObservableObject {
     static let shared = BackendAPIManager()
     
-    // Backend URL - Railway production (set to localhost for local dev)
+    // Backend URL - Production Railway
     private let baseURL = "https://1000x-production-b76c.up.railway.app"
     // private let baseURL = "http://localhost:3001"  // Local development
     
@@ -124,15 +124,46 @@ class BackendAPIManager: ObservableObject {
         return response.markets
     }
     
+    /// GET /api/user/profile - Get user profile, balance, and stats
+    func fetchProfile() async throws -> UserProfileResponse {
+        let data = try await makeRequest(endpoint: "/api/user/profile", requiresAuth: true)
+        return try JSONDecoder().decode(UserProfileResponse.self, from: data)
+    }
+    
+    /// GET /api/user/balance - Get balance only
+    func fetchBalance() async throws -> BalanceResponse {
+        let data = try await makeRequest(endpoint: "/api/user/balance", requiresAuth: true)
+        return try JSONDecoder().decode(BalanceResponse.self, from: data)
+    }
+    
+    /// PATCH /api/user/profile - Update username
+    func updateUsername(_ username: String) async throws -> UserProfileResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/profile",
+            method: "PATCH",
+            body: ["username": username],
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(UserProfileResponse.self, from: data)
+    }
+    
     /// GET /api/user/positions - Get open positions with leverage details
     func fetchPositions() async throws -> PositionsResponse {
         let data = try await makeRequest(endpoint: "/api/user/positions", requiresAuth: true)
         let response = try JSONDecoder().decode(PositionsResponse.self, from: data)
         
+        // Update published state
         DispatchQueue.main.async {
             self.positions = response.positions
-            self.accountNav = response.accountNav
-            self.currentLeverage = response.currentLeverage
+            // Calculate accountNav from positions (sum of collateral + unrealized PNL)
+            let totalCollateral = response.positions.reduce(0.0) { $0 + ($1.collateral ?? 0) }
+            let totalUnrealizedPnl = response.positions.reduce(0.0) { $0 + $1.unrealizedPnl }
+            // Note: This is approximate - for exact balance, use fetchBalance() separately
+            self.accountNav = totalCollateral + totalUnrealizedPnl
+            
+            // Calculate current leverage from positions
+            let totalNotional = response.positions.reduce(0.0) { $0 + ($1.notional ?? 0) }
+            self.currentLeverage = totalCollateral > 0 ? totalNotional / totalCollateral : 0
         }
         
         return response
@@ -220,28 +251,53 @@ enum BackendError: LocalizedError {
 
 // MARK: - Response Models
 
-/// Position from /api/positions
+/// Position from /api/user/positions (matches backend API)
 struct Position: Codable, Identifiable {
-    let coin: String
-    let displayName: String
+    let positionId: String?
+    let market: String
     let side: String
     let size: Double
+    let leverage: Double
     let entryPrice: Double
-    let currentPrice: Double
-    let notional: Double
-    let positionLeverage: Double
-    let impliedCollateral: Double
+    let currentPrice: Double?
+    let notional: Double?
+    let collateral: Double?
+    let stopLossPrice: Double?
+    let liquidationPrice: Double?
     let unrealizedPnl: Double
-    let unrealizedPnlPercent: Double
+    let pnlPercent: Double?
+    let openedAt: Int64?
     
-    var id: String { coin }
+    // Legacy/computed properties for compatibility
+    var coin: String { market.replacingOccurrences(of: "-PERP", with: "") }
+    var displayName: String { market }
+    var positionLeverage: Double { leverage }
+    var impliedCollateral: Double { collateral ?? (notional ?? 0) / leverage }
+    var unrealizedPnlPercent: Double { pnlPercent ?? 0 }
+    
+    var id: String { positionId ?? market }
 }
 
-/// Response from GET /api/positions
+/// Response from GET /api/user/positions
 struct PositionsResponse: Codable {
-    let accountNav: Double
-    let currentLeverage: Double
     let positions: [Position]
+    let count: Int?
+    
+    // Computed properties for compatibility
+    var accountNav: Double {
+        // Calculate NAV from positions if not provided directly
+        // In practice, backend should provide this, but we'll calculate as fallback
+        positions.reduce(0.0) { nav, pos in
+            nav + (pos.collateral ?? 0) + pos.unrealizedPnl
+        }
+    }
+    
+    var currentLeverage: Double {
+        // Calculate weighted average leverage
+        let totalNotional = positions.reduce(0.0) { $0 + ($1.notional ?? 0) }
+        let totalCollateral = positions.reduce(0.0) { $0 + ($1.collateral ?? 0) }
+        return totalCollateral > 0 ? totalNotional / totalCollateral : 0
+    }
 }
 
 /// Position details from API response (new format)
@@ -372,6 +428,44 @@ struct LeaderboardPagination: Codable {
     let offset: Int
     let total: Int
     let hasMore: Bool
+}
+
+/// User info from /api/user/profile
+struct UserInfo: Codable {
+    let userId: String
+    let walletAddress: String
+    let username: String?
+    let createdAt: Int64
+    let isNewUser: Bool?
+}
+
+/// Balance info from /api/user/profile or /api/user/balance
+struct BalanceInfo: Codable {
+    let total: Double
+    let available: Double
+    let locked: Double
+    let unrealizedPnl: Double
+    let realizedPnl: Double
+}
+
+/// Stats info from /api/user/profile
+struct UserStats: Codable {
+    let openPositions: Int
+    let totalTrades: Int
+    let totalVolume: Double
+}
+
+/// Response from GET /api/user/profile
+struct UserProfileResponse: Codable {
+    let success: Bool
+    let user: UserInfo
+    let balance: BalanceInfo
+    let stats: UserStats
+}
+
+/// Response from GET /api/user/balance
+struct BalanceResponse: Codable {
+    let balance: BalanceInfo
 }
 
 /// Response from GET /api/leaderboard
