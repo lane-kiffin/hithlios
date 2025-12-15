@@ -204,7 +204,7 @@ struct ModernSlotContainer: View {
             }
             .frame(width: 100, height: 75)
         }
-        .onChange(of: isSpinning) { spinning in
+        .onChange(of: isSpinning) { oldValue, spinning in
             if spinning {
                 withAnimation(.linear(duration: 0.6).repeatForever(autoreverses: false)) {
                     shimmerOffset = 1
@@ -213,7 +213,7 @@ struct ModernSlotContainer: View {
                 shimmerOffset = -1
             }
         }
-        .onChange(of: isLocked) { locked in
+        .onChange(of: isLocked) { oldValue, locked in
             if locked {
                 HapticManager.shared.slotLock()
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.5)) {
@@ -225,8 +225,9 @@ struct ModernSlotContainer: View {
                 }
             }
         }
-        .onChange(of: isRevealed) { revealed in
+        .onChange(of: isRevealed) { oldValue, revealed in
             if revealed {
+                HapticManager.shared.slotReveal()
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) {
                     revealScale = 1.1
                     revealOpacity = 1.0
@@ -285,7 +286,7 @@ struct SpinningText: View {
         .onDisappear {
             timer?.invalidate()
         }
-        .onChange(of: isSpinning) { spinning in
+        .onChange(of: isSpinning) { oldValue, spinning in
             if spinning {
                 startSpinning()
             } else {
@@ -382,7 +383,7 @@ struct RollingPNLView: View {
             RollingDigitsView(value: abs(displayValue), fontSize: 30, decimals: 2)
         }
         .shadow(color: accentColor.opacity(0.8), radius: 12)
-        .onChange(of: value) { newValue in
+        .onChange(of: value) { oldValue, newValue in
             withAnimation(.interpolatingSpring(stiffness: 80, damping: 12)) {
                 displayValue = newValue
             }
@@ -406,7 +407,7 @@ struct RollingPercentView: View {
             Text("%")
                 .font(.system(size: 14, weight: .bold, design: .rounded))
         }
-        .onChange(of: value) { newValue in
+        .onChange(of: value) { oldValue, newValue in
             withAnimation(.interpolatingSpring(stiffness: 80, damping: 12)) {
                 displayValue = newValue
             }
@@ -479,7 +480,7 @@ struct SingleRollingDigit: View {
         }
         .frame(width: fontSize * 0.65, height: fontSize * 1.2)
         .clipped()
-        .onChange(of: digit) { newDigit in
+        .onChange(of: digit) { oldValue, newDigit in
             // Smooth scroll to new digit
             withAnimation(.interpolatingSpring(stiffness: 100, damping: 15)) {
                 offset = 0
@@ -524,7 +525,7 @@ struct LiveMarketIndicator: View {
                 dotOpacity = 0
             }
         }
-        .onChange(of: isTradeActive) { active in
+        .onChange(of: isTradeActive) { oldValue, active in
             if active { startTimer() } else { stopTimer() }
         }
     }

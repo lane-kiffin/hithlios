@@ -160,7 +160,7 @@ class BackendAPIManager: ObservableObject {
         let response = try JSONDecoder().decode(PositionsResponse.self, from: data)
         
         // Update published state
-        DispatchQueue.main.async {
+        Task { @MainActor in
             self.positions = response.positions
             // Calculate accountNav from positions (sum of collateral + unrealized PNL)
             let totalCollateral = response.positions.reduce(0.0) { $0 + ($1.collateral ?? 0) }

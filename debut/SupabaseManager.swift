@@ -290,6 +290,27 @@ class SupabaseManager: ObservableObject {
             .execute()
     }
     
+    /// Fetch trade history for a user
+    @MainActor
+    func fetchTradeHistory(userId: String, limit: Int = 100) async throws -> [TradeHistory] {
+        guard let client = client else {
+            // Return empty array if Supabase not configured
+            return []
+        }
+        
+        let response: [TradeHistory] = try await client
+            .from("trades")
+            .select()
+            .eq("user_id", value: userId)
+            .eq("status", value: "closed")
+            .order("closed_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        
+        return response
+    }
+    
     /// Create an active trade for push notification monitoring
     @MainActor
     func createActiveTrade(
@@ -451,6 +472,115 @@ class SupabaseManager: ObservableObject {
         }
     }
     
+    // MARK: - Trade Recap Operations
+    
+    /// Save trade recap data to Supabase for later viewing
+    @MainActor
+    func saveTradeRecap(
+        userId: String,
+        asset: String,
+        direction: String,
+        leverage: Int,
+        entryPrice: Double,
+        closePrice: Double,
+        betAmount: Double,
+        totalPnl: Double,
+        finalPnl: Double,
+        realizedPnl: Double,
+        tradeDuration: Double,
+        totalBuys: Int,
+        totalBuyAmount: Double,
+        totalSells: Int,
+        totalSellAmount: Double,
+        tickHistory: [CGFloat],
+        chartMarkers: [ChartMarker]
+    ) async throws -> String {
+        let recapId = UUID().uuidString
+        
+        // Convert tick history to Double array for JSON
+        let tickHistoryDouble = tickHistory.map { Double($0) }
+        
+        // Convert chart markers to JSON-serializable format
+        let _: [[String: AnyJSON]] = chartMarkers.map { marker in
+            [
+                "type": .string(marker.type == .buy ? "buy" : "sell"),
+                "tickIndex": .integer(marker.tickIndex),
+                "pnlValue": .double(Double(marker.pnlValue))
+            ]
+        }
+        
+        // If Supabase not configured, just return the ID (local-only mode)
+        guard let client = client else {
+            print("⚠️ Supabase not configured - trade recap saved locally only")
+            return recapId
+        }
+        
+        // Build the recap data
+        var recapData: [String: AnyJSON] = [
+            "id": .string(recapId),
+            "user_id": .string(userId),
+            "asset": .string(asset),
+            "direction": .string(direction),
+            "leverage": .integer(leverage),
+            "entry_price": .double(entryPrice),
+            "close_price": .double(closePrice),
+            "bet_amount": .double(betAmount),
+            "total_pnl": .double(totalPnl),
+            "final_pnl": .double(finalPnl),
+            "realized_pnl": .double(realizedPnl),
+            "trade_duration": .double(tradeDuration),
+            "total_buys": .integer(totalBuys),
+            "total_buy_amount": .double(totalBuyAmount),
+            "total_sells": .integer(totalSells),
+            "total_sell_amount": .double(totalSellAmount)
+        ]
+        
+        // Store tick history as JSON array
+        let tickHistoryJson = try JSONEncoder().encode(tickHistoryDouble)
+        if let tickHistoryString = String(data: tickHistoryJson, encoding: .utf8) {
+            recapData["tick_history"] = .string(tickHistoryString)
+        }
+        
+        // Store chart markers as JSON array
+        let markersJson = try JSONSerialization.data(withJSONObject: chartMarkers.map { marker in
+            [
+                "type": marker.type == .buy ? "buy" : "sell",
+                "tickIndex": marker.tickIndex,
+                "pnlValue": Double(marker.pnlValue)
+            ]
+        })
+        if let markersString = String(data: markersJson, encoding: .utf8) {
+            recapData["chart_markers"] = .string(markersString)
+        }
+        
+        try await client
+            .from("trade_recaps")
+            .insert(recapData)
+            .execute()
+        
+        print("✅ Trade recap saved: \(recapId)")
+        return recapId
+    }
+    
+    /// Fetch trade recaps for a user
+    @MainActor
+    func fetchTradeRecaps(userId: String, limit: Int = 20) async throws -> [TradeRecapRecord] {
+        guard let client = client else {
+            return []
+        }
+        
+        let response: [TradeRecapRecord] = try await client
+            .from("trade_recaps")
+            .select()
+            .eq("user_id", value: userId)
+            .order("created_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        
+        return response
+    }
+    
     // MARK: - Helpers
     
     private func generateReferralCode(for userId: String) -> String {
@@ -458,6 +588,81 @@ class SupabaseManager: ObservableObject {
         let prefix = String(userId.prefix(4)).uppercased()
         let suffix = String((0..<4).map { _ in characters.randomElement()! })
         return "\(prefix)\(suffix)"
+    }
+}
+
+// MARK: - Trade Recap Record Model
+struct TradeRecapRecord: Codable, Identifiable {
+    let id: String
+    let userId: String
+    let asset: String
+    let direction: String
+    let leverage: Int
+    let entryPrice: Double
+    let closePrice: Double
+    let betAmount: Double
+    let totalPnl: Double
+    let finalPnl: Double
+    let realizedPnl: Double
+    let tradeDuration: Double
+    let totalBuys: Int
+    let totalBuyAmount: Double
+    let totalSells: Int
+    let totalSellAmount: Double
+    let tickHistory: String? // JSON string of [Double]
+    let chartMarkers: String? // JSON string of markers
+    let createdAt: Date?
+    
+    enum CodingKeys: String, CodingKey {
+        case id
+        case userId = "user_id"
+        case asset
+        case direction
+        case leverage
+        case entryPrice = "entry_price"
+        case closePrice = "close_price"
+        case betAmount = "bet_amount"
+        case totalPnl = "total_pnl"
+        case finalPnl = "final_pnl"
+        case realizedPnl = "realized_pnl"
+        case tradeDuration = "trade_duration"
+        case totalBuys = "total_buys"
+        case totalBuyAmount = "total_buy_amount"
+        case totalSells = "total_sells"
+        case totalSellAmount = "total_sell_amount"
+        case tickHistory = "tick_history"
+        case chartMarkers = "chart_markers"
+        case createdAt = "created_at"
+    }
+    
+    // Parse tick history from JSON string
+    func getTickHistory() -> [CGFloat] {
+        guard let tickHistoryString = tickHistory,
+              let data = tickHistoryString.data(using: .utf8),
+              let doubles = try? JSONDecoder().decode([Double].self, from: data) else {
+            return []
+        }
+        return doubles.map { CGFloat($0) }
+    }
+    
+    // Parse chart markers from JSON string
+    func getChartMarkers() -> [ChartMarker] {
+        guard let markersString = chartMarkers,
+              let data = markersString.data(using: .utf8),
+              let markersArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        
+        return markersArray.compactMap { dict -> ChartMarker? in
+            guard let typeString = dict["type"] as? String,
+                  let tickIndex = dict["tickIndex"] as? Int,
+                  let pnlValue = dict["pnlValue"] as? Double else {
+                return nil
+            }
+            
+            let type: ChartOverlayType = typeString == "buy" ? .buy : .sell
+            return ChartMarker(type: type, tickIndex: tickIndex, pnlValue: CGFloat(pnlValue))
+        }
     }
 }
 

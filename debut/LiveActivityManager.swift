@@ -1,6 +1,7 @@
 import Foundation
 import ActivityKit
 import WidgetKit
+import SwiftUI
 
 class LiveActivityManager {
     static let shared = LiveActivityManager()
@@ -170,11 +171,15 @@ class LiveActivityManager {
                 await activity.update(finalContent)
                 // Wait a moment to show final state, then end
                 try? await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds
-                await activity.end(dismissalPolicy: .immediate)
+                await activity.end(finalContent, dismissalPolicy: .immediate)
             }
         } else {
             Task {
-                await activity.end(dismissalPolicy: .immediate)
+                let currentContent = ActivityContent(
+                    state: activity.content.state,
+                    staleDate: Date()
+                )
+                await activity.end(currentContent, dismissalPolicy: .immediate)
             }
         }
         

@@ -90,6 +90,7 @@
 				debutApp.swift,
 				DepositWithdrawView.swift,
 				HapticManager.swift,
+				HistoryView.swift,
 				Info.plist,
 				LeaderboardView.swift,
 				LiveActivityManager.swift,
@@ -103,6 +104,7 @@
 				StatsView.swift,
 				SupabaseManager.swift,
 				TradeRecapView.swift,
+				TradeReplayView.swift,
 				TradingChart.swift,
 			);
 			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;

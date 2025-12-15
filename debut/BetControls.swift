@@ -27,7 +27,7 @@ struct BetControls: View {
             // Spin button
             spinButton
         }
-        .onChange(of: sliderValue) { newValue in
+        .onChange(of: sliderValue) { oldValue, newValue in
             gameState.betAmount = round(newValue)
             
             // Animate display value smoothly
@@ -114,10 +114,21 @@ struct BetControls: View {
                         .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
                         .offset(x: max(0, min(geo.size.width - 24, (geo.size.width - 24) * sliderProgress)))
                         .gesture(
-                            DragGesture()
+                            DragGesture(minimumDistance: 0)
                                 .onChanged { value in
                                     let progress = max(0, min(1, value.location.x / geo.size.width))
-                                    sliderValue = minBet + (maxBet - minBet) * Double(progress)
+                                    let newValue = minBet + (maxBet - minBet) * Double(progress)
+                                    
+                                    // Haptic feedback on drag start (first movement)
+                                    if abs(sliderValue - lastHapticValue) < 0.1 && abs(newValue - sliderValue) > 1.0 {
+                                        HapticManager.shared.selectionChanged()
+                                    }
+                                    
+                                    sliderValue = newValue
+                                }
+                                .onEnded { _ in
+                                    // Haptic feedback on drag end
+                                    HapticManager.shared.buttonPress()
                                 }
                         )
                 }

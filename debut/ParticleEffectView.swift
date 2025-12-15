@@ -53,7 +53,7 @@ struct ParticleEffectView: View {
         .onAppear {
             spawnParticles()
         }
-        .onChange(of: intensity) { _ in
+        .onChange(of: intensity) {
             if !isAnimating {
                 spawnParticles()
             }

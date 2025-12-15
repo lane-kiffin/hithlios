@@ -80,6 +80,40 @@ CREATE TABLE IF NOT EXISTS active_trades (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+-- 2c. TRADE_RECAPS TABLE
+-- Stores detailed trade recap data for sharing and replay
+CREATE TABLE IF NOT EXISTS trade_recaps (
+    id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
+    
+    -- Trade Details
+    asset TEXT NOT NULL,                          -- e.g., "BTC", "ETH", "SOL"
+    direction TEXT NOT NULL,                      -- "LONG" or "SHORT"
+    leverage INTEGER NOT NULL,
+    entry_price DOUBLE PRECISION NOT NULL,
+    close_price DOUBLE PRECISION NOT NULL,
+    bet_amount DOUBLE PRECISION NOT NULL,
+    
+    -- PNL Details
+    total_pnl DOUBLE PRECISION NOT NULL,          -- Total realized + unrealized
+    final_pnl DOUBLE PRECISION NOT NULL,          -- Final unrealized PNL
+    realized_pnl DOUBLE PRECISION NOT NULL,       -- PNL from sells during trade
+    
+    -- Trade Stats
+    trade_duration DOUBLE PRECISION NOT NULL,     -- Duration in seconds
+    total_buys INTEGER DEFAULT 1,
+    total_buy_amount DOUBLE PRECISION DEFAULT 0,
+    total_sells INTEGER DEFAULT 0,
+    total_sell_amount DOUBLE PRECISION DEFAULT 0,
+    
+    -- Chart Data (JSON strings for storage)
+    tick_history TEXT,                            -- JSON array of tick values
+    chart_markers TEXT,                           -- JSON array of buy/sell markers
+    
+    -- Timestamps
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
 -- 3. INDEXES for faster queries
 CREATE INDEX IF NOT EXISTS idx_profiles_volume ON profiles(total_volume DESC);
 CREATE INDEX IF NOT EXISTS idx_profiles_pnl ON profiles(total_pnl DESC);
@@ -89,6 +123,8 @@ CREATE INDEX IF NOT EXISTS idx_trades_user_id ON trades(user_id);
 CREATE INDEX IF NOT EXISTS idx_trades_created_at ON trades(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_active_trades_status ON active_trades(status);
 CREATE INDEX IF NOT EXISTS idx_active_trades_user_id ON active_trades(user_id);
+CREATE INDEX IF NOT EXISTS idx_trade_recaps_user_id ON trade_recaps(user_id);
+CREATE INDEX IF NOT EXISTS idx_trade_recaps_created_at ON trade_recaps(created_at DESC);
 
 -- 4. AUTO-UPDATE updated_at TRIGGER
 CREATE OR REPLACE FUNCTION update_updated_at_column()
@@ -110,6 +146,7 @@ CREATE TRIGGER update_profiles_updated_at
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE trades ENABLE ROW LEVEL SECURITY;
 ALTER TABLE active_trades ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trade_recaps ENABLE ROW LEVEL SECURITY;
 
 -- Drop existing policies first (to allow re-running this script)
 DROP POLICY IF EXISTS "Profiles are viewable by everyone" ON profiles;
@@ -121,6 +158,8 @@ DROP POLICY IF EXISTS "Enable update for all users" ON trades;
 DROP POLICY IF EXISTS "Active trades are viewable by everyone" ON active_trades;
 DROP POLICY IF EXISTS "Enable insert for all users" ON active_trades;
 DROP POLICY IF EXISTS "Enable update for all users" ON active_trades;
+DROP POLICY IF EXISTS "Trade recaps are viewable by everyone" ON trade_recaps;
+DROP POLICY IF EXISTS "Enable insert for all users" ON trade_recaps;
 
 -- Profiles: Anyone can read (for leaderboard), but we'll handle writes via service role
 CREATE POLICY "Profiles are viewable by everyone" 
@@ -160,6 +199,15 @@ CREATE POLICY "Enable insert for all users"
 CREATE POLICY "Enable update for all users" 
     ON active_trades FOR UPDATE 
     USING (true);
+
+-- Trade Recaps: Anyone can read/write (for sharing)
+CREATE POLICY "Trade recaps are viewable by everyone" 
+    ON trade_recaps FOR SELECT 
+    USING (true);
+
+CREATE POLICY "Enable insert for all users" 
+    ON trade_recaps FOR INSERT 
+    WITH CHECK (true);
 
 -- =============================================
 -- STORAGE BUCKET FOR AVATARS

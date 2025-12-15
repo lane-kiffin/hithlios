@@ -151,7 +151,7 @@ struct SimpleChartView: View {
                     
                     // Bottom section: Chart
                     chartSection
-                        .onChange(of: timeline.date) { _ in
+                        .onChange(of: timeline.date) {
                             updateTick()
                         }
                 }
@@ -180,13 +180,13 @@ struct SimpleChartView: View {
                 opacity = 1
             }
         }
-        .onChange(of: pnl) { newValue in
+        .onChange(of: pnl) { oldValue, newValue in
             withAnimation(.interpolatingSpring(stiffness: 80, damping: 12)) {
                 displayPNL = newValue
             }
             checkMilestones(newPNLPercent: (newValue / betAmount) * 100)
         }
-        .onChange(of: overlayText) { newValue in
+        .onChange(of: overlayText) { oldValue, newValue in
             if newValue != nil {
                 // Animate overlay in
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {

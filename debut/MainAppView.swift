@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import UIKit
+import Photos
 
 struct MainAppView: View {
     @ObservedObject var appState: AppState
@@ -62,7 +63,7 @@ struct SlotMachineView: View {
     @State private var showDeposit = false
     @State private var showWithdraw = false
     @State private var showLeaderboard = false
-    @State private var showStats = false
+    @State private var showHistory = false
     @State private var lastSyncedBalance: Double? = nil
     
     // Chart overlay animation states
@@ -108,18 +109,15 @@ struct SlotMachineView: View {
                 isPresented: $showMenu,
                 privyManager: privyManager,
                 onProfile: { showProfile = true },
-                onStats: { showStats = true },
                 onDeposit: { showDeposit = true },
                 onWithdraw: { showWithdraw = true },
-                onLeaderboard: { showLeaderboard = true }
+                onLeaderboard: { showLeaderboard = true },
+                onHistory: { showHistory = true }
             )
         )
         // Full screen covers for menu items
         .fullScreenCover(isPresented: $showProfile) {
             ProfileView(privyManager: privyManager)
-        }
-        .fullScreenCover(isPresented: $showStats) {
-            StatsView(privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showDeposit) {
             DepositWithdrawView(transactionType: .deposit, privyManager: privyManager)
@@ -129,6 +127,9 @@ struct SlotMachineView: View {
         }
         .fullScreenCover(isPresented: $showLeaderboard) {
             LeaderboardView()
+        }
+        .fullScreenCover(isPresented: $showHistory) {
+            HistoryView(privyManager: privyManager)
         }
         // Share card modal
         .fullScreenCover(isPresented: $showShareCard) {
@@ -200,7 +201,7 @@ struct SlotMachineView: View {
             NotificationCenter.default.removeObserver(self, name: Notification.Name("positionClosed"), object: nil)
         }
         // Sync balance when backend account NAV changes
-        .onChange(of: BackendAPIManager.shared.accountNav) { newBalance in
+        .onChange(of: BackendAPIManager.shared.accountNav) { oldValue, newBalance in
             guard newBalance > 0 else { return }
             // Avoid multiple updates in the same frame / duplicated values
             if lastSyncedBalance != newBalance {
@@ -338,14 +339,14 @@ struct SlotMachineView: View {
         // Enable Double and 50% buttons for mock mode
         let canDouble = SlotGameState.useMockMode && gameState.balance >= gameState.betAmount
         let canSellHalf = SlotGameState.useMockMode && !gameState.subPositions.isEmpty
-        // Calculate 50% of total principal for display
-        let totalPrincipal = gameState.subPositions.reduce(0) { $0 + ($1.principal * $1.sizeMultiplier) }
-        let halfPrincipal = totalPrincipal * 0.5
         
         HStack(spacing: 12) {
             // Double Button (Green)
             Button(action: {
                 HapticManager.shared.buttonPress()
+                // Show overlay with double amount
+                let doubleAmount = gameState.betAmount
+                showChartOverlay(text: "$\(String(format: "%.2f", doubleAmount))", type: .buy)
                 gameState.doubleDown()
             }) {
                 HStack(spacing: 6) {
@@ -390,6 +391,10 @@ struct SlotMachineView: View {
             // 50% Button
             Button(action: {
                 HapticManager.shared.buttonPress()
+                // Show overlay with 50% sell amount
+                let totalPrincipal = gameState.subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
+                let halfAmount = totalPrincipal * 0.5
+                showChartOverlay(text: "$\(String(format: "%.2f", halfAmount))", type: .sell)
                 _ = gameState.sellHalf()
             }) {
                 HStack(spacing: 6) {
@@ -483,23 +488,54 @@ struct SlotMachineView: View {
         .shadow(color: Color.black.opacity(0.2), radius: 8, x: 0, y: 4)
     }
     
-    // MARK: - Balance Display
+    // MARK: - Balance Display (with Position Size during active trade)
     private var balanceDisplay: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "dollarsign.circle.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white.opacity(0.7))
+        HStack(spacing: 0) {
+            // Balance section
+            HStack(spacing: 6) {
+                Image(systemName: "dollarsign.circle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.6))
+                
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Balance")
+                        .font(.system(size: 9, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    Text("$\(String(format: "%.2f", gameState.balance))")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .contentTransition(.numericText())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             
-            Text("Balance")
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .foregroundColor(.white.opacity(0.6))
-            
-            Spacer()
-            
-            Text("$\(String(format: "%.2f", gameState.balance))")
-                .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundColor(.white)
-                .contentTransition(.numericText())
+            // Divider (only show during active trade)
+            if gameState.hasActiveTrade && gameState.currentPrincipal > 0 {
+                Rectangle()
+                    .fill(Color.white.opacity(0.15))
+                    .frame(width: 1, height: 28)
+                    .padding(.horizontal, 8)
+                
+                // Position Size section
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.8))
+                    
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Position")
+                            .font(.system(size: 9, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.5))
+                        
+                        Text("$\(String(format: "%.2f", gameState.currentPrincipal))")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                            .contentTransition(.numericText())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -549,6 +585,24 @@ struct SlotMachineView: View {
     // MARK: - Trade Recap Card
     @ViewBuilder
     private func priceRevealCard(trade: SlotGameState.MysteryTrade) -> some View {
+        // Get username from Supabase profile or wallet address
+        let displayUsername: String = {
+            if let profile = SupabaseManager.shared.currentProfile {
+                if let username = profile.username, !username.isEmpty {
+                    return username
+                }
+                if let wallet = profile.walletAddress {
+                    return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+                }
+            }
+            if let wallet = privyManager.embeddedWalletAddress {
+                return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+            }
+            return "Hit Trader"
+        }()
+        
+        let profileImageUrl = SupabaseManager.shared.currentProfile?.profileImageUrl
+        
         TradeRecapView(
             trade: trade,
             finalPNL: gameState.displayFinalPNL,  // 10x for display
@@ -567,8 +621,50 @@ struct SlotMachineView: View {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
                     gameState.resetForNewSpin()
                 }
-            }
+            },
+            username: displayUsername,
+            profileImageUrl: profileImageUrl
         )
+        .onAppear {
+            // Save trade recap data to Supabase when showing the recap
+            saveTradeRecap(trade: trade)
+        }
+    }
+    
+    // MARK: - Save Trade Recap to Supabase
+    private func saveTradeRecap(trade: SlotGameState.MysteryTrade) {
+        guard let userId = privyManager.userId else { return }
+        
+        Task {
+            do {
+                let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL
+                let tradeDuration = gameState.closeTime.timeIntervalSince(trade.timestamp)
+                let leverageInt = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 500
+                
+                _ = try await SupabaseManager.shared.saveTradeRecap(
+                    userId: userId,
+                    asset: trade.asset,
+                    direction: trade.direction,
+                    leverage: leverageInt,
+                    entryPrice: gameState.entryPrice,
+                    closePrice: gameState.closePrice,
+                    betAmount: gameState.totalBuyAmount,
+                    totalPnl: totalPNL,
+                    finalPnl: gameState.displayFinalPNL,
+                    realizedPnl: gameState.displayRealizedPNL,
+                    tradeDuration: tradeDuration,
+                    totalBuys: gameState.totalBuys,
+                    totalBuyAmount: gameState.totalBuyAmount,
+                    totalSells: gameState.totalSells,
+                    totalSellAmount: gameState.totalSellAmount,
+                    tickHistory: gameState.finalTickHistory,
+                    chartMarkers: gameState.chartMarkers
+                )
+                print("✅ Trade recap saved to Supabase")
+            } catch {
+                print("⚠️ Failed to save trade recap: \(error.localizedDescription)")
+            }
+        }
     }
     
     private func formatDuration(_ duration: TimeInterval) -> String {
@@ -766,13 +862,13 @@ struct SlotMachineView: View {
     
     // MARK: - Load User Profile
     private func loadUserProfile() {
-        guard privyManager.userId != nil else { return }
+        guard let userId = privyManager.userId else { return }
         
         if SlotGameState.useMockMode {
             // MOCK MODE: Use Supabase profile
             Task {
                 await SupabaseManager.shared.fetchOrCreateProfile(
-                    privyUserId: privyManager.userId!,
+                    privyUserId: userId,
                     walletAddress: privyManager.embeddedWalletAddress
                 )
                 await MainActor.run {
@@ -783,8 +879,9 @@ struct SlotMachineView: View {
                 }
             }
         } else {
-            // BACKEND MODE: Fetch profile from backend
+            // BACKEND MODE: Fetch profile from backend AND sync Supabase
             Task {
+                // Fetch backend profile for balance
                 do {
                     // Fetch profile for stats/username
                     let profileResponse = try await BackendAPIManager.shared.fetchProfile()
@@ -800,6 +897,16 @@ struct SlotMachineView: View {
                     }
                 } catch {
                     print("⚠️ Backend profile fetch failed: \(error.localizedDescription)")
+                }
+                
+                // Also sync Supabase profile for stats, leaderboard, and profile image
+                await SupabaseManager.shared.fetchOrCreateProfile(
+                    privyUserId: userId,
+                    walletAddress: privyManager.embeddedWalletAddress
+                )
+                
+                if let supabaseProfile = SupabaseManager.shared.currentProfile {
+                    print("✅ Supabase profile synced - Username: \(supabaseProfile.username ?? "none"), Spins: \(supabaseProfile.totalSpins), P&L: $\(String(format: "%.2f", supabaseProfile.totalPnl))")
                 }
             }
         }
@@ -881,10 +988,10 @@ struct SidebarMenu: View {
     @Binding var isPresented: Bool
     @ObservedObject var privyManager: PrivyManager
     var onProfile: () -> Void
-    var onStats: () -> Void
     var onDeposit: () -> Void
     var onWithdraw: () -> Void
     var onLeaderboard: () -> Void
+    var onHistory: () -> Void
     
     var body: some View {
         ZStack {
@@ -938,13 +1045,6 @@ struct SidebarMenu: View {
                                 }
                             }
                             
-                            MenuItemButton(icon: "chart.bar.fill", title: "Stats") {
-                                closeMenu()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    onStats()
-                                }
-                            }
-                            
                             MenuItemButton(icon: "arrow.down.circle.fill", title: "Deposit") {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -963,6 +1063,13 @@ struct SidebarMenu: View {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                     onLeaderboard()
+                                }
+                            }
+                            
+                            MenuItemButton(icon: "clock.arrow.circlepath", title: "History") {
+                                closeMenu()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    onHistory()
                                 }
                             }
                         }
@@ -1059,7 +1166,7 @@ struct MenuItemButton: View {
     
     var body: some View {
         Button(action: {
-            HapticManager.shared.selectionChanged()
+            HapticManager.shared.buttonPress()
             action()
         }) {
             HStack(spacing: 14) {
@@ -1313,7 +1420,7 @@ class SlotGameState: ObservableObject {
                 let entryPrice = getLivePrice(for: asset)
                 
                 // Create mock trade
-                var mysteryTrade = MysteryTrade(
+                let mysteryTrade = MysteryTrade(
                     betAmount: self.betAmount,
                     asset: asset,
                     leverage: leverage,
@@ -1770,7 +1877,7 @@ class SlotGameState: ObservableObject {
     
     // MARK: - Live Activity Updates
     private func updateLiveActivity(currentPrice: Double, elapsedTime: TimeInterval) {
-        guard let trade = currentTrade else { return }
+        guard currentTrade != nil else { return }
         
         // Convert CGFloat tick history to Double for live activity
         let tickHist = finalTickHistory.map { Double($0) }
@@ -2219,40 +2326,46 @@ struct ShareCardRenderer {
     }
     
     @MainActor
-    private static func render<V: View>(view: V, size: CGSize) -> UIImage? {
+    static func render<V: View>(view: V, size: CGSize) async -> UIImage? {
         let controller = UIHostingController(rootView: view)
         controller.view.frame = CGRect(origin: .zero, size: size)
-        controller.view.backgroundColor = .clear
+        controller.view.backgroundColor = .black // Use black background for better rendering
         
-        // Add to window hierarchy temporarily so images load properly
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
-        
-        if let window = window {
-            controller.view.alpha = 0 // Hide it
-            window.addSubview(controller.view)
-            controller.view.layoutIfNeeded()
-            
-            // Force layout and image loading
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-            
-            let renderer = UIGraphicsImageRenderer(size: size)
-            let image = renderer.image { _ in
-                controller.view.alpha = 1 // Show for rendering
-                controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
-            }
-            
-            controller.view.removeFromSuperview()
-            return image
+        // Use ImageRenderer for iOS 16+ (more reliable)
+        if #available(iOS 16.0, *) {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = UIScreen.main.scale
+            return renderer.uiImage
         }
         
-        // Fallback if no window available
+        // Fallback for iOS 15: Use window-based rendering
+        guard let window = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) else {
+            return nil
+        }
+        
+        // Add to window hierarchy
+        controller.view.alpha = 0
+        window.addSubview(controller.view)
+        
+        // Force layout
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        
+        // Wait for layout and image loading
+        try? await Task.sleep(for: .milliseconds(300))
+        
+        // Render the view
         let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { _ in
-            controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
+        let image = renderer.image { context in
+            controller.view.alpha = 1
+            controller.view.layer.render(in: context.cgContext)
         }
+        
+        controller.view.removeFromSuperview()
+        return image
     }
     
     static func loadProfileImage(urlString: String?) async -> UIImage? {
@@ -2834,7 +2947,10 @@ struct ShareCardModal: View {
             VStack(spacing: 20) {
                 // Header with close button
                 HStack {
-                    Button(action: onDismiss) {
+                    Button(action: {
+                        HapticManager.shared.buttonPress()
+                        onDismiss()
+                    }) {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.white.opacity(0.7))
@@ -2896,7 +3012,10 @@ struct ShareCardModal: View {
                 Spacer()
                 
                 // Share Button
-                Button(action: shareCard) {
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    shareCard()
+                }) {
                     HStack(spacing: 10) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 16, weight: .semibold))
@@ -2924,41 +3043,39 @@ struct ShareCardModal: View {
     }
     
     private func shareCard() {
-        // Render the card to an image
+        // Download the card image to Photos
         Task { @MainActor in
             if profileImage == nil {
                 profileImage = await ShareCardRenderer.loadProfileImage(urlString: profile?.profileImageUrl)
             }
-            let image = await renderCardToImage()
             
-            var items: [Any] = []
-            if let image = image {
-                items.append(image)
-            } else {
-                // Fallback text
-                let isProfitable = totalPNL >= 0
-                let pnlText = isProfitable ? "+$\(String(format: "%.2f", totalPNL))" : "-$\(String(format: "%.2f", abs(totalPNL)))"
-                let shareText = """
-                🎰 Hit Trade Result
-                
-                \(trade.asset) \(trade.displayLeverage) \(trade.direction)
-                \(isProfitable ? "🟢" : "🔴") \(pnlText)
-                
-                Play at hit.one
-                """
-                items.append(shareText)
+            guard let image = await renderCardToImage() else {
+                print("❌ Failed to generate share card image")
+                return
             }
             
-            let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
-            
-            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-               let rootVC = windowScene.windows.first?.rootViewController {
-                // Find the topmost presented controller
-                var topVC = rootVC
-                while let presented = topVC.presentedViewController {
-                    topVC = presented
+            // Request photo library authorization
+            let authStatus = await withCheckedContinuation { continuation in
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                    continuation.resume(returning: status)
                 }
-                topVC.present(activityVC, animated: true)
+            }
+            
+            guard authStatus == .authorized || authStatus == .limited else {
+                print("❌ Photo library authorization denied: \(authStatus.rawValue)")
+                return
+            }
+            
+            // Save to Photos
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetCreationRequest.creationRequestForAsset(from: image)
+                }
+                
+                print("✅ Share card image saved to photo library successfully")
+                HapticManager.shared.tradeComplete()
+            } catch {
+                print("❌ Failed to save image to photo library: \(error.localizedDescription)")
             }
         }
     }
@@ -2995,35 +3112,6 @@ struct ShareCardModal: View {
             chartMarkers: chartMarkers
         )
         
-        let size = CGSize(width: 1200, height: 1200)
-        let controller = UIHostingController(rootView: view)
-        controller.view.frame = CGRect(origin: .zero, size: size)
-        controller.view.backgroundColor = .clear
-        
-        // Add to window hierarchy temporarily so images load properly
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
-        
-        if let window = window {
-            controller.view.alpha = 0
-            window.addSubview(controller.view)
-            controller.view.layoutIfNeeded()
-            
-            // Wait for images to load
-            try? await Task.sleep(for: .milliseconds(200))
-            
-            let renderer = UIGraphicsImageRenderer(size: size)
-            let image = renderer.image { _ in
-                controller.view.alpha = 1
-                controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
-            }
-            
-            controller.view.removeFromSuperview()
-            return image
-        }
-        
-        return nil
+        return await ShareCardRenderer.render(view: view, size: CGSize(width: 1200, height: 1200))
     }
 }

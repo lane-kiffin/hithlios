@@ -5,7 +5,7 @@ struct ProfileView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var privyManager: PrivyManager
     @ObservedObject var backend = BackendAPIManager.shared
-    // Supabase removed - using backend API instead
+    @ObservedObject var supabase = SupabaseManager.shared
     
     @State private var isEditingUsername = false
     @State private var editingUsername = ""
@@ -15,6 +15,7 @@ struct ProfileView: View {
     @State private var profileImage: UIImage?
     @State private var isLoading = true
     @State private var currentProfile: UserProfileResponse?
+    @State private var supabaseProfile: UserProfile?
     
     var body: some View {
         ZStack {
@@ -82,7 +83,7 @@ struct ProfileView: View {
         .onAppear {
             loadProfile()
         }
-        .onChange(of: selectedPhoto) { newItem in
+        .onChange(of: selectedPhoto) { oldValue, newItem in
             Task {
                 await loadImage(from: newItem)
             }
@@ -91,21 +92,52 @@ struct ProfileView: View {
     
     // MARK: - Load Profile
     private func loadProfile() {
-        guard privyManager.userId != nil else { return }
+        guard let userId = privyManager.userId else { return }
         
         Task {
-            do {
-                let profileResponse = try await backend.fetchProfile()
-                await MainActor.run {
-                    currentProfile = profileResponse
-                    editingUsername = profileResponse.user.username ?? ""
-                    isLoading = false
+            // Load both backend profile and Supabase profile in parallel
+            async let backendProfileTask: UserProfileResponse? = {
+                do {
+                    return try await backend.fetchProfile()
+                } catch {
+                    print("⚠️ Failed to load backend profile: \(error.localizedDescription)")
+                    return nil
                 }
-            } catch {
-                print("⚠️ Failed to load profile: \(error.localizedDescription)")
-                await MainActor.run {
-                    isLoading = false
+            }()
+            
+            async let supabaseProfileTask: Void = {
+                await supabase.fetchOrCreateProfile(
+                    privyUserId: userId,
+                    walletAddress: privyManager.embeddedWalletAddress
+                )
+            }()
+            
+            // Wait for both to complete
+            let backendProfile = await backendProfileTask
+            _ = await supabaseProfileTask
+            
+            await MainActor.run {
+                currentProfile = backendProfile
+                supabaseProfile = supabase.currentProfile
+                
+                // Use username from Supabase profile if available, otherwise backend
+                if let supaUsername = supabaseProfile?.username, !supaUsername.isEmpty {
+                    editingUsername = supaUsername
+                } else if let backendUsername = backendProfile?.user.username, !backendUsername.isEmpty {
+                    editingUsername = backendUsername
+                } else {
+                    editingUsername = ""
                 }
+                
+                // Load profile image from Supabase if available
+                if let imageUrl = supabaseProfile?.profileImageUrl,
+                   let url = URL(string: imageUrl) {
+                    Task {
+                        await loadImageFromURL(url)
+                    }
+                }
+                
+                isLoading = false
             }
         }
     }
@@ -287,7 +319,10 @@ struct ProfileView: View {
                             .autocapitalization(.none)
                             .autocorrectionDisabled()
                         
-                        Button(action: saveUsername) {
+                        Button(action: {
+                            HapticManager.shared.buttonPress()
+                            saveUsername()
+                        }) {
                             if isSavingUsername {
                                 ProgressView()
                                     .progressViewStyle(CircularProgressViewStyle(tint: .white))
@@ -314,6 +349,7 @@ struct ProfileView: View {
                         .disabled(isSavingUsername || editingUsername.isEmpty)
                         
                         Button(action: {
+                            HapticManager.shared.buttonPress()
                             isEditingUsername = false
                             editingUsername = currentProfile?.user.username ?? ""
                         }) {
@@ -342,6 +378,7 @@ struct ProfileView: View {
                             .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
                         
                         Button(action: {
+                            HapticManager.shared.buttonPress()
                             editingUsername = currentProfile?.user.username ?? ""
                             isEditingUsername = true
                         }) {
@@ -388,6 +425,10 @@ struct ProfileView: View {
     
     // MARK: - Computed Properties
     private var displayUsername: String {
+        // Prefer Supabase username, then backend, then wallet address
+        if let username = supabaseProfile?.username, !username.isEmpty {
+            return username
+        }
         if let username = currentProfile?.user.username, !username.isEmpty {
             return username
         }
@@ -398,6 +439,9 @@ struct ProfileView: View {
     }
     
     private var profileInitial: String {
+        if let username = supabaseProfile?.username, !username.isEmpty {
+            return String(username.prefix(1).uppercased())
+        }
         if let username = currentProfile?.user.username, !username.isEmpty {
             return String(username.prefix(1).uppercased())
         }
@@ -416,24 +460,40 @@ struct ProfileView: View {
         isSavingUsername = true
         
         Task {
+            // Save to both backend and Supabase
             do {
+                // Update backend
                 _ = try await backend.updateUsername(editingUsername)
+            } catch {
+                print("⚠️ Failed to update username in backend: \(error)")
+            }
+            
+            do {
+                // Update Supabase
+                try await supabase.updateUsername(editingUsername, for: userId)
                 await MainActor.run {
-                    isEditingUsername = false
-                    isSavingUsername = false
+                    supabaseProfile?.username = editingUsername
                 }
             } catch {
-                print("Failed to update username: \(error)")
-                await MainActor.run {
-                    isSavingUsername = false
-                }
+                print("⚠️ Failed to update username in Supabase: \(error)")
+            }
+            
+            await MainActor.run {
+                isEditingUsername = false
+                isSavingUsername = false
             }
         }
     }
     
     // MARK: - Account Info Card
     private var accountInfoCard: some View {
-        let profile = currentProfile
+        let backendProfile = currentProfile
+        let supaProfile = supabaseProfile
+        
+        // Use Supabase PNL if available (more accurate with all recorded trades), otherwise backend
+        let totalPnl = supaProfile?.totalPnl ?? backendProfile?.balance.realizedPnl ?? 0
+        let balance = backendProfile?.balance.total ?? supaProfile?.balance ?? 0
+        let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
         
         return VStack(spacing: 20) {
             // Header
@@ -450,10 +510,6 @@ struct ProfileView: View {
             }
             
             // Balance and P&L Cards
-            let totalPnl = profile?.balance.realizedPnl ?? 0
-            let balance = profile?.balance.total ?? 0
-            let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
-            
             HStack(spacing: 12) {
                 // Balance Card
                 VStack(alignment: .leading, spacing: 8) {
@@ -526,8 +582,13 @@ struct ProfileView: View {
                 )
             }
             
-            // Stats divider
-            if let profile = profile, profile.stats.totalTrades > 0 {
+            // Show trading stats from Supabase
+            let totalSpins = supaProfile?.totalSpins ?? backendProfile?.stats.totalTrades ?? 0
+            let totalVolume = supaProfile?.totalVolume ?? backendProfile?.stats.totalVolume ?? 0
+            let wins = supaProfile?.wins ?? 0
+            let losses = supaProfile?.losses ?? 0
+            
+            if totalSpins > 0 {
                 Divider()
                     .background(
                         LinearGradient(
@@ -553,52 +614,80 @@ struct ProfileView: View {
                         Spacer()
                     }
                     
-                    // Trading Stats Grid
+                    // Trading Stats Grid - Row 1
                     LazyVGrid(columns: [
                         GridItem(.flexible()),
                         GridItem(.flexible()),
                         GridItem(.flexible())
                     ], spacing: 12) {
                         StatBox(
-                            value: "\(profile.stats.totalTrades)",
-                            label: "Trades",
+                            value: "\(totalSpins)",
+                            label: "Spins",
                             icon: "arrow.triangle.2.circlepath",
                             color: .white
                         )
                         
                         StatBox(
-                            value: "$\(formatVolume(profile.stats.totalVolume))",
-                            label: "Volume",
-                            icon: "dollarsign.circle.fill",
+                            value: "\(wins)",
+                            label: "Wins",
+                            icon: "checkmark.circle.fill",
                             color: Color(red: 0.2, green: 0.95, blue: 0.5)
                         )
                         
                         StatBox(
-                            value: "\(profile.stats.openPositions)",
-                            label: "Open",
-                            icon: "chart.bar.fill",
-                            color: Color.blue
+                            value: "\(losses)",
+                            label: "Losses",
+                            icon: "xmark.circle.fill",
+                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
                         )
                     }
                     
-                    // Additional Stats (Volume already shown above, showing realized PnL here)
+                    // Win Rate and Volume - Row 2
+                    let winRate = totalSpins > 0 ? (Double(wins) / Double(totalSpins)) * 100 : 0
+                    
                     LazyVGrid(columns: [
                         GridItem(.flexible()),
                         GridItem(.flexible())
                     ], spacing: 12) {
                         StatBox(
-                            value: "$\(formatVolume(profile.stats.totalVolume))",
-                            label: "Total Volume",
-                            icon: "dollarsign.square.fill",
-                            color: .white
+                            value: String(format: "%.1f%%", winRate),
+                            label: "Win Rate",
+                            icon: "percent",
+                            color: winRate >= 50 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
                         )
                         
                         StatBox(
-                            value: "\(profile.balance.realizedPnl >= 0 ? "+" : "")$\(String(format: "%.2f", profile.balance.realizedPnl))",
-                            label: "Realized P&L",
-                            icon: "arrow.up.right.circle.fill",
-                            color: profile.balance.realizedPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+                            value: "$\(formatVolume(totalVolume))",
+                            label: "Volume",
+                            icon: "dollarsign.circle.fill",
+                            color: .white
                         )
+                    }
+                    
+                    // Biggest Win/Loss - Row 3
+                    if let profile = supaProfile, (profile.biggestWin > 0 || profile.biggestLoss < 0) {
+                        LazyVGrid(columns: [
+                            GridItem(.flexible()),
+                            GridItem(.flexible())
+                        ], spacing: 12) {
+                            if profile.biggestWin > 0 {
+                                StatBox(
+                                    value: "+$\(String(format: "%.2f", profile.biggestWin))",
+                                    label: "Best Trade",
+                                    icon: "arrow.up.right.circle.fill",
+                                    color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                                )
+                            }
+                            
+                            if profile.biggestLoss < 0 {
+                                StatBox(
+                                    value: "-$\(String(format: "%.2f", abs(profile.biggestLoss)))",
+                                    label: "Worst Trade",
+                                    icon: "arrow.down.right.circle.fill",
+                                    color: Color(red: 1.0, green: 0.35, blue: 0.35)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -800,7 +889,7 @@ struct AsyncProfileImage: View {
         .onAppear {
             loadImage()
         }
-        .onChange(of: imageUrl) { _ in
+        .onChange(of: imageUrl) {
             loadImage()
         }
     }

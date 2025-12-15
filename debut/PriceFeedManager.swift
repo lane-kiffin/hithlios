@@ -184,7 +184,7 @@ class PriceFeedManager: ObservableObject {
                 
                 // Handle combined stream format (has "stream" and "data" keys)
                 var priceData: [String: Any]?
-                if let stream = json["stream"] as? String,
+                if let _ = json["stream"] as? String,
                    let data = json["data"] as? [String: Any] {
                     priceData = data
                 } else if json["e"] as? String == "markPriceUpdate" {

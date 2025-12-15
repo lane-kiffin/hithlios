@@ -65,15 +65,44 @@ struct LeaderboardView: View {
         
         Task {
             do {
-                let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
+                // Fetch from Supabase - this contains all recorded trade stats
+                let supabaseEntries = try await SupabaseManager.shared.fetchLeaderboard(limit: 50, offset: 0)
+                
                 await MainActor.run {
-                    self.entries = response.leaderboard
-                    self.isLoading = false
+                    if supabaseEntries.isEmpty {
+                        // Fallback to backend if Supabase is empty (for backwards compatibility)
+                        Task {
+                            do {
+                                let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
+                                await MainActor.run {
+                                    self.entries = response.leaderboard
+                                    self.isLoading = false
+                                }
+                            } catch {
+                                await MainActor.run {
+                                    self.entries = []
+                                    self.isLoading = false
+                                }
+                            }
+                        }
+                    } else {
+                        self.entries = supabaseEntries
+                        self.isLoading = false
+                    }
                 }
             } catch {
-                await MainActor.run {
-                    self.errorMessage = error.localizedDescription
-                    self.isLoading = false
+                // Fallback to backend if Supabase fails
+                do {
+                    let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
+                    await MainActor.run {
+                        self.entries = response.leaderboard
+                        self.isLoading = false
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.errorMessage = "Failed to load leaderboard"
+                        self.isLoading = false
+                    }
                 }
             }
         }
@@ -305,7 +334,10 @@ struct LeaderboardView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             
-            Button(action: { fetchLeaderboard() }) {
+            Button(action: {
+                HapticManager.shared.buttonPress()
+                fetchLeaderboard()
+            }) {
                 Text("Retry")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundColor(.black)

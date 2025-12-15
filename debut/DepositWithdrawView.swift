@@ -232,6 +232,7 @@ struct DepositWithdrawView: View {
     // MARK: - Action Button
     private var actionButton: some View {
         Button(action: {
+            HapticManager.shared.buttonPress()
             processTransaction()
         }) {
             HStack(spacing: 10) {
@@ -289,6 +290,7 @@ struct DepositWithdrawView: View {
                     .foregroundColor(.white.opacity(0.7))
                 
                 Button(action: {
+                    HapticManager.shared.buttonPress()
                     dismiss()
                 }) {
                     Text("Done")

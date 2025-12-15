@@ -99,4 +99,30 @@ struct TradeHistory: Codable, Identifiable {
         case createdAt = "created_at"
         case closedAt = "closed_at"
     }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        userId = try container.decode(String.self, forKey: .userId)
+        asset = try container.decode(String.self, forKey: .asset)
+        direction = try container.decode(String.self, forKey: .direction)
+        leverage = try container.decode(Int.self, forKey: .leverage)
+        entryPrice = try container.decode(Double.self, forKey: .entryPrice)
+        exitPrice = try container.decodeIfPresent(Double.self, forKey: .exitPrice)
+        betAmount = try container.decode(Double.self, forKey: .betAmount)
+        pnl = try container.decodeIfPresent(Double.self, forKey: .pnl)
+        status = try container.decode(String.self, forKey: .status)
+        
+        // Decode dates from ISO8601 strings
+        let createdAtString = try container.decode(String.self, forKey: .createdAt)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        createdAt = formatter.date(from: createdAtString) ?? Date()
+        
+        if let closedAtString = try container.decodeIfPresent(String.self, forKey: .closedAt) {
+            closedAt = formatter.date(from: closedAtString)
+        } else {
+            closedAt = nil
+        }
+    }
 }
