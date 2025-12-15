@@ -116,7 +116,7 @@ Get user profile, balance, and stats.
     "realizedPnl": 100.00
   },
   "stats": {
-    "openPositions": 2,
+    "openPositions": 1,
     "totalTrades": 5,
     "totalVolume": 15000.00
   }
@@ -182,50 +182,11 @@ Get all open positions with live PnL.
 
 ## Trading Endpoints
 
-### POST /api/user/trade
-
-Open a manual position.
-
-**Request:**
-```json
-{
-  "market": "ETH",
-  "side": "LONG",
-  "size": 0.5,
-  "leverage": 10
-}
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Position opened: LONG 0.5 ETH @ $2500.00",
-  "onChainConfirmed": true,
-  "position": {
-    "positionId": "uuid",
-    "market": "ETH",
-    "side": "LONG",
-    "size": 0.5,
-    "leverage": 10,
-    "entryPrice": 2500.00,
-    "notional": 1250.00,
-    "collateral": 125.00,
-    "stopLossPrice": 2375.00,
-    "liquidationPrice": 2325.00
-  }
-}
-```
-
-**Validation Rules:**
-- `side`: `"LONG"` or `"SHORT"`
-- `leverage`: 1-50x
-- `size`: must be positive
-- Collateral (`notional / leverage`) cannot exceed available balance
-
 ### POST /api/user/trade/random (SPIN)
 
 Open a random position - randomly picks market, side, and leverage.
+
+**Important:** Users can only have ONE open position at a time. SPIN will fail if you already have an open position.
 
 **Request:**
 ```json
@@ -238,13 +199,119 @@ Open a random position - randomly picks market, side, and leverage.
   "success": true,
   "message": "Spun LONG 0.04 ETH @ $2500.00 with 50x leverage!",
   "onChainConfirmed": true,
-  "position": { ... }
+  "position": {
+    "positionId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "size": 0.04,
+    "leverage": 50,
+    "entryPrice": 2500.00,
+    "notional": 2000.00,
+    "collateral": 100.00,
+    "stopLossPrice": 2451.25,
+    "liquidationPrice": 2450.00
+  }
 }
 ```
 
-**Notes:**
+**Validation Rules:**
 - Minimum collateral: $2 (for $100 notional at 50x)
 - Leverage range: 10-50x (random)
+- **Single position constraint:** Cannot SPIN if you already have an open position
+
+**Error (already has position):**
+```json
+{ "error": "You already have an open position. Close it or add to it instead." }
+```
+
+---
+
+### POST /api/user/trade/position/:positionId/add
+
+Add collateral to an existing position. Uses the same leverage as the original position.
+
+**Request:**
+```json
+{ "collateral": 50.00 }
+```
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Added 0.02 ETH @ $2550.00 to position",
+  "onChainConfirmed": true,
+  "position": {
+    "positionId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "size": 0.06,
+    "leverage": 50,
+    "entryPrice": 2516.67,
+    "notional": 3000.00,
+    "collateral": 150.00,
+    "stopLossPrice": 2466.27,
+    "liquidationPrice": 2465.00,
+    "unrealizedPnl": 2.00,
+    "pnlPercent": 1.33
+  }
+}
+```
+
+**Key Behaviors:**
+- Uses **same leverage** as original position
+- Calculates **weighted average entry price**
+- **Recalculates stop loss** based on new average entry
+- Minimum notional: $100 per add
+
+---
+
+### POST /api/user/trade/position/:positionId/sell-half
+
+Sell 50% of a position. Entry price and stop loss stay the same for the remaining position.
+
+**Request:** None (always exactly 50%)
+
+**Response:**
+```json
+{
+  "success": true,
+  "message": "Sold 0.03 ETH @ $2600.00 (PnL: $2.50)",
+  "onChainConfirmed": true,
+  "closedPortion": {
+    "size": 0.03,
+    "closePrice": 2600.00,
+    "realizedPnl": 2.50,
+    "releasedCollateral": 75.00
+  },
+  "remainingPosition": {
+    "positionId": "uuid",
+    "market": "ETH",
+    "side": "LONG",
+    "size": 0.03,
+    "leverage": 50,
+    "entryPrice": 2516.67,
+    "notional": 1500.00,
+    "collateral": 75.00,
+    "stopLossPrice": 2466.27,
+    "liquidationPrice": 2465.00,
+    "unrealizedPnl": 2.50,
+    "pnlPercent": 3.33
+  }
+}
+```
+
+**Key Behaviors:**
+- Closes exactly 50% (rounded to min order quantity)
+- **Entry price stays the same** (no averaging on partial close)
+- **Stop loss stays the same**
+- Proportional collateral + realized PnL released to available balance immediately
+- Position too small? Use full close instead
+
+**Error (position too small):**
+```json
+{ "error": "Position too small to sell half. Minimum order: 0.01" }
+```
 
 ### POST /api/user/close
 
@@ -379,12 +446,14 @@ ws.send(JSON.stringify({ type: 'ping' }));
 // 1. Get auth token from Privy
 const token = await privy.getAccessToken();
 
+const headers = {
+  'Authorization': `Bearer ${token}`,
+  'Content-Type': 'application/json'
+};
+
 // 2. Make authenticated request
 const profile = await fetch('http://localhost:3001/api/user/profile', {
-  headers: {
-    'Authorization': `Bearer ${token}`,
-    'Content-Type': 'application/json'
-  }
+  headers
 }).then(r => r.json());
 
 // 3. Connect WebSocket for real-time prices
@@ -399,31 +468,36 @@ ws.onmessage = (event) => {
   }
 };
 
-// 4. Open a trade
-const trade = await fetch('http://localhost:3001/api/user/trade', {
+// 4. SPIN to open a random position
+const spin = await fetch('http://localhost:3001/api/user/trade/random', {
   method: 'POST',
-  headers: {
-    'Authorization': `Bearer ${token}`,
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    market: 'ETH',
-    side: 'LONG',
-    size: 0.5,
-    leverage: 10
-  })
+  headers,
+  body: JSON.stringify({ collateral: 100 })
 }).then(r => r.json());
 
-// 5. Close the position
+const positionId = spin.position.positionId;
+
+// 5. Add more collateral to the position
+const add = await fetch(`http://localhost:3001/api/user/trade/position/${positionId}/add`, {
+  method: 'POST',
+  headers,
+  body: JSON.stringify({ collateral: 50 })
+}).then(r => r.json());
+
+// 6. Sell half of the position
+const sellHalf = await fetch(`http://localhost:3001/api/user/trade/position/${positionId}/sell-half`, {
+  method: 'POST',
+  headers
+}).then(r => r.json());
+
+console.log('Realized PnL:', sellHalf.closedPortion.realizedPnl);
+console.log('Remaining size:', sellHalf.remainingPosition.size);
+
+// 7. Close the remaining position
 const close = await fetch('http://localhost:3001/api/user/close', {
   method: 'POST',
-  headers: {
-    'Authorization': `Bearer ${token}`,
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    positionId: trade.position.positionId
-  })
+  headers,
+  body: JSON.stringify({ positionId })
 }).then(r => r.json());
 ```
 
@@ -436,7 +510,8 @@ const close = await fetch('http://localhost:3001/api/user/close', {
 | Max Leverage | 50x |
 | Initial Balance | $2000 (testnet) |
 | Min SPIN Collateral | $2 |
-| Min Notional (SPIN) | $100 |
+| Min Notional | $100 |
+| Max Open Positions | 1 per user |
 | Price Update Interval | 1 second |
 | Stop Loss Tolerance | 5% before liquidation |
 
@@ -447,8 +522,19 @@ const close = await fetch('http://localhost:3001/api/user/close', {
 1. **Connect Wallet** - Privy handles authentication
 2. **Load Profile** - `GET /api/user/profile` (auto-creates if new)
 3. **Connect WebSocket** - Real-time price updates
-4. **View Markets** - `GET /api/markets` for available pairs
-5. **Open Position** - `POST /api/user/trade` or `/trade/random`
-6. **Monitor Positions** - `GET /api/user/positions` + WebSocket prices
-7. **Close Position** - `POST /api/user/close`
-8. **View Leaderboard** - `GET /api/leaderboard`
+4. **SPIN** - `POST /api/user/trade/random` to open random position
+5. **Monitor Position** - `GET /api/user/positions` + WebSocket prices
+6. **Add to Position** (optional) - `POST /api/user/trade/position/:id/add`
+7. **Sell Half** (optional) - `POST /api/user/trade/position/:id/sell-half`
+8. **Close Position** - `POST /api/user/close`
+9. **View Leaderboard** - `GET /api/leaderboard`
+
+### Position Lifecycle
+
+```
+SPIN (open) → Add to Position* → Sell 50%* → Close
+                    ↑__________________|
+                    (can repeat)
+
+* Optional steps
+```

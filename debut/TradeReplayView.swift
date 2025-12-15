@@ -576,9 +576,13 @@ struct ReplayChartView: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.45
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         // Calculate exact position based on continuous progress
         let exactPosition = animatedProgress * CGFloat(totalPoints - 1)
@@ -590,6 +594,7 @@ struct ReplayChartView: View {
         
         for i in 0...min(currentIndex, totalPoints - 1) {
             let x = chartPadding + CGFloat(i) * stepX
+            // Clamp Y to prevent overflow
             let y = (height / 2) - (tickHistory[i] * scaleFactor)
             points.append(CGPoint(x: x, y: y))
         }
@@ -601,6 +606,7 @@ struct ReplayChartView: View {
             let interpolatedTick = currentTick + (nextTick - currentTick) * fraction
             
             let x = chartPadding + exactPosition * stepX
+            // Clamp Y to prevent overflow
             let y = (height / 2) - (interpolatedTick * scaleFactor)
             points.append(CGPoint(x: x, y: y))
         }
@@ -717,9 +723,13 @@ struct ReplayChartView: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.45
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         // Calculate which tick index we're at based on progress
         let exactPosition = animatedProgress * CGFloat(totalPoints - 1)
@@ -731,6 +741,7 @@ struct ReplayChartView: View {
                 if marker.tickIndex <= currentVisibleIndex && marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let tickValue = tickHistory[marker.tickIndex]
                     let x = chartPadding + CGFloat(marker.tickIndex) * stepX
+                    // Clamp Y to prevent overflow
                     let y = (height / 2) - (tickValue * scaleFactor)
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")

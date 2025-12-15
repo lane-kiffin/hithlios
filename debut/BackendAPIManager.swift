@@ -7,9 +7,11 @@ import Combine
 class BackendAPIManager: ObservableObject {
     static let shared = BackendAPIManager()
     
-    // Backend URL - Production Railway
-    private let baseURL = "https://1000x-production-b76c.up.railway.app"
-    // private let baseURL = "http://localhost:3001"  // Local development
+    // Backend URL - Switch between local development and production
+    // For local development: use localhost
+    // For production: use Railway URL
+    private let baseURL = "http://localhost:3001"  // Local development
+    // private let baseURL = "https://1000x-production-b76c.up.railway.app"  // Production Railway
     
     // Token provider - set by the main app to provide auth tokens
     // This avoids direct dependency on PrivyManager for widget extension compatibility
@@ -223,6 +225,30 @@ class BackendAPIManager: ObservableObject {
         )
         return try JSONDecoder().decode(CloseResponse.self, from: data)
     }
+    
+    /// POST /api/user/trade/position/:positionId/add - Add collateral to an existing position
+    /// Uses the same leverage as the original position and calculates weighted average entry price
+    func addToPosition(positionId: String, collateral: Double) async throws -> AddToPositionResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(positionId)/add",
+            method: "POST",
+            body: ["collateral": collateral],
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(AddToPositionResponse.self, from: data)
+    }
+    
+    /// POST /api/user/trade/position/:positionId/sell-half - Sell 50% of a position
+    /// Entry price and stop loss stay the same for the remaining position
+    func sellHalf(positionId: String) async throws -> SellHalfResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(positionId)/sell-half",
+            method: "POST",
+            body: nil,
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(SellHalfResponse.self, from: data)
+    }
 }
 
 // MARK: - Error Types
@@ -319,6 +345,8 @@ struct PositionResponse: Codable {
     let collateral: Double?
     let stopLossPrice: Double?
     let liquidationPrice: Double?
+    let unrealizedPnl: Double?
+    let pnlPercent: Double?
     
     // Computed properties for compatibility with existing code
     var direction: String { side }
@@ -480,6 +508,33 @@ struct LeaderboardResponse: Codable {
     let success: Bool
     let leaderboard: [LeaderboardEntry]
     let pagination: LeaderboardPagination?
+}
+
+/// Response from POST /api/user/trade/position/:positionId/add
+struct AddToPositionResponse: Codable {
+    let success: Bool
+    let message: String
+    let onChainConfirmed: Bool?
+    let position: PositionResponse?
+    let error: String?
+}
+
+/// Closed portion from sell-half response
+struct ClosedPortion: Codable {
+    let size: Double
+    let closePrice: Double
+    let realizedPnl: Double
+    let releasedCollateral: Double
+}
+
+/// Response from POST /api/user/trade/position/:positionId/sell-half
+struct SellHalfResponse: Codable {
+    let success: Bool
+    let message: String
+    let onChainConfirmed: Bool?
+    let closedPortion: ClosedPortion?
+    let remainingPosition: PositionResponse?
+    let error: String?
 }
 
 // MARK: - Notification Names

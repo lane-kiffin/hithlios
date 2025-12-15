@@ -504,9 +504,13 @@ struct SimpleChartView: View {
         let ticks = tickHistory
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.6
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.8 // Increased for more exciting movements
+        let availableHeight = height / 2
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         return ZStack {
             ForEach(markers) { marker in
@@ -580,12 +584,17 @@ struct SimpleChartView: View {
         // Find min/max tick values
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01) // Ensure we have a range
         
-        // Use 60% of height for scaling (more than share card for better visibility, but still contained)
-        // Scale based on actual data range to ensure it fits
-        let maxScale = height * 0.6 // Use 60% of height max
-        let scaleFactor = min(maxScale / tickRange, maxScale) // Scale to fit, but cap at 60%
+        // Use 80% of height for scaling (increased for more exciting/exaggerated movements)
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxScale = height * 0.8 // Use 80% of height max for more dramatic movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center (40% each direction)
+        
+        // Calculate scale factor based on the maximum deviation from center
+        // Ensure both positive and negative ticks fit within available space
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         return ZStack {
             // Fill
@@ -656,9 +665,13 @@ struct SimpleChartView: View {
         let ticks = tickHistory
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.6
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.8 // Increased for more exciting movements
+        let availableHeight = height / 2
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         // Scale dynamically to match chart line and fit within container bounds
         let y = (height / 2) - (currentTick * scaleFactor)
@@ -764,8 +777,8 @@ struct SimpleChartView: View {
         displayedPNL = pnl + pnlNoise
         
         // Normalize for chart (use displayedPNL with noise)
-        // Reduced divisor (0.25 instead of 0.5) to show more volatility
-        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.25))))
+        // Reduced divisor (0.2 instead of 0.25) to make smaller movements more visible and exciting
+        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.2))))
         lastPNL += (normalizedPNL - lastPNL) * 0.12 // Slightly faster tracking
         
         // Additional chart micro-noise for visual texture

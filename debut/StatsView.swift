@@ -112,7 +112,7 @@ struct StatsView: View {
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                                             .foregroundColor(.white.opacity(0.7))
                                     }
-                                    Text("$\(String(format: "%.2f", backendProfile?.balance.total ?? supaProfile?.balance ?? 0))")
+                                    Text("$\(String(format: "%.2f", backendProfile?.balance.available ?? supaProfile?.balance ?? 0))")
                                         .font(.system(size: 32, weight: .black, design: .rounded))
                                         .foregroundColor(.white)
                                 }

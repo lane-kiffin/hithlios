@@ -12,8 +12,8 @@ class PrivyManager: ObservableObject {
     @Published var authState: AuthState = .notReady
     @Published var isReady = false
 
-    private let appId = "cmj24gcg600pyl40c6li82f5u"
-    private let clientId = "client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
+    private let appId = "cmi3gjb0r005zjo0c6yrhhimz"
+    private let clientId = "client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
     
     private var privy: Privy?
     private var authStateTask: Task<Void, Never>?
@@ -203,7 +203,8 @@ class PrivyManager: ObservableObject {
         }
     }
     
-    func sendSMSCode(to phoneNumber: String, completion: @escaping (Bool, String?) -> Void) {
+    // MARK: - Google OAuth
+    func loginWithGoogle(completion: @escaping (Bool, String?) -> Void) {
         guard let privy = privy else {
             completion(false, "Privy SDK not initialized")
             return
@@ -211,34 +212,61 @@ class PrivyManager: ObservableObject {
         
         Task {
             do {
-                try await privy.sms.sendCode(to: phoneNumber)
+                let appUrlScheme = getAppURLScheme()
+                print("🔐 Starting Google OAuth")
+                print("   App ID: \(appId)")
+                print("   Client ID: \(clientId)")
+                print("   URL Scheme: \(appUrlScheme)")
+                
+                let privyUser = try await privy.oAuth.login(with: .google, appUrlScheme: appUrlScheme)
+                
+                await MainActor.run {
+                    self.currentUser = privyUser
+                    self.userId = privyUser.id
+                    self.updateWalletAddress(from: privyUser)
+                    self.isAuthenticated = true
+                    print("✅ Google OAuth login successful - User ID: \(privyUser.id)")
+                }
+                
                 await MainActor.run {
                     completion(true, nil)
                 }
             } catch {
-                await MainActor.run {
-                    completion(false, error.localizedDescription)
+                let errorDescription = error.localizedDescription
+                print("❌ Google OAuth login error: \(error)")
+                print("   Error type: \(type(of: error))")
+                print("   Error description: \(errorDescription)")
+                
+                // Try to extract more details from the error
+                if let nsError = error as NSError? {
+                    print("   Error domain: \(nsError.domain)")
+                    print("   Error code: \(nsError.code)")
+                    print("   User info: \(nsError.userInfo)")
                 }
-            }
-        }
-    }
-    
-    func loginWithSMSCode(_ code: String, sentTo phoneNumber: String, completion: @escaping (Bool, String?) -> Void) {
-        guard let privy = privy else {
-            completion(false, "Privy SDK not initialized")
-            return
-        }
-        
-        Task {
-            do {
-                _ = try await privy.sms.loginWithCode(code, sentTo: phoneNumber)
-                // Auth state will be updated via the stream
-                await MainActor.run {
-                    completion(true, nil)
+                
+                let appUrlScheme = getAppURLScheme()
+                var userMessage = errorDescription
+                if errorDescription.contains("401") || errorDescription.contains("Unauthorized") {
+                    userMessage = """
+                    OAuth 401 Error - Configuration Issue
+                    
+                    Your Privy Dashboard shows:
+                    ✅ Google is enabled
+                    ✅ URL scheme configured: \(appUrlScheme)
+                    ✅ App ID: \(appId)
+                    ✅ Client ID: \(clientId)
+                    
+                    Possible fixes:
+                    1. Click on "Google" in Privy Dashboard → Socials
+                    2. Check if Google OAuth credentials are configured
+                    3. If using Privy's default credentials, wait 5-10 minutes for propagation
+                    4. Try removing and re-adding the URL scheme in Privy Dashboard
+                    5. Contact Privy support with this error code
+                    """
                 }
-            } catch {
+                
                 await MainActor.run {
-                    completion(false, error.localizedDescription)
+                    completion(false, userMessage)
                 }
             }
         }
@@ -378,7 +406,7 @@ class PrivyManager: ObservableObject {
               let urlSchemes = urlType["CFBundleURLSchemes"] as? [String],
               let scheme = urlSchemes.first else {
             // Fallback to the hardcoded scheme if Info.plist lookup fails
-            return "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
+            return "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
         }
         return scheme
     }
@@ -388,7 +416,7 @@ class PrivyManager: ObservableObject {
     /// This should be called when the app receives a URL with the OAuth scheme
     func handleOAuthURL(_ url: URL) -> Bool {
         // Check if this is an OAuth redirect URL
-        let oAuthScheme = "privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC"
+        let oAuthScheme = "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
         
         guard url.scheme == oAuthScheme else {
             return false

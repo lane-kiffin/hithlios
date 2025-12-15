@@ -64,40 +64,24 @@ struct LeaderboardView: View {
         errorMessage = nil
         
         Task {
+            // Primary source: Backend API (handles all trades and PnL)
             do {
-                // Fetch from Supabase - this contains all recorded trade stats
-                let supabaseEntries = try await SupabaseManager.shared.fetchLeaderboard(limit: 50, offset: 0)
-                
+                let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
                 await MainActor.run {
-                    if supabaseEntries.isEmpty {
-                        // Fallback to backend if Supabase is empty (for backwards compatibility)
-                        Task {
-                            do {
-                                let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
-                                await MainActor.run {
-                                    self.entries = response.leaderboard
-                                    self.isLoading = false
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    self.entries = []
-                                    self.isLoading = false
-                                }
-                            }
-                        }
-                    } else {
+                    self.entries = response.leaderboard
+                    self.isLoading = false
+                }
+                print("✅ Leaderboard loaded from backend: \(response.leaderboard.count) entries")
+            } catch {
+                print("⚠️ Backend leaderboard failed: \(error.localizedDescription)")
+                // Fallback to Supabase if backend fails
+                do {
+                    let supabaseEntries = try await SupabaseManager.shared.fetchLeaderboard(limit: 50, offset: 0)
+                    await MainActor.run {
                         self.entries = supabaseEntries
                         self.isLoading = false
                     }
-                }
-            } catch {
-                // Fallback to backend if Supabase fails
-                do {
-                    let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 50, offset: 0)
-                    await MainActor.run {
-                        self.entries = response.leaderboard
-                        self.isLoading = false
-                    }
+                    print("ℹ️ Leaderboard loaded from Supabase fallback: \(supabaseEntries.count) entries")
                 } catch {
                     await MainActor.run {
                         self.errorMessage = "Failed to load leaderboard"

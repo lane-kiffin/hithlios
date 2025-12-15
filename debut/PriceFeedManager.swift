@@ -21,9 +21,9 @@ class PriceFeedManager: ObservableObject {
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
     
-    // Backend WebSocket - Production Railway
-    private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"
-    // private let backendWsURL = "ws://localhost:3001"  // Local development
+    // Backend WebSocket - Switch between local development and production
+    private let backendWsURL = "ws://localhost:3001"  // Local development
+    // private let backendWsURL = "wss://1000x-production-b76c.up.railway.app"  // Production Railway
     // Binance Futures symbols (verified):
     // - FART: FARTCOINUSDT (perpetual futures)
     // - BONK: 1000BONKUSDT (1000x contract - price is per token, not per 1000)
@@ -31,9 +31,10 @@ class PriceFeedManager: ObservableObject {
     // Combined stream format: /stream?streams=stream1/stream2/stream3
     private let binanceWsURL = "wss://fstream.binance.com/stream?streams=fartcoinusdt@markPrice/1000bonkusdt@markPrice/wifusdt@markPrice"
     
-    // Connect directly to Binance WebSocket for real-time prices
-    // Backend doesn't have WebSocket server - it only handles push notifications
-    var useBackend = false  // false = Binance direct (correct for current setup)
+    // Connect to Backend WebSocket for real-time prices
+    // Backend sends prices from its own price feed (Pyth oracle)
+    // Set to true to use backend prices, false for direct Binance prices
+    var useBackend = true  // true = Backend WebSocket (for backend-controlled prices)
     
     // Asset symbols for the game
     var availableAssets = ["FART", "BONK", "WIF"]

@@ -21,7 +21,7 @@
 			<string>one.hit.debut</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>privy-client-WY6U3zEg82Ssd3PYNRoSJdB9nG8nbGXoqviCPFu1C9vEC</string>
+				<string>privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv</string>
 			</array>
 		</dict>
 	</array>
@@ -42,6 +42,8 @@
 	</dict>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Hit One needs access to save your trade clips to your photo library so you can share your wins.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

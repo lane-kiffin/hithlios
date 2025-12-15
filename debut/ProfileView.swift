@@ -5,7 +5,6 @@ struct ProfileView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var privyManager: PrivyManager
     @ObservedObject var backend = BackendAPIManager.shared
-    @ObservedObject var supabase = SupabaseManager.shared
     
     @State private var isEditingUsername = false
     @State private var editingUsername = ""
@@ -15,7 +14,6 @@ struct ProfileView: View {
     @State private var profileImage: UIImage?
     @State private var isLoading = true
     @State private var currentProfile: UserProfileResponse?
-    @State private var supabaseProfile: UserProfile?
     
     var body: some View {
         ZStack {
@@ -95,49 +93,29 @@ struct ProfileView: View {
         guard let userId = privyManager.userId else { return }
         
         Task {
-            // Load both backend profile and Supabase profile in parallel
-            async let backendProfileTask: UserProfileResponse? = {
-                do {
-                    return try await backend.fetchProfile()
-                } catch {
-                    print("⚠️ Failed to load backend profile: \(error.localizedDescription)")
-                    return nil
-                }
-            }()
-            
-            async let supabaseProfileTask: Void = {
-                await supabase.fetchOrCreateProfile(
-                    privyUserId: userId,
-                    walletAddress: privyManager.embeddedWalletAddress
-                )
-            }()
-            
-            // Wait for both to complete
-            let backendProfile = await backendProfileTask
-            _ = await supabaseProfileTask
-            
-            await MainActor.run {
-                currentProfile = backendProfile
-                supabaseProfile = supabase.currentProfile
-                
-                // Use username from Supabase profile if available, otherwise backend
-                if let supaUsername = supabaseProfile?.username, !supaUsername.isEmpty {
-                    editingUsername = supaUsername
-                } else if let backendUsername = backendProfile?.user.username, !backendUsername.isEmpty {
-                    editingUsername = backendUsername
-                } else {
-                    editingUsername = ""
-                }
-                
-                // Load profile image from Supabase if available
-                if let imageUrl = supabaseProfile?.profileImageUrl,
-                   let url = URL(string: imageUrl) {
-                    Task {
-                        await loadImageFromURL(url)
+            // Load backend profile only
+            do {
+                let backendProfile = try await backend.fetchProfile()
+                await MainActor.run {
+                    currentProfile = backendProfile
+                    
+                    // Use username from backend profile
+                    if let backendUsername = backendProfile.user.username, !backendUsername.isEmpty {
+                        editingUsername = backendUsername
+                    } else {
+                        editingUsername = ""
                     }
+                    
+                    // Backend doesn't support profile images yet
+                    profileImage = nil
+                    
+                    isLoading = false
                 }
-                
-                isLoading = false
+            } catch {
+                print("⚠️ Failed to load backend profile: \(error.localizedDescription)")
+                await MainActor.run {
+                    isLoading = false
+                }
             }
         }
     }
@@ -174,7 +152,7 @@ struct ProfileView: View {
     // MARK: - Upload Profile Image
     // Profile image upload not supported by backend yet
     private func uploadProfileImage(_ image: UIImage) async {
-        // Disabled - backend doesn't support profile images yet
+        // Backend doesn't support profile images yet
         print("⚠️ Profile image upload not supported by backend yet")
     }
     
@@ -425,10 +403,7 @@ struct ProfileView: View {
     
     // MARK: - Computed Properties
     private var displayUsername: String {
-        // Prefer Supabase username, then backend, then wallet address
-        if let username = supabaseProfile?.username, !username.isEmpty {
-            return username
-        }
+        // Use backend username, then wallet address
         if let username = currentProfile?.user.username, !username.isEmpty {
             return username
         }
@@ -439,9 +414,6 @@ struct ProfileView: View {
     }
     
     private var profileInitial: String {
-        if let username = supabaseProfile?.username, !username.isEmpty {
-            return String(username.prefix(1).uppercased())
-        }
         if let username = currentProfile?.user.username, !username.isEmpty {
             return String(username.prefix(1).uppercased())
         }
@@ -460,27 +432,20 @@ struct ProfileView: View {
         isSavingUsername = true
         
         Task {
-            // Save to both backend and Supabase
+            // Save to backend only
             do {
-                // Update backend
-                _ = try await backend.updateUsername(editingUsername)
-            } catch {
-                print("⚠️ Failed to update username in backend: \(error)")
-            }
-            
-            do {
-                // Update Supabase
-                try await supabase.updateUsername(editingUsername, for: userId)
+                let updatedProfile = try await backend.updateUsername(editingUsername)
                 await MainActor.run {
-                    supabaseProfile?.username = editingUsername
+                    currentProfile = updatedProfile
+                    isEditingUsername = false
+                    isSavingUsername = false
                 }
             } catch {
-                print("⚠️ Failed to update username in Supabase: \(error)")
-            }
-            
-            await MainActor.run {
-                isEditingUsername = false
-                isSavingUsername = false
+                print("⚠️ Failed to update username in backend: \(error)")
+                await MainActor.run {
+                    isEditingUsername = false
+                    isSavingUsername = false
+                }
             }
         }
     }
@@ -488,11 +453,10 @@ struct ProfileView: View {
     // MARK: - Account Info Card
     private var accountInfoCard: some View {
         let backendProfile = currentProfile
-        let supaProfile = supabaseProfile
         
-        // Use Supabase PNL if available (more accurate with all recorded trades), otherwise backend
-        let totalPnl = supaProfile?.totalPnl ?? backendProfile?.balance.realizedPnl ?? 0
-        let balance = backendProfile?.balance.total ?? supaProfile?.balance ?? 0
+        // Use backend PNL and balance
+        let totalPnl = backendProfile?.balance.realizedPnl ?? 0
+        let balance = backendProfile?.balance.available ?? 0  // Use available balance (what user can bet with)
         let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
         
         return VStack(spacing: 20) {
@@ -582,11 +546,11 @@ struct ProfileView: View {
                 )
             }
             
-            // Show trading stats from Supabase
-            let totalSpins = supaProfile?.totalSpins ?? backendProfile?.stats.totalTrades ?? 0
-            let totalVolume = supaProfile?.totalVolume ?? backendProfile?.stats.totalVolume ?? 0
-            let wins = supaProfile?.wins ?? 0
-            let losses = supaProfile?.losses ?? 0
+            // Show trading stats from backend
+            let totalSpins = backendProfile?.stats.totalTrades ?? 0
+            let totalVolume = backendProfile?.stats.totalVolume ?? 0
+            let wins = 0  // Backend doesn't track wins/losses separately yet
+            let losses = 0
             
             if totalSpins > 0 {
                 Divider()
@@ -665,30 +629,7 @@ struct ProfileView: View {
                     }
                     
                     // Biggest Win/Loss - Row 3
-                    if let profile = supaProfile, (profile.biggestWin > 0 || profile.biggestLoss < 0) {
-                        LazyVGrid(columns: [
-                            GridItem(.flexible()),
-                            GridItem(.flexible())
-                        ], spacing: 12) {
-                            if profile.biggestWin > 0 {
-                                StatBox(
-                                    value: "+$\(String(format: "%.2f", profile.biggestWin))",
-                                    label: "Best Trade",
-                                    icon: "arrow.up.right.circle.fill",
-                                    color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                                )
-                            }
-                            
-                            if profile.biggestLoss < 0 {
-                                StatBox(
-                                    value: "-$\(String(format: "%.2f", abs(profile.biggestLoss)))",
-                                    label: "Worst Trade",
-                                    icon: "arrow.down.right.circle.fill",
-                                    color: Color(red: 1.0, green: 0.35, blue: 0.35)
-                                )
-                            }
-                        }
-                    }
+                    // Backend doesn't track biggest win/loss separately yet
                 }
             }
         }

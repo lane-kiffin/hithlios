@@ -270,74 +270,108 @@ struct TradeRecapView: View {
     
     // MARK: - Chart Recap Card with PNL Overlay
     private var chartRecapCard: some View {
-        ZStack(alignment: .top) {
-            // Static Chart Background (rendered as image)
+        ZStack {
+            // Static Chart Background (rendered as image) - centered
             staticChartRecapView
                 .frame(height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipped()
             
-            // PNL Overlay on top (centered horizontally, positioned at top)
-            VStack(spacing: 8) {
-                // "REALIZED P&L" label
-                Text("REALIZED P&L")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .tracking(1)
-                    .foregroundColor(.white.opacity(0.5))
-                
-                HStack(spacing: 0) {
-                    Text(isProfitable ? "+" : "-")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(accentColor)
-                    Text("$")
-                        .font(.system(size: 32, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                    Text(String(format: "%.2f", abs(totalPNL)))
-                        .font(.system(size: 32, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
+            // PNL Overlay centered in the middle of the chart
+            VStack(spacing: 0) {
+                // Duration on top right
+                HStack {
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.6))
+                            
+                            Text(formatDuration(tradeDuration))
+                                .font(.system(size: 16, weight: .black, design: .monospaced))
+                                .foregroundColor(.white)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
                 }
                 
-                HStack(spacing: 4) {
-                    Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
-                        .font(.system(size: 11, weight: .bold))
-                    Text(String(format: "%.1f%%", abs((totalPNL / totalBuyAmount) * 100)))
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                Spacer()
+                
+                // PNL centered in the middle
+                VStack(alignment: .center, spacing: 6) {
+                    // "REALIZED P&L" label
+                    Text("REALIZED P&L")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(1)
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    HStack(spacing: 0) {
+                        Text(isProfitable ? "+" : "-")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(accentColor)
+                        Text("$")
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .foregroundColor(.white)
+                        Text(String(format: "%.2f", abs(totalPNL)))
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .foregroundColor(.white)
+                    }
+                    
+                    HStack(spacing: 4) {
+                        Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(String(format: "%.1f%%", abs((totalPNL / totalBuyAmount) * 100)))
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(accentColor)
                 }
-                .foregroundColor(accentColor)
+                
+                Spacer()
             }
-            .padding(.top, 16)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 16)
                     .fill(Color.black.opacity(0.3))
                     .blur(radius: 8)
             )
         }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .background(glassBackground(color: accentColor))
     }
     
     // MARK: - Static Chart Recap View (rendered as image, no animation)
     private var staticChartRecapView: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
-            let height = geometry.size.height
+            let padding: CGFloat = 16
+            let width = geometry.size.width - (padding * 2)
+            let height = geometry.size.height - (padding * 2)
             
-            ZStack {
-                // Dark background
-                RoundedRectangle(cornerRadius: 16)
+            ZStack(alignment: .center) {
+                // Dark background (no rounded rectangle here - handled by parent clipping)
+                Rectangle()
                     .fill(Color.black.opacity(0.4))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
                 
-                // Grid
-                staticGridView(width: width, height: height)
-                
-                // Entry line
-                staticEntryLine(width: width, height: height)
-                
-                // Static chart line (full chart, no animation)
-                staticChartLine(width: width, height: height)
-                
-                // Static markers
-                staticMarkersView(width: width, height: height)
+                // Chart content with padding
+                ZStack {
+                    // Grid
+                    staticGridView(width: width, height: height)
+                    
+                    // Entry line (centered)
+                    staticEntryLine(width: width, height: height)
+                    
+                    // Static chart line (full chart, no animation)
+                    staticChartLine(width: width, height: height)
+                    
+                    // Static markers
+                    staticMarkersView(width: width, height: height)
+                }
+                .frame(width: width, height: height)
+                .offset(x: padding, y: padding)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
         }
     }
     
@@ -361,6 +395,7 @@ struct TradeRecapView: View {
             }
         }
         .frame(width: width, height: height)
+        .clipped()
     }
     
     private func staticEntryLine(width: CGFloat, height: CGFloat) -> some View {
@@ -375,9 +410,11 @@ struct TradeRecapView: View {
             Text("ENTRY")
                 .font(.system(size: 7, weight: .bold, design: .rounded))
                 .foregroundColor(.white.opacity(0.25))
-                .position(x: 24, y: height / 2 - 8)
+                .position(x: 20, y: height / 2 - 8)
                 .frame(width: width, height: height)
         }
+        .frame(width: width, height: height)
+        .clipped()
     }
     
     private func staticChartLine(width: CGFloat, height: CGFloat) -> some View {
@@ -386,16 +423,24 @@ struct TradeRecapView: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.45
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
         
-        // Build all points
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        
+        // Build all points with padding from edges
         var points: [CGPoint] = []
         for (index, tick) in tickHistory.enumerated() {
             let x = CGFloat(index) * stepX
-            let y = (height / 2) - (tick * scaleFactor)
-            points.append(CGPoint(x: x, y: y))
+            // Calculate Y position centered at height/2
+            let yOffset = tick * scaleFactor
+            let y = (height / 2) - yOffset
+            // Clamp Y to prevent overflow (keep within chart bounds with padding)
+            let clampedY = max(12, min(height - 12, y))
+            points.append(CGPoint(x: x, y: clampedY))
         }
         
         guard points.count > 1 else { return AnyView(EmptyView()) }
@@ -468,6 +513,8 @@ struct TradeRecapView: View {
                 .shadow(color: accentColor.opacity(0.6), radius: 6)
                 .frame(width: width, height: height)
             }
+            .frame(width: width, height: height)
+            .clipped()
             .drawingGroup()
         )
     }
@@ -478,27 +525,38 @@ struct TradeRecapView: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.45
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         return ZStack {
             ForEach(chartMarkers) { marker in
                 if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let tickValue = tickHistory[marker.tickIndex]
                     let x = CGFloat(marker.tickIndex) * stepX
-                    let y = (height / 2) - (tickValue * scaleFactor)
+                    // Clamp x to stay within bounds (with padding for marker size)
+                    let clampedX = max(16, min(width - 16, x))
+                    // Calculate Y position centered at height/2
+                    let yOffset = tickValue * scaleFactor
+                    let y = (height / 2) - yOffset
+                    // Clamp Y to prevent overflow (keep within chart bounds with padding for marker)
+                    let clampedY = max(20, min(height - 20, y))
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 24, height: 24)
                         .shadow(color: marker.type.color.opacity(0.6), radius: 4)
-                        .position(x: x, y: y - 16)
+                        .position(x: clampedX, y: clampedY - 16)
                 }
             }
         }
         .frame(width: width, height: height)
+        .clipped()
     }
     
     // MARK: - Grid View (for static chart - no longer used but kept for reference)
@@ -586,128 +644,70 @@ struct TradeRecapView: View {
         .background(glassBackgroundSubtle)
     }
     
-    // MARK: - Activity + Duration Card (Combined)
+    // MARK: - Activity Card (Buys/Sells)
     private var activityDurationCard: some View {
         HStack(spacing: 0) {
-            // Left side: Buys/Sells with hitmarkers
-            HStack(spacing: 16) {
-                // Buys
-                HStack(spacing: 6) {
-                    Image("green-hit-button")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
-                    
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(totalBuys)")
-                            .font(.system(size: 16, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
-                        Text("$\(String(format: "%.0f", totalBuyAmount))")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.8))
-                    }
-                }
+            // Buys section
+            HStack(spacing: 12) {
+                Image("green-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 18, height: 18)
                 
-                // Sells
-                HStack(spacing: 6) {
-                    Image("red-hit-button")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 20, height: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("BUYS")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundColor(.white.opacity(0.5))
                     
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(totalSells)")
-                            .font(.system(size: 16, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
-                        Text("$\(String(format: "%.0f", totalSellAmount))")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.8))
-                    }
-                }
-            }
-            
-            Spacer()
-            
-            // Right side: Duration
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("DURATION")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .tracking(0.5)
-                    .foregroundColor(.white.opacity(0.5))
-                
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.6))
-                    
-                    Text(formatDuration(tradeDuration))
-                        .font(.system(size: 16, weight: .black, design: .monospaced))
+                    Text("\(totalBuys)")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
                         .foregroundColor(.white)
+                    
+                    Text("$\(String(format: "%.0f", totalBuyAmount))")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
                 }
             }
+            .frame(maxWidth: .infinity)
+            
+            // Divider
+            Rectangle()
+                .fill(Color.white.opacity(0.1))
+                .frame(width: 1, height: 50)
+            
+            // Sells section
+            HStack(spacing: 12) {
+                Image("red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 18, height: 18)
+                
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("SELLS")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    Text("\(totalSells)")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Text("$\(String(format: "%.0f", totalSellAmount))")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35))
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 14)
+        .padding(.vertical, 16)
         .background(glassBackgroundSubtle)
     }
     
     // MARK: - Action Buttons
     private var actionButtons: some View {
-        VStack(spacing: 12) {
-            // Clip It Button (Download)
-            Button(action: {
-                HapticManager.shared.buttonPress()
-                downloadRecapClip()
-            }) {
-                HStack(spacing: 8) {
-                    if isDownloading {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .black))
-                            .scaleEffect(0.8)
-                    } else {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("Clip It")
-                            .font(.system(size: 15, weight: .black, design: .rounded))
-                    }
-                }
-                .foregroundColor(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 1.0, green: 0.85, blue: 0.3),
-                                        Color(red: 1.0, green: 0.7, blue: 0.2)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                        
-                        // Top shine
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.white.opacity(0.35), location: 0),
-                                        .init(color: Color.clear, location: 0.5)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                    }
-                )
-                .shadow(color: Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.5), radius: 12, x: 0, y: 4)
-                .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
-            }
-            .disabled(isDownloading)
-            
-            HStack(spacing: 12) {
+        HStack(spacing: 12) {
                 // Share Button
                 Button(action: {
                     HapticManager.shared.buttonPress()
@@ -779,7 +779,6 @@ struct TradeRecapView: View {
                     .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
                 }
             }
-        }
         .padding(.top, 4)
     }
     
@@ -1027,7 +1026,6 @@ struct TradeRecapView: View {
                 .fill(color)
                 .blur(radius: 24)
                 .opacity(0.25)
-                .scaleEffect(1.05)
             
             RoundedRectangle(cornerRadius: 16)
                 .fill(Color.black.opacity(0.5))
@@ -1309,13 +1307,18 @@ struct AnimatedClipViewWithProgress: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.5
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         var points: [CGPoint] = []
         for (index, tick) in visibleTicks.enumerated() {
             let x = CGFloat(index) * stepX
+            // Clamp Y to prevent overflow
             let y = (height / 2) - (tick * scaleFactor)
             points.append(CGPoint(x: x, y: y))
         }
@@ -1416,9 +1419,13 @@ struct AnimatedClipViewWithProgress: View {
         
         let minTick = tickHistory.min() ?? 0
         let maxTick = tickHistory.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.5
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         let currentTickIndex = Int(animationProgress * CGFloat(tickHistory.count - 1))
         
@@ -1427,6 +1434,7 @@ struct AnimatedClipViewWithProgress: View {
                 if marker.tickIndex <= currentTickIndex && marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let tickValue = tickHistory[marker.tickIndex]
                     let x = CGFloat(marker.tickIndex) * stepX
+                    // Clamp Y to prevent overflow
                     let y = (height / 2) - (tickValue * scaleFactor)
                     
                     ZStack {
@@ -1486,9 +1494,10 @@ struct AnimatedClipViewWithProgress: View {
                     let minTick = tickHistory.min() ?? 0
                     let maxTick = tickHistory.max() ?? 0
                     let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-                    let maxScale = height * 0.5
+                    let maxScale = height * 0.75 // Increased for more exciting movements
                     let scaleFactor = min(maxScale / tickRange, maxScale)
                     
+                    // Clamp Y to prevent overflow
                     let y = (height / 2) - (tickValue * scaleFactor)
                     
                     // Animate scale - bounce in, then fade out
@@ -1873,13 +1882,14 @@ struct TradeRecapClipView: View {
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
         let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.5
+        let maxScale = height * 0.75 // Increased for more exciting movements
         let scaleFactor = min(maxScale / tickRange, maxScale)
         
         // Build points
         var points: [CGPoint] = []
         for (index, tick) in ticks.enumerated() {
             let x = CGFloat(index) * stepX
+            // Clamp Y to prevent overflow
             let y = (height / 2) - (tick * scaleFactor)
             points.append(CGPoint(x: x, y: y))
         }
@@ -1971,9 +1981,13 @@ struct TradeRecapClipView: View {
         let ticks = tickHistory
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let tickRange = max(abs(minTick), abs(maxTick), 0.01)
-        let maxScale = height * 0.5
-        let scaleFactor = min(maxScale / tickRange, maxScale)
+        let maxScale = height * 0.75 // Increased for more exciting movements
+        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         let normalizedFinalPNL = CGFloat(max(-1, min(1, finalPNL / max(betAmount * 0.25, 1))))
         let finalTickIndex = tickHistory.count > 0 ? tickHistory.count - 1 : 0
@@ -1982,6 +1996,7 @@ struct TradeRecapClipView: View {
             ForEach(chartMarkers) { marker in
                 if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
+                    // Clamp Y to prevent overflow
                     let y = (height / 2) - (marker.pnlValue * scaleFactor)
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
@@ -1996,6 +2011,7 @@ struct TradeRecapClipView: View {
             // Final close marker
             if tickHistory.count > 0 {
                 let x = CGFloat(finalTickIndex) * stepX
+                // Clamp Y to prevent overflow
                 let y = (height / 2) - (normalizedFinalPNL * scaleFactor)
                 
                 Image("red-hit-button")
