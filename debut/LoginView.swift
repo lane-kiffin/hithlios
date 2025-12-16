@@ -22,55 +22,55 @@ struct LoginView: View {
 
             VStack(spacing: 0) {
                 Spacer()
-                
-                // Logo centered in the middle of the screen
-                VStack(spacing: 20) {
-                    Image("logo1")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(height: 90)
-                        .scaleEffect(logoScale)
-                    
-                    // Tagline directly under logo
-                    Text("one hit can change\nyour life")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(4)
-                }
-                .opacity(contentOpacity)
-                
+
+                // Logo centered, positioned slightly above center
+                Image("logo1")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: 100)
+                    .scaleEffect(logoScale)
+                    .opacity(contentOpacity)
+
                 Spacer()
-                
-                // Bottom section with buttons only
-                VStack(spacing: 16) {
+
+                // Bottom section with tagline above buttons
+                VStack(spacing: 20) {
+                    // Tagline - small, elegant, just above CTAs
+                    if !showEmailForm {
+                        Text("one hit can change your life")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundColor(.white.opacity(0.9))
+                            .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
+                            .padding(.bottom, 8)
+                    }
+
                     // Auth buttons
                     if !showEmailForm {
                         authMethodSelection
                     } else {
                         authForm
                     }
-                    
+
                     // Terms text
                     if !showEmailForm {
                         VStack(spacing: 2) {
                             Text("By signing up, you agree to our")
-                                .font(.system(size: 13, weight: .regular))
-                                .foregroundColor(.white.opacity(0.6))
+                                .font(.system(size: 12, weight: .regular))
+                                .foregroundColor(.white.opacity(0.5))
                             HStack(spacing: 4) {
                                 Text("Terms of Service")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(.white.opacity(0.85))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.7))
                                 Text("and")
-                                    .font(.system(size: 13, weight: .regular))
-                                    .foregroundColor(.white.opacity(0.6))
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundColor(.white.opacity(0.5))
                                 Text("Privacy Policy.")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(.white.opacity(0.85))
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.7))
                             }
                         }
                         .multilineTextAlignment(.center)
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 50)
@@ -334,27 +334,36 @@ struct LoginView: View {
     }
 }
 
-// MARK: - Login Background
+// MARK: - Login Background with Animated Gradient
 struct LoginBackground: View {
+    @State private var startTime = Date.now
+
     var body: some View {
         GeometryReader { geo in
-            ZStack {
-                Color.black
-                
-                Image("gradient-1972")
+            TimelineView(.animation) { timeline in
+                let elapsedTime = timeline.date.timeIntervalSince(startTime)
+
+                // Extra padding to prevent black corners from showing during warping
+                let extraPadding: CGFloat = 120
+                let width = geo.size.width + extraPadding * 2
+                let height = geo.size.height + extraPadding * 2
+
+                // Image-based approach: uses actual gradient image for accurate colors
+                Image("LoginGradient")
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-                
-                LinearGradient(
-                    colors: [Color.black.opacity(0.2), Color.clear, Color.black.opacity(0.3)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                    .frame(width: width, height: height)
+                    .distortionEffect(
+                        ShaderLibrary.warpDistortion(
+                            .float2(width, height),
+                            .float(Float(elapsedTime))
+                        ),
+                        maxSampleOffset: CGSize(width: 100, height: 100)
+                    )
+                    .offset(x: -extraPadding, y: -extraPadding)
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.all)
     }
 }
 
