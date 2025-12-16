@@ -23,7 +23,7 @@ struct SlotMachine: View {
                 
             ModernSlotContainer(
                     title: "LEVERAGE",
-                    value: gameState.currentTrade?.displayLeverage,  // Shows 10x real leverage
+                    value: gameState.currentTrade?.displayLeverage,  // Shows actual leverage from backend
                     isLocked: (gameState.spinProgress == .leverageLocked || 
                              gameState.spinProgress == .directionLocked || 
                              gameState.spinProgress == .complete) && !gameState.isRevealing,
@@ -72,13 +72,13 @@ struct ModernSlotContainer: View {
     @State private var spinOffset: CGFloat = 0
     @State private var currentSpinIndex: Int = 0
     
-    // Spinning symbols for each slot type (leverage shows 10x real values: 100x-500x)
+    // Spinning symbols for each slot type (leverage shows actual values from backend: 10x-50x)
     private var spinSymbols: [String] {
         switch title {
         case "ASSET":
             return ["FART", "BONK", "WIF", "???", "FART", "BONK", "WIF", "???"]
         case "LEVERAGE":
-            return ["100x", "200x", "300x", "400x", "500x", "???"]
+            return ["10x", "15x", "20x", "25x", "30x", "40x", "50x", "???"]
         case "SIDE":
             return ["LONG", "SHORT", "???", "LONG", "SHORT", "???"]
         default:

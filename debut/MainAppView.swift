@@ -64,8 +64,7 @@ struct SlotMachineView: View {
     @State private var showWithdraw = false
     @State private var showLeaderboard = false
     @State private var showHistory = false
-    @State private var lastSyncedBalance: Double? = nil
-    
+
     // Chart overlay animation states
     @State private var chartOverlayText: String? = nil
     @State private var chartOverlayType: ChartOverlayType = .buy
@@ -209,18 +208,10 @@ struct SlotMachineView: View {
             priceFeed.disconnect()
             NotificationCenter.default.removeObserver(self, name: Notification.Name("positionClosed"), object: nil)
         }
-        // Sync balance when backend account NAV changes (only during active trades)
-        // Don't use accountNav for initial balance - use explicit balance fetch instead
-        .onChange(of: BackendAPIManager.shared.accountNav) { oldValue, newBalance in
-            // Only update from accountNav if we have an active trade
-            // Otherwise, use explicit balance fetch to avoid incorrect values
-            guard newBalance > 0, gameState.hasActiveTrade else { return }
-            // Avoid multiple updates in the same frame / duplicated values
-            if lastSyncedBalance != newBalance {
-                lastSyncedBalance = newBalance
-                gameState.balance = newBalance
-            }
-        }
+        // REMOVED: accountNav onChange handler
+        // accountNav is calculated as principal + PnL, which is incorrect for available balance
+        // Balance should always come from backend's balance.available via updateBalanceFromBackend()
+        // which runs every 10 seconds during active trades
     }
     
     // MARK: - Spinning View (during spin/lock phase)
@@ -290,7 +281,7 @@ struct SlotMachineView: View {
             } else {
                 // Keep chart visible during closing (before reveal starts)
                 // COMBINED PNL + CHART (single container) - shows UNREALIZED PNL only
-                // Display PNL is 10x real (matches 10x leverage display)
+                // Display PNL matches real leverage from backend
                 // Chart stays live during closing until backend confirms
                 SimpleChartView(
                     pnl: gameState.displayPNL,  // Always live PNL (keeps updating during closing)
@@ -619,8 +610,8 @@ struct SlotMachineView: View {
         
         TradeRecapView(
             trade: trade,
-            finalPNL: gameState.displayFinalPNL,  // 10x for display
-            realizedPNL: gameState.displayRealizedPNL,  // 10x for display
+            finalPNL: gameState.displayFinalPNL,
+            realizedPNL: gameState.displayRealizedPNL,
             entryPrice: gameState.entryPrice,
             closePrice: gameState.closePrice,
             closeTime: gameState.closeTime,
@@ -658,14 +649,13 @@ struct SlotMachineView: View {
     private func shareTradeResult(trade: SlotGameState.MysteryTrade) {
         Task { @MainActor in
             // Compose the share card image
-            // Profile not available from backend yet - pass nil
-            let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL  // 10x for display
+            let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL
             
             let image = await ShareCardRenderer.generateShareImage(
                 trade: trade,
                 totalPNL: totalPNL,
-                finalPNL: gameState.displayFinalPNL,  // 10x for display
-                realizedPNL: gameState.displayRealizedPNL,  // 10x for display
+                finalPNL: gameState.displayFinalPNL,
+                realizedPNL: gameState.displayRealizedPNL,
                 entryPrice: gameState.entryPrice,
                 closePrice: gameState.closePrice,
                 closeTime: gameState.closeTime,
@@ -1189,22 +1179,18 @@ class SlotGameState: ObservableObject {
     @Published var subPositions: [SubPosition] = [] // Track each entry separately
     @Published var realizedPNL: Double = 0.0 // Profit/loss already cashed out via sells
     
-    // Display PNL
-    // PnL is now calculated with DISPLAYED leverage (matches what user sees)
-    // PNL calculated with displayed leverage (real leverage * 10)
-    // Backend mode: Calculated with displayed leverage (200x = 20x * 10) - no multiplier needed
-    // Both modes: PnL already matches displayed leverage, so return as-is
+    // Display PNL - matches real leverage from backend
     var displayPNL: Double {
-        currentPNL  // Already calculated with displayed leverage
+        currentPNL
     }
     var displayFinalPNL: Double {
-        finalPNL  // Already calculated with displayed leverage
+        finalPNL
     }
     var displayRealizedPNL: Double {
-        realizedPNL  // Already calculated with displayed leverage
+        realizedPNL
     }
     var displayPNLPercent: Double {
-        currentPNLPercent  // Already calculated with displayed leverage
+        currentPNLPercent
     }
     @Published var realizedPrincipal: Double = 0.0 // Principal already cashed out via sells
     @Published var totalBuys: Int = 1 // Number of buys (initial + doubles)
@@ -1264,10 +1250,9 @@ class SlotGameState: ObservableObject {
         let direction: String
         var backendPositionId: String? // Store backend position ID
         
-        // Display leverage (multiply by 10 for display: 20x → 200x)
+        // Display leverage - shows actual leverage from backend
         var displayLeverage: String {
-            let realLev = Int(leverage.replacingOccurrences(of: "x", with: "")) ?? 10
-            return "\(realLev * 10)x"
+            leverage
         }
     }
     
@@ -1356,7 +1341,11 @@ class SlotGameState: ObservableObject {
                 // Update with real backend data
                 // Market comes as "ETH-PERP" or "ETH", extract just "ETH"
                 let asset = trade.market.replacingOccurrences(of: "-PERP", with: "")
-                self.entryPrice = trade.price
+                
+                // Use entry price from position response if available (more accurate), otherwise use trade.price
+                let entryPrice = response.position?.entryPrice ?? trade.price
+                self.entryPrice = entryPrice
+                
                 // Use positionId if available, otherwise use asset name
                 self.backendPositionId = response.position?.positionId ?? asset
                 
@@ -1372,15 +1361,39 @@ class SlotGameState: ObservableObject {
                 self.currentTrade = mysteryTrade
                 
                 // Create first sub-position with backend data
+                // ALWAYS use backend collateral - calculate from notional/leverage if not provided
+                // This ensures PnL calculation uses the exact collateral amount from backend
+                let backendCollateral: Double
+                if let positionCollateral = response.position?.collateral {
+                    backendCollateral = positionCollateral
+                } else if let notional = response.position?.notional {
+                    // Calculate collateral from notional and leverage
+                    backendCollateral = notional / trade.userLeverage
+                } else {
+                    // Fallback to betAmount only if backend provides no position data
+                    backendCollateral = self.betAmount
+                    print("⚠️ No backend collateral/notional found, using betAmount as fallback")
+                }
+                
+                // Debug: Log collateral values
+                print("💰 Trade initialized:")
+                print("   Bet Amount: $\(String(format: "%.2f", self.betAmount))")
+                print("   Backend Collateral: \(response.position?.collateral != nil ? "$\(String(format: "%.2f", response.position!.collateral!))" : "nil")")
+                print("   Backend Notional: \(response.position?.notional != nil ? "$\(String(format: "%.2f", response.position!.notional!))" : "nil")")
+                print("   Calculated Collateral: $\(String(format: "%.2f", backendCollateral))")
+                print("   Entry Price: $\(String(format: "%.2f", entryPrice))")
+                print("   Leverage: \(leverageInt)x")
+                print("   Direction: \(trade.direction)")
+                
                 let firstPosition = SubPosition(
-                    principal: self.betAmount,
-                    entryPrice: trade.price,
+                    principal: backendCollateral,
+                    entryPrice: entryPrice,
                     timestamp: Date(),
                     coin: asset,
                     sizeMultiplier: 1.0
                 )
                 self.subPositions = [firstPosition]
-                self.currentPrincipal = self.betAmount
+                self.currentPrincipal = backendCollateral
                 self.totalBuyAmount = self.betAmount
                 
                 // Add initial buy marker
@@ -1487,10 +1500,10 @@ class SlotGameState: ObservableObject {
         backendPNLTask?.cancel()
         balanceUpdateTask?.cancel()
         
-        // Backend sync task - only syncs every 15 seconds to verify position state
-        // PnL is calculated client-side using WebSocket prices for real-time updates
+        // Backend sync task - syncs every 1 second to get accurate PNL from backend
+        // Backend PNL is the ONLY source of truth - no client-side calculation
         backendPNLTask = Task {
-            var retryDelay: TimeInterval = 15.0  // Sync every 15 seconds (was 1 second!)
+            var retryDelay: TimeInterval = 1.0  // Sync every 1 second for smooth PNL updates
             while hasActiveTrade && !isClosing {
                 try? await Task.sleep(for: .seconds(retryDelay))
                 await MainActor.run {
@@ -1505,17 +1518,17 @@ class SlotGameState: ObservableObject {
                             self.backendCircuitBreakerOpen = false
                             self.backendCircuitBreakerOpenTime = nil
                             self.consecutiveBackendErrors = 0
-                            retryDelay = 15.0
+                            retryDelay = 1.0
                         }
                     }
                     
                     Task {
                         let success = await self.syncPositionFromBackend(trade: trade)
                         if success {
-                            retryDelay = 15.0
+                            retryDelay = 1.0  // Reset to 1 second on success
                         } else {
-                            // Exponential backoff: 15s, 30s, 60s, max 60s
-                            retryDelay = min(retryDelay * 2, 60.0)
+                            // Exponential backoff: 1s, 2s, 4s, max 5s
+                            retryDelay = min(retryDelay * 2, 5.0)
                         }
                     }
                 }
@@ -1555,24 +1568,22 @@ class SlotGameState: ObservableObject {
         }
         
         // Real-time PNL calculation using WebSocket prices (every 200ms for smooth UI)
-        // This is the main update loop - calculates PnL locally, no API calls
+        // Price update loop - only tracks price and updates UI, no PNL calculation
+        // PNL comes exclusively from backend sync (every 1 second)
         pnlUpdateTask = Task {
             while hasActiveTrade && !isClosing {
-                try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second
+                try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second for smooth UI
                 await MainActor.run {
                     guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { return }
                     
                     // Get LIVE price from WebSocket (backend or Binance)
                     let currentPrice = self.getLivePrice(for: trade.asset)
                     
-                    // Calculate PNL client-side using WebSocket price
-                    self.calculatePNLFromPrice(currentPrice: currentPrice, trade: trade)
-                    
                     // Log price every 2 seconds for debugging
                     if Date().timeIntervalSince(self.lastPriceLogTime) >= 2.0 {
                         self.lastPriceLogTime = Date()
                         let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
-                        print("📊 \(trade.asset): \(Int(realLeverage))x | Price $\(String(format: "%.4f", currentPrice)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [WebSocket]")
+                        print("📊 \(trade.asset): \(Int(realLeverage))x | Price $\(String(format: "%.4f", currentPrice)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [Backend]")
                     }
                     
                     // Track price history for live activity widget (keep last 50 points)
@@ -1581,7 +1592,7 @@ class SlotGameState: ObservableObject {
                         self.priceHistory.removeFirst()
                     }
                     
-                    // Update Live Activity
+                    // Update Live Activity (uses currentPNL from backend sync)
                     self.updateLiveActivity(
                         currentPrice: currentPrice,
                         elapsedTime: Date().timeIntervalSince(trade.timestamp)
@@ -1597,48 +1608,113 @@ class SlotGameState: ObservableObject {
     }
     
     // MARK: - Calculate PNL from WebSocket Price
+    // DEPRECATED: No longer used - PNL comes exclusively from backend
+    // Keeping function for reference but it's not called anywhere
     @MainActor
     private func calculatePNLFromPrice(currentPrice: Double, trade: MysteryTrade) {
         guard !subPositions.isEmpty, currentPrice > 0 else { return }
         
-        // Use DISPLAYED leverage for calculation (matches what user sees)
-        // Displayed leverage (200x = 20x * 10)
+        // Use leverage from backend
         let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 20.0
-        let displayLeverage = realLeverage * 10
         
-        // Calculate total unrealized PNL from all sub-positions using DISPLAYED leverage
-        var totalUnrealizedPNL: Double = 0.0
-        
-        for position in subPositions {
-            guard position.entryPrice > 0 else { continue }
-            let priceChange = (currentPrice - position.entryPrice) / position.entryPrice
-            let positionPNL: Double
-            
-            if trade.direction == "LONG" {
-                positionPNL = priceChange * displayLeverage * position.principal
+        // CRITICAL: Use currentPrincipal directly (synced from backend) - this is the collateral
+        // NEVER use notional - if currentPrincipal seems wrong (too high), something is broken
+        // Collateral should be small (typically $10-$100), notional is huge (thousands)
+        let effectivePrincipal: Double
+        if self.currentPrincipal > 0 && self.currentPrincipal < 10000 {
+            // currentPrincipal looks reasonable (collateral range)
+            effectivePrincipal = self.currentPrincipal
+        } else if self.currentPrincipal >= 10000 {
+            // currentPrincipal is suspiciously high - likely notional, not collateral
+            print("🚨 CRITICAL ERROR: currentPrincipal ($\(String(format: "%.2f", self.currentPrincipal))) looks like notional, not collateral!")
+            print("   This will cause massive PnL errors. Using fallback calculation.")
+            // Try to calculate from subPositions, but validate it's reasonable
+            let calculatedPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
+            if calculatedPrincipal > 0 && calculatedPrincipal < 10000 {
+                effectivePrincipal = calculatedPrincipal
+                print("   Using calculatedPrincipal from subPositions: $\(String(format: "%.2f", calculatedPrincipal))")
             } else {
-                // SHORT: profit when price goes down
-                positionPNL = -priceChange * displayLeverage * position.principal
+                // Last resort: estimate from betAmount (should be close to collateral)
+                effectivePrincipal = self.betAmount
+                print("   Using betAmount as last resort: $\(String(format: "%.2f", self.betAmount))")
             }
-            
-            totalUnrealizedPNL += positionPNL * position.sizeMultiplier
-        }
-        
-        // Store PNL (already calculated with displayed leverage, so no need to multiply)
-        // In backend mode, this is already 10x what real PNL would be
-        self.currentPNL = totalUnrealizedPNL
-        
-        // Calculate PNL percentage based on total principal
-        let totalPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
-        if totalPrincipal > 0 {
-            self.currentPNLPercent = (totalUnrealizedPNL / totalPrincipal) * 100.0
         } else {
-            self.currentPNLPercent = 0.0
+            // currentPrincipal is 0 or negative - calculate from subPositions
+            let calculatedPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
+            if calculatedPrincipal > 0 && calculatedPrincipal < 10000 {
+                effectivePrincipal = calculatedPrincipal
+            } else {
+                effectivePrincipal = self.betAmount
+                print("⚠️ currentPrincipal is 0, using betAmount: $\(String(format: "%.2f", self.betAmount))")
+            }
         }
+        
+        guard effectivePrincipal > 0 && effectivePrincipal < 10000 else {
+            print("🚨 CRITICAL: effectivePrincipal ($\(String(format: "%.2f", effectivePrincipal))) is invalid!")
+            print("   currentPrincipal: $\(String(format: "%.2f", self.currentPrincipal))")
+            print("   betAmount: $\(String(format: "%.2f", self.betAmount))")
+            print("   subPositions count: \(subPositions.count)")
+            if !subPositions.isEmpty {
+                print("   subPositions[0].principal: $\(String(format: "%.2f", subPositions[0].principal))")
+            }
+            return
+        }
+        
+        // Calculate totalPrincipal from subPositions for weighted entry price calculation
+        let totalPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
+        guard totalPrincipal > 0 else {
+            print("⚠️ calculatePNLFromPrice: totalPrincipal is 0 or negative")
+            return
+        }
+        
+        let weightedEntryPrice = subPositions.reduce(0.0) { sum, pos in
+            sum + (pos.entryPrice * pos.principal * pos.sizeMultiplier)
+        } / totalPrincipal
+        
+        // Calculate PNL using weighted average entry price and real leverage
+        // Formula matches backend: PnL = priceChange * leverage * collateral
+        // Backend uses: pnl = (pnlPercent / 100) * effectiveBet
+        // Where pnlPercent = priceChange * leverage * 100 (for LONG) or -priceChange * leverage * 100 (for SHORT)
+        // So: PnL = priceChange * leverage * collateral
+        let priceChange = (currentPrice - weightedEntryPrice) / weightedEntryPrice
+        let totalPNL: Double
+        
+        if trade.direction == "LONG" {
+            // LONG: profit when price goes up
+            totalPNL = priceChange * realLeverage * effectivePrincipal
+        } else {
+            // SHORT: profit when price goes down (priceChange is negative)
+            totalPNL = -priceChange * realLeverage * effectivePrincipal
+        }
+        
+        // Debug: Log calculation details periodically (every 2 seconds)
+        let now = Date()
+        if now.timeIntervalSince(lastPnLCalculationLog) >= 2.0 {
+            lastPnLCalculationLog = now
+            print("📊 PnL Calculation:")
+            print("   Entry: $\(String(format: "%.2f", weightedEntryPrice))")
+            print("   Current: $\(String(format: "%.2f", currentPrice))")
+            print("   Price Change: \(String(format: "%.4f%%", priceChange * 100))")
+            print("   Leverage: \(Int(realLeverage))x")
+            print("   totalPrincipal (from subPositions): $\(String(format: "%.2f", totalPrincipal))")
+            print("   currentPrincipal: $\(String(format: "%.2f", self.currentPrincipal))")
+            print("   effectivePrincipal (used): $\(String(format: "%.2f", effectivePrincipal))")
+            print("   Direction: \(trade.direction)")
+            print("   Calculated PnL: $\(String(format: "%.2f", totalPNL))")
+            print("   PnL %: \(String(format: "%.2f%%", (totalPNL / effectivePrincipal) * 100))")
+        }
+        
+        // Store PNL (calculated with real leverage, matching backend)
+        self.currentPNL = totalPNL
+        
+        // Calculate PNL percentage based on effective principal
+        self.currentPNLPercent = (totalPNL / effectivePrincipal) * 100.0
     }
     
-    // MARK: - Sync Position from Backend (light sync - just verifies position exists)
-    // PnL is calculated client-side using WebSocket prices, this just checks position state
+    private var lastPnLCalculationLog: Date = Date.distantPast
+    
+    // MARK: - Sync Position from Backend
+    // Gets PNL directly from backend - no client-side calculation
     @MainActor
     private func syncPositionFromBackend(trade: MysteryTrade) async -> Bool {
         guard !isClosing, hasActiveTrade, currentTrade != nil else {
@@ -1665,13 +1741,74 @@ class SlotGameState: ObservableObject {
             })
             
             if let position = matchingPosition {
-                // Only sync principal/collateral from backend (for accuracy)
-                // PnL is calculated client-side from WebSocket prices
-                let principal = position.collateral ?? (position.notional ?? 0) / position.leverage
-                self.currentPrincipal = principal
-                self.lastBackendPNLUpdate = Date()
+                // CRITICAL: Use backend's unrealizedPnl as the source of truth for live PNL
+                // This ensures consistency with history and trade recap
+                self.currentPNL = position.unrealizedPnl
                 
-                print("🔄 Backend sync: Position exists | Collateral: $\(String(format: "%.2f", principal))")
+                // Calculate PNL percentage if we have collateral
+                if let collateral = position.collateral, collateral > 0 {
+                    self.currentPNLPercent = (position.unrealizedPnl / collateral) * 100.0
+                } else if let notional = position.notional, position.leverage > 0 {
+                    let calculatedCollateral = notional / position.leverage
+                    if calculatedCollateral > 0 {
+                        self.currentPNLPercent = (position.unrealizedPnl / calculatedCollateral) * 100.0
+                    }
+                }
+                
+                // Sync principal/collateral from backend (for fallback calculations)
+                // CRITICAL: Always prefer collateral, never use notional directly
+                let principal: Double
+                if let collateral = position.collateral {
+                    principal = collateral
+                } else if let notional = position.notional, position.leverage > 0 {
+                    // Calculate collateral from notional/leverage
+                    principal = notional / position.leverage
+                    print("⚠️ Backend didn't provide collateral, calculated from notional: $\(String(format: "%.2f", principal))")
+                } else {
+                    // Fallback: keep current value if backend doesn't provide data
+                    principal = self.currentPrincipal
+                    print("⚠️ Backend position has no collateral/notional, keeping currentPrincipal: $\(String(format: "%.2f", principal))")
+                }
+                
+                // CRITICAL VALIDATION: Principal should be collateral (small, <$1000), not notional (thousands)
+                if principal >= 1000 {
+                    print("🚨 CRITICAL ERROR: Calculated principal ($\(String(format: "%.2f", principal))) looks like notional, not collateral!")
+                    print("   Position notional: \(position.notional != nil ? "$\(String(format: "%.2f", position.notional!))" : "nil")")
+                    print("   Position leverage: \(position.leverage)x")
+                    if let notional = position.notional, position.leverage > 0 {
+                        let correctCollateral = notional / position.leverage
+                        print("   Correct collateral should be: $\(String(format: "%.2f", correctCollateral))")
+                        // Use the correctly calculated collateral
+                        self.currentPrincipal = correctCollateral
+                        print("   ✅ Fixed: Set currentPrincipal to correct collateral: $\(String(format: "%.2f", correctCollateral))")
+                    } else {
+                        // Don't update currentPrincipal if we can't calculate it correctly
+                        print("   ⚠️ Cannot calculate correct collateral, keeping existing currentPrincipal: $\(String(format: "%.2f", self.currentPrincipal))")
+                    }
+                } else {
+                    self.currentPrincipal = principal
+                }
+                
+                // Update subPositions with correct principal and entry price from backend
+                // This ensures fallback PnL calculation uses accurate values
+                if !self.subPositions.isEmpty {
+                    let backendEntryPrice = position.entryPrice
+                    var updatedSubPositions = self.subPositions
+                    // Update the first (main) position with backend values
+                    if updatedSubPositions.count > 0 {
+                        updatedSubPositions[0] = SubPosition(
+                            principal: principal,
+                            entryPrice: backendEntryPrice,
+                            timestamp: updatedSubPositions[0].timestamp,
+                            coin: updatedSubPositions[0].coin,
+                            sizeMultiplier: updatedSubPositions[0].sizeMultiplier
+                        )
+                        self.subPositions = updatedSubPositions
+                    }
+                }
+                
+                self.lastBackendPNLUpdate = Date()
+                print("🔄 Backend sync: Position exists | PNL: $\(String(format: "%.2f", position.unrealizedPnl)) | Collateral: $\(String(format: "%.2f", principal)) | Entry: $\(String(format: "%.2f", position.entryPrice))")
             } else {
                 // Position not found - might have been closed (stop loss, liquidation)
                 print("⚠️ Position not found in backend - may have been closed externally")
@@ -1741,8 +1878,8 @@ class SlotGameState: ObservableObject {
         let tickHist = finalTickHistory.map { Double($0) }
         
         LiveActivityManager.shared.updateLiveActivity(
-            pnl: displayPNL,  // Already calculated with displayed leverage (matches leverage display)
-            pnlPercent: displayPNLPercent,  // Already calculated with displayed leverage
+            pnl: displayPNL,
+            pnlPercent: displayPNLPercent,
             currentPrice: currentPrice,
             entryPrice: entryPrice,
             elapsedTime: elapsedTime,
@@ -1779,17 +1916,24 @@ class SlotGameState: ObservableObject {
                 if response.success {
                     if let closedPosition = response.closedPosition {
                         self.closePrice = closedPosition.closePrice ?? self.getLivePrice(for: trade.asset)
-                        // Always use client-calculated PNL (already with displayed leverage)
-                        // Backend returns real PNL (20x), but we display 10x (200x), so use our calculation
-                        self.finalPNL = self.currentPNL
-                        print("✅ Backend position closed: \(posId) @ $\(closedPosition.closePrice ?? 0) | Display PNL: $\(self.finalPNL)")
+                        // Use backend PnL instead of client-calculated
+                        if let backendPnL = closedPosition.realizedPnl {
+                            self.finalPNL = backendPnL
+                            print("✅ Backend position closed: \(posId) @ $\(closedPosition.closePrice ?? 0) | Backend PNL: $\(backendPnL)")
+                        } else {
+                            // Fallback to client-calculated if backend doesn't provide PnL
+                            self.finalPNL = self.currentPNL
+                            print("⚠️ Backend didn't provide PnL, using client-calculated: $\(self.currentPNL)")
+                        }
                     } else if let data = response.data {
                         self.closePrice = data.price
+                        // Fallback to client-calculated if no closedPosition
                         self.finalPNL = self.currentPNL
-                        print("✅ Backend position closed: \(posId) @ $\(data.price)")
+                        print("✅ Backend position closed: \(posId) @ $\(data.price) | Using client PNL: $\(self.currentPNL)")
                     } else {
                         self.closePrice = self.getLivePrice(for: trade.asset)
                         self.finalPNL = self.currentPNL
+                        print("⚠️ No close data from backend, using client PNL: $\(self.currentPNL)")
                     }
                 } else {
                     print("⚠️ Backend close returned: \(response.error ?? response.message ?? "Unknown error")")
@@ -1822,7 +1966,8 @@ class SlotGameState: ObservableObject {
             self.pnlUpdateTask?.cancel()
             self.backendPNLTask?.cancel()
             self.balanceUpdateTask?.cancel()
-            self.finalPNL = self.currentPNL  // Lock at current live PNL from backend
+            // finalPNL was already set from backend response above (or fallback to currentPNL)
+            // Don't overwrite it here - backend PNL is the source of truth
             self.closeTime = Date()
             
             // NOW transition to recap with staggered reveal
@@ -1867,6 +2012,14 @@ class SlotGameState: ObservableObject {
         balanceUpdateTask?.cancel()
         // End any active Live Activity
         LiveActivityManager.shared.endLiveActivity()
+        
+        // Refresh balance from backend when returning to idle view
+        Task { @MainActor in
+            if let balanceResponse = try? await self.backend.fetchBalance() {
+                self.balance = balanceResponse.balance.available
+                print("💰 Balance refreshed for new spin: $\(String(format: "%.2f", balanceResponse.balance.available))")
+            }
+        }
         
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
             currentTrade = nil
@@ -1926,31 +2079,34 @@ class SlotGameState: ObservableObject {
                     }
                     
                     // The backend returns the updated position with weighted average entry price
-                    // We need to update our sub-positions to reflect the new average
-                    // For simplicity, we'll add a new sub-position entry, but the backend
-                    // has already calculated the weighted average entry price
+                    // We need to replace all sub-positions with a single one using the weighted average
+                    // This ensures PNL calculation matches backend exactly
                     
-                    // Get the new weighted average entry price from backend
+                    // Get the new weighted average entry price and total collateral from backend
                     let newEntryPrice = updatedPosition.entryPrice
+                    let totalCollateral = updatedPosition.collateral ?? (updatedPosition.notional ?? 0) / updatedPosition.leverage
                     
                     // Calculate how much principal was added (should be betAmount)
                     let principalAdded = self.betAmount
                     
-                    // Add new sub-position at the weighted average entry price
-                    // Note: Backend has already merged positions, so we're tracking for display
-                    let newPosition = SubPosition(
-                        principal: principalAdded,
+                    // Replace all sub-positions with a single position using weighted average entry price
+                    // This matches how backend calculates PNL (single position with weighted avg entry)
+                    let consolidatedPosition = SubPosition(
+                        principal: totalCollateral,
                         entryPrice: newEntryPrice,
                         timestamp: Date(),
                         coin: asset,
                         sizeMultiplier: 1.0
                     )
-                    self.subPositions.append(newPosition)
+                    self.subPositions = [consolidatedPosition]
                     
                     // Update totals
-                    self.currentPrincipal += principalAdded
+                    self.currentPrincipal = totalCollateral
                     self.totalBuys += 1
                     self.totalBuyAmount += principalAdded
+                    
+                    // Update entry price for display
+                    self.entryPrice = newEntryPrice
                     
                     // Add chart marker
                     let normalizedPNL = CGFloat(max(-1, min(1, self.currentPNL / max(self.currentPrincipal * 0.25, 1))))

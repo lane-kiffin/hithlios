@@ -14,6 +14,9 @@ struct ProfileView: View {
     @State private var profileImage: UIImage?
     @State private var isLoading = true
     @State private var currentProfile: UserProfileResponse?
+    @State private var balanceInfo: BalanceInfo?
+    @State private var wins: Int = 0
+    @State private var losses: Int = 0
     
     var body: some View {
         ZStack {
@@ -93,11 +96,31 @@ struct ProfileView: View {
         guard let userId = privyManager.userId else { return }
         
         Task {
-            // Load backend profile only
+            // Load backend profile, balance, and trade history
             do {
-                let backendProfile = try await backend.fetchProfile()
+                async let profileTask = backend.fetchProfile()
+                async let balanceTask = backend.fetchBalance()
+                async let historyTask = backend.fetchHistory(limit: 1000, offset: 0) // Fetch all trades to calculate wins/losses
+                
+                let (backendProfile, balanceResponse, historyResponse) = try await (profileTask, balanceTask, historyTask)
+                
+                // Calculate wins and losses from trade history
+                var winCount = 0
+                var lossCount = 0
+                
+                for trade in historyResponse.trades {
+                    if trade.realizedPnl > 0 {
+                        winCount += 1
+                    } else if trade.realizedPnl < 0 {
+                        lossCount += 1
+                    }
+                }
+                
                 await MainActor.run {
                     currentProfile = backendProfile
+                    balanceInfo = balanceResponse.balance
+                    wins = winCount
+                    losses = lossCount
                     
                     // Use username from backend profile
                     if let backendUsername = backendProfile.user.username, !backendUsername.isEmpty {
@@ -112,7 +135,7 @@ struct ProfileView: View {
                     isLoading = false
                 }
             } catch {
-                print("⚠️ Failed to load backend profile: \(error.localizedDescription)")
+                print("⚠️ Failed to load profile data: \(error.localizedDescription)")
                 await MainActor.run {
                     isLoading = false
                 }
@@ -549,8 +572,9 @@ struct ProfileView: View {
             // Show trading stats from backend
             let totalSpins = backendProfile?.stats.totalTrades ?? 0
             let totalVolume = backendProfile?.stats.totalVolume ?? 0
-            let wins = 0  // Backend doesn't track wins/losses separately yet
-            let losses = 0
+            let calculatedWins = wins
+            let calculatedLosses = losses
+            let biggestWin = balanceInfo?.biggestWin ?? 0
             
             if totalSpins > 0 {
                 Divider()
@@ -592,14 +616,14 @@ struct ProfileView: View {
                         )
                         
                         StatBox(
-                            value: "\(wins)",
+                            value: "\(calculatedWins)",
                             label: "Wins",
                             icon: "checkmark.circle.fill",
                             color: Color(red: 0.2, green: 0.95, blue: 0.5)
                         )
                         
                         StatBox(
-                            value: "\(losses)",
+                            value: "\(calculatedLosses)",
                             label: "Losses",
                             icon: "xmark.circle.fill",
                             color: Color(red: 1.0, green: 0.35, blue: 0.35)
@@ -607,7 +631,7 @@ struct ProfileView: View {
                     }
                     
                     // Win Rate and Volume - Row 2
-                    let winRate = totalSpins > 0 ? (Double(wins) / Double(totalSpins)) * 100 : 0
+                    let winRate = totalSpins > 0 ? (Double(calculatedWins) / Double(totalSpins)) * 100 : 0
                     
                     LazyVGrid(columns: [
                         GridItem(.flexible()),
@@ -628,8 +652,19 @@ struct ProfileView: View {
                         )
                     }
                     
-                    // Biggest Win/Loss - Row 3
-                    // Backend doesn't track biggest win/loss separately yet
+                    // Biggest Win - Row 3
+                    if biggestWin > 0 {
+                        LazyVGrid(columns: [
+                            GridItem(.flexible())
+                        ], spacing: 12) {
+                            StatBox(
+                                value: "$\(String(format: "%.2f", biggestWin))",
+                                label: "Biggest Win",
+                                icon: "trophy.fill",
+                                color: Color(red: 0.2, green: 0.95, blue: 0.5)
+                            )
+                        }
+                    }
                 }
             }
         }

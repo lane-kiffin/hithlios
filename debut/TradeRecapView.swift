@@ -105,6 +105,7 @@ struct TradeRecapView: View {
     // Download state
     @State private var isDownloading = false
     @State private var showDownloadSuccess = false
+    @State private var showComingSoon = false
     @State private var profileImage: UIImage? = nil
     
     // Total PNL = final unrealized + all realized from sells
@@ -154,10 +155,7 @@ struct TradeRecapView: View {
                 // Chart Recap with PNL Overlay
                 if showPNL {
                     chartRecapCard
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.8).combined(with: .opacity),
-                            removal: .opacity
-                        ))
+                        .transition(.opacity)
                 }
                 
                 // Entry / Close Prices
@@ -226,6 +224,50 @@ struct TradeRecapView: View {
                 )
                 .transition(.scale.combined(with: .opacity))
             }
+            
+            // Coming Soon overlay
+            if showComingSoon {
+                VStack(spacing: 16) {
+                    Image(systemName: "video.badge.waveform.fill")
+                        .font(.system(size: 48))
+                        .foregroundColor(Color(red: 0.6, green: 0.4, blue: 1.0))
+                    
+                    Text("Coming Soon")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Text("Clip generation is on the way!")
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+                .padding(.horizontal, 40)
+                .padding(.vertical, 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 24)
+                        .fill(Color.black.opacity(0.9))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24)
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.6),
+                                            Color(red: 0.4, green: 0.2, blue: 0.8).opacity(0.3)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 2
+                                )
+                        )
+                )
+                .shadow(color: Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.3), radius: 20, x: 0, y: 10)
+                .transition(.scale.combined(with: .opacity))
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                        showComingSoon = false
+                    }
+                }
+            }
         }
         .padding(.horizontal, 16)
         .onAppear {
@@ -271,9 +313,9 @@ struct TradeRecapView: View {
     // MARK: - Chart Recap Card with PNL Overlay
     private var chartRecapCard: some View {
         ZStack {
-            // Static Chart Background (rendered as image) - centered
+            // Static Chart Background - match live chart proportions
             staticChartRecapView
-                .frame(height: 200)
+                .frame(height: 220)
                 .clipped()
             
             // PNL Overlay centered in the middle of the chart
@@ -312,10 +354,10 @@ struct TradeRecapView: View {
                             .foregroundColor(accentColor)
                         Text("$")
                             .font(.system(size: 32, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
+                            .foregroundColor(accentColor)
                         Text(String(format: "%.2f", abs(totalPNL)))
                             .font(.system(size: 32, weight: .black, design: .rounded))
-                            .foregroundColor(.white)
+                            .foregroundColor(accentColor)
                     }
                     
                     HStack(spacing: 4) {
@@ -343,35 +385,31 @@ struct TradeRecapView: View {
     // MARK: - Static Chart Recap View (rendered as image, no animation)
     private var staticChartRecapView: some View {
         GeometryReader { geometry in
-            let padding: CGFloat = 16
-            let width = geometry.size.width - (padding * 2)
-            let height = geometry.size.height - (padding * 2)
+            // Match the live chart's padding approach exactly
+            let width = geometry.size.width - 32
+            let height = geometry.size.height - 16
             
-            ZStack(alignment: .center) {
-                // Dark background (no rounded rectangle here - handled by parent clipping)
+            ZStack(alignment: .topLeading) {
+                // Dark background
                 Rectangle()
                     .fill(Color.black.opacity(0.4))
-                    .frame(width: geometry.size.width, height: geometry.size.height)
                 
-                // Chart content with padding
-                ZStack {
-                    // Grid
-                    staticGridView(width: width, height: height)
-                    
-                    // Entry line (centered)
-                    staticEntryLine(width: width, height: height)
-                    
-                    // Static chart line (full chart, no animation)
-                    staticChartLine(width: width, height: height)
-                    
-                    // Static markers
-                    staticMarkersView(width: width, height: height)
-                }
-                .frame(width: width, height: height)
-                .offset(x: padding, y: padding)
+                // Grid - offset individually like live chart
+                staticGridView(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Entry line
+                staticEntryLine(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Static chart line (full chart, no animation)
+                staticChartLine(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Static markers
+                staticMarkersView(width: width, height: height)
+                    .offset(x: 16, y: 8)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .clipped()
         }
     }
     
@@ -395,7 +433,6 @@ struct TradeRecapView: View {
             }
         }
         .frame(width: width, height: height)
-        .clipped()
     }
     
     private func staticEntryLine(width: CGFloat, height: CGFloat) -> some View {
@@ -410,57 +447,55 @@ struct TradeRecapView: View {
             Text("ENTRY")
                 .font(.system(size: 7, weight: .bold, design: .rounded))
                 .foregroundColor(.white.opacity(0.25))
-                .position(x: 20, y: height / 2 - 8)
+                .position(x: 24, y: height / 2 - 8)
                 .frame(width: width, height: height)
         }
         .frame(width: width, height: height)
-        .clipped()
     }
     
     private func staticChartLine(width: CGFloat, height: CGFloat) -> some View {
-        let pointCount = max(tickHistory.count, 30)
-        let stepX = width / CGFloat(max(pointCount - 1, 1))
+        let ticks = tickHistory
         
-        let minTick = tickHistory.min() ?? 0
-        let maxTick = tickHistory.max() ?? 0
-        let maxScale = height * 0.75 // Increased for more exciting movements
-        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        // Use actual tick count for step calculation (no minimum padding)
+        // This ensures the chart spans the full width from the first tick
+        let pointCount = max(ticks.count, 2)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        // Match live chart's dynamic scaling exactly
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let maxScale = height * 0.8
+        let availableHeight = maxScale / 2
         
         // Calculate scale factor to ensure both min and max ticks fit within bounds
         let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
-        // Build all points with padding from edges
-        var points: [CGPoint] = []
-        for (index, tick) in tickHistory.enumerated() {
-            let x = CGFloat(index) * stepX
-            // Calculate Y position centered at height/2
-            let yOffset = tick * scaleFactor
-            let y = (height / 2) - yOffset
-            // Clamp Y to prevent overflow (keep within chart bounds with padding)
-            let clampedY = max(12, min(height - 12, y))
-            points.append(CGPoint(x: x, y: clampedY))
-        }
-        
-        guard points.count > 1 else { return AnyView(EmptyView()) }
+        guard ticks.count > 1 else { return AnyView(EmptyView()) }
         
         return AnyView(
             ZStack {
-                // Gradient fill
+                // Gradient fill - matches live chart exactly
                 Path { path in
-                    path.move(to: CGPoint(x: points[0].x, y: height / 2))
-                    for point in points {
-                        path.addLine(to: point)
+                    path.move(to: CGPoint(x: 0, y: height / 2))
+                    
+                    for (index, tick) in ticks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        path.addLine(to: CGPoint(x: x, y: y))
                     }
-                    path.addLine(to: CGPoint(x: points.last!.x, y: height / 2))
+                    
+                    let lastX = CGFloat(ticks.count - 1) * stepX
+                    path.addLine(to: CGPoint(x: lastX, y: height / 2))
+                    path.addLine(to: CGPoint(x: 0, y: height / 2))
                     path.closeSubpath()
                 }
                 .fill(
                     LinearGradient(
                         colors: [
-                            accentColor.opacity(0.35),
-                            accentColor.opacity(0.1),
+                            accentColor.opacity(0.3),
+                            accentColor.opacity(0.05),
                             accentColor.opacity(0)
                         ],
                         startPoint: isProfitable ? .top : .bottom,
@@ -469,94 +504,118 @@ struct TradeRecapView: View {
                 )
                 .frame(width: width, height: height)
                 
-                // Smooth line with Catmull-Rom spline
+                // Line - matches live chart exactly (straight lines, not curves)
                 Path { path in
-                    path.move(to: points[0])
-                    
-                    if points.count == 2 {
-                        path.addLine(to: points[1])
-                    } else {
-                        for i in 0..<points.count {
-                            let p0 = points[max(0, i - 1)]
-                            let p1 = points[i]
-                            let p2 = points[min(points.count - 1, i + 1)]
-                            let p3 = points[min(points.count - 1, i + 2)]
-                            
-                            if i == 0 {
-                                path.move(to: p1)
-                            }
-                            
-                            if i < points.count - 1 {
-                                let tension: CGFloat = 0.3
-                                let cp1x = p1.x + (p2.x - p0.x) * tension
-                                let cp1y = p1.y + (p2.y - p0.y) * tension
-                                let cp2x = p2.x - (p3.x - p1.x) * tension
-                                let cp2y = p2.y - (p3.y - p1.y) * tension
-                                
-                                path.addCurve(
-                                    to: p2,
-                                    control1: CGPoint(x: cp1x, y: cp1y),
-                                    control2: CGPoint(x: cp2x, y: cp2y)
-                                )
-                            }
+                    for (index, tick) in ticks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
                         }
                     }
                 }
                 .stroke(
                     LinearGradient(
-                        colors: [accentColor.opacity(0.5), accentColor],
+                        colors: [accentColor.opacity(0.4), accentColor],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
-                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
                 )
-                .shadow(color: accentColor.opacity(0.6), radius: 6)
+                .shadow(color: accentColor.opacity(0.6), radius: 5)
                 .frame(width: width, height: height)
+                
+                // End dot - matches live chart focused dot
+                if let lastTick = ticks.last {
+                    let lastX = CGFloat(ticks.count - 1) * stepX
+                    let lastY = (height / 2) - (lastTick * scaleFactor)
+                    
+                    ZStack {
+                        // Outer glow
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 20, height: 20)
+                            .blur(radius: 10)
+                            .opacity(0.5)
+                        
+                        // Mid glow
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 14, height: 14)
+                            .blur(radius: 6)
+                            .opacity(0.7)
+                        
+                        // Main dot
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 10, height: 10)
+                            .shadow(color: accentColor.opacity(0.9), radius: 8)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                            )
+                        
+                        // Inner highlight
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.4),
+                                        Color.white.opacity(0.1)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 4, height: 4)
+                    }
+                    .position(x: lastX, y: lastY)
+                    .frame(width: width, height: height)
+                }
             }
             .frame(width: width, height: height)
-            .clipped()
             .drawingGroup()
         )
     }
     
     private func staticMarkersView(width: CGFloat, height: CGFloat) -> some View {
-        let pointCount = max(tickHistory.count, 30)
-        let stepX = width / CGFloat(max(pointCount - 1, 1))
+        let ticks = tickHistory
         
-        let minTick = tickHistory.min() ?? 0
-        let maxTick = tickHistory.max() ?? 0
-        let maxScale = height * 0.75 // Increased for more exciting movements
-        let availableHeight = maxScale / 2 // Half of maxScale above and below center
+        // Use actual tick count for step calculation - must match staticChartLine
+        let pointCount = max(ticks.count, 2)
+        let stepX = width / CGFloat(pointCount - 1)
         
-        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        // Match chart line's dynamic scaling exactly
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let maxScale = height * 0.8
+        let availableHeight = maxScale / 2
+        
+        // Calculate scale factor to match the chart line exactly
         let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
         return ZStack {
             ForEach(chartMarkers) { marker in
-                if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
-                    let tickValue = tickHistory[marker.tickIndex]
+                if marker.tickIndex < ticks.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
-                    // Clamp x to stay within bounds (with padding for marker size)
-                    let clampedX = max(16, min(width - 16, x))
-                    // Calculate Y position centered at height/2
-                    let yOffset = tickValue * scaleFactor
-                    let y = (height / 2) - yOffset
-                    // Clamp Y to prevent overflow (keep within chart bounds with padding for marker)
-                    let clampedY = max(20, min(height - 20, y))
+                    // Scale dynamically to match chart line and fit within container bounds
+                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 24, height: 24)
                         .shadow(color: marker.type.color.opacity(0.6), radius: 4)
-                        .position(x: clampedX, y: clampedY - 16)
+                        .position(x: x, y: y - 16) // Position above the chart line
                 }
             }
         }
         .frame(width: width, height: height)
-        .clipped()
     }
     
     // MARK: - Grid View (for static chart - no longer used but kept for reference)
@@ -707,7 +766,65 @@ struct TradeRecapView: View {
     
     // MARK: - Action Buttons
     private var actionButtons: some View {
-        HStack(spacing: 12) {
+        VStack(spacing: 12) {
+            // Top row: Clip It and Share
+            HStack(spacing: 12) {
+                // Clip It Button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                        showComingSoon = true
+                    }
+                    // Auto-dismiss after 2 seconds
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(2))
+                        withAnimation(.easeOut(duration: 0.3)) {
+                            showComingSoon = false
+                        }
+                    }
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Clip It")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.5, green: 0.3, blue: 0.9).opacity(0.4),
+                                            Color(red: 0.4, green: 0.2, blue: 0.7).opacity(0.3)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                            
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.1), location: 0),
+                                            .init(color: Color.clear, location: 0.5)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                            
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.3), lineWidth: 1)
+                        }
+                    )
+                    .shadow(color: Color(red: 0.5, green: 0.3, blue: 0.9).opacity(0.3), radius: 8, x: 0, y: 4)
+                }
+                
                 // Share Button
                 Button(action: {
                     HapticManager.shared.buttonPress()
@@ -742,43 +859,44 @@ struct TradeRecapView: View {
                     )
                     .shadow(color: Color.black.opacity(0.3), radius: 8, x: 0, y: 4)
                 }
-                
-                // Spin Again Button (always green)
-                Button(action: {
-                    HapticManager.shared.buttonPress()
-                    onSpinAgain()
-                }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("Spin Again")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
-                            
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: Color.white.opacity(0.25), location: 0),
-                                            .init(color: Color.clear, location: 0.5)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                        }
-                    )
-                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
-                    .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
-                }
             }
+            
+            // Bottom row: Spin Again (full width)
+            Button(action: {
+                HapticManager.shared.buttonPress()
+                onSpinAgain()
+            }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Spin Again")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                }
+                .foregroundColor(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                        
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: Color.white.opacity(0.25), location: 0),
+                                        .init(color: Color.clear, location: 0.5)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    }
+                )
+                .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
+                .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
+            }
+        }
         .padding(.top, 4)
     }
     

@@ -10,8 +10,8 @@ class BackendAPIManager: ObservableObject {
     // Backend URL - Switch between local development and production
     // For local development: use localhost
     // For production: use Railway URL
-    private let baseURL = "http://localhost:3001"  // Local development
-    // private let baseURL = "https://1000x-production-b76c.up.railway.app"  // Production Railway
+    // private let baseURL = "http://localhost:3001"  // Local development
+    private let baseURL = "https://hitone-server-1000x-demo.up.railway.app"  // Production Railway
     
     // Token provider - set by the main app to provide auth tokens
     // This avoids direct dependency on PrivyManager for widget extension compatibility
@@ -182,6 +182,12 @@ class BackendAPIManager: ObservableObject {
     func fetchLeaderboard(limit: Int = 50, offset: Int = 0) async throws -> LeaderboardResponse {
         let data = try await makeRequest(endpoint: "/api/leaderboard?limit=\(limit)&offset=\(offset)")
         return try JSONDecoder().decode(LeaderboardResponse.self, from: data)
+    }
+    
+    /// GET /api/user/history - Get trade history (closed positions)
+    func fetchHistory(limit: Int = 20, offset: Int = 0) async throws -> HistoryResponse {
+        let data = try await makeRequest(endpoint: "/api/user/history?limit=\(limit)&offset=\(offset)", requiresAuth: true)
+        return try JSONDecoder().decode(HistoryResponse.self, from: data)
     }
     
     // MARK: - Trading Endpoints
@@ -430,7 +436,16 @@ struct ClosedPositionData: Codable {
     let status: String?
 }
 
-/// Leaderboard entry
+/// Leaderboard entry from GET /api/leaderboard
+/// Response format:
+/// {
+///   "rank": 1,
+///   "username": "trader_pro",
+///   "walletAddress": "0x1234...5678",
+///   "realizedPnl": 5250.75,
+///   "totalTrades": 42,
+///   "totalVolume": 125000.00
+/// }
 struct LeaderboardEntry: Codable, Identifiable {
     let rank: Int
     let username: String?
@@ -438,7 +453,7 @@ struct LeaderboardEntry: Codable, Identifiable {
     let realizedPnl: Double
     let totalTrades: Int
     let totalVolume: Double
-    var profileImageUrl: String? // Optional - may come from backend or Supabase
+    var profileImageUrl: String? // Optional - not from API, enriched from Supabase
     
     var id: Int { rank }
     
@@ -449,11 +464,51 @@ struct LeaderboardEntry: Codable, Identifiable {
         return String(walletAddress.prefix(6)) + "..." + String(walletAddress.suffix(4))
     }
     
+    // Explicit CodingKeys to handle API response (profileImageUrl not in API)
+    enum CodingKeys: String, CodingKey {
+        case rank
+        case username
+        case walletAddress
+        case realizedPnl
+        case totalTrades
+        case totalVolume
+        case profileImageUrl
+    }
+    
+    // Custom decoder to handle missing profileImageUrl from API
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rank = try container.decode(Int.self, forKey: .rank)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+        walletAddress = try container.decode(String.self, forKey: .walletAddress)
+        realizedPnl = try container.decode(Double.self, forKey: .realizedPnl)
+        totalTrades = try container.decode(Int.self, forKey: .totalTrades)
+        totalVolume = try container.decode(Double.self, forKey: .totalVolume)
+        profileImageUrl = try container.decodeIfPresent(String.self, forKey: .profileImageUrl)
+    }
+    
+    // Memberwise initializer for manual creation (e.g., Supabase fallback)
+    init(rank: Int, username: String?, walletAddress: String, realizedPnl: Double, totalTrades: Int, totalVolume: Double, profileImageUrl: String? = nil) {
+        self.rank = rank
+        self.username = username
+        self.walletAddress = walletAddress
+        self.realizedPnl = realizedPnl
+        self.totalTrades = totalTrades
+        self.totalVolume = totalVolume
+        self.profileImageUrl = profileImageUrl
+    }
+    
     // Helper to create updated entry with profile image
     func withProfileImage(_ imageUrl: String?) -> LeaderboardEntry {
-        var updated = self
-        updated.profileImageUrl = imageUrl
-        return updated
+        LeaderboardEntry(
+            rank: rank,
+            username: username,
+            walletAddress: walletAddress,
+            realizedPnl: realizedPnl,
+            totalTrades: totalTrades,
+            totalVolume: totalVolume,
+            profileImageUrl: imageUrl
+        )
     }
 }
 
@@ -481,6 +536,8 @@ struct BalanceInfo: Codable {
     let locked: Double
     let unrealizedPnl: Double
     let realizedPnl: Double
+    let biggestWin: Double? // Optional - from /api/user/balance endpoint
+    let biggestWinCollateral: Double? // Optional - from /api/user/balance endpoint
 }
 
 /// Stats info from /api/user/profile
@@ -535,6 +592,58 @@ struct SellHalfResponse: Codable {
     let closedPortion: ClosedPortion?
     let remainingPosition: PositionResponse?
     let error: String?
+}
+
+/// Trade history entry from GET /api/user/history
+/// Response format:
+/// {
+///   "positionId": "...",
+///   "market": "ETH",
+///   "side": "LONG",
+///   "size": 0.5,
+///   "leverage": 10,
+///   "entryPrice": 2000,
+///   "closePrice": 2100,
+///   "realizedPnl": 50,
+///   "collateral": 100,
+///   "notional": 1000,
+///   "openedAt": 1700000000000,
+///   "closedAt": 1700001000000
+/// }
+struct HistoryTrade: Codable, Identifiable {
+    let positionId: String
+    let market: String
+    let side: String
+    let size: Double
+    let leverage: Double
+    let entryPrice: Double
+    let closePrice: Double
+    let realizedPnl: Double
+    let collateral: Double
+    let notional: Double
+    let openedAt: Int64
+    let closedAt: Int64
+    
+    var id: String { positionId }
+    
+    // Computed properties for compatibility with TradeRecapRecord
+    var asset: String { market.replacingOccurrences(of: "-PERP", with: "") }
+    var direction: String { side }
+    var betAmount: Double { collateral }
+    var totalPnl: Double { realizedPnl }
+    var tradeDuration: Double { Double(closedAt - openedAt) / 1000.0 }
+    var createdAt: Date? { Date(timeIntervalSince1970: Double(closedAt) / 1000.0) }
+    
+    // Provide userId as empty string for compatibility (not in API response)
+    var userId: String { "" }
+}
+
+/// Response from GET /api/user/history
+struct HistoryResponse: Codable {
+    let trades: [HistoryTrade]
+    let total: Int
+    let offset: Int
+    let limit: Int
 }
 
 // MARK: - Notification Names

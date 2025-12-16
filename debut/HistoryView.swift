@@ -8,8 +8,6 @@ struct HistoryView: View {
     @State private var trades: [TradeRecapRecord] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var selectedTrade: TradeRecapRecord?
-    @State private var showReplay = false
     
     private let accentGreen = Color(red: 0.2, green: 0.95, blue: 0.5)
     private let accentRed = Color(red: 1.0, green: 0.35, blue: 0.35)
@@ -49,8 +47,7 @@ struct HistoryView: View {
                         LazyVStack(spacing: 12) {
                             ForEach(trades) { trade in
                                 TradeRecapCard(trade: trade) {
-                                    selectedTrade = trade
-                                    showReplay = true
+                                    // Replay disabled for now
                                 }
                             }
                         }
@@ -63,13 +60,6 @@ struct HistoryView: View {
         }
         .onAppear {
             fetchTradeHistory()
-        }
-        .fullScreenCover(isPresented: $showReplay) {
-            if let trade = selectedTrade {
-                TradeReplayView(trade: trade) {
-                    showReplay = false
-                }
-            }
         }
     }
     
@@ -110,20 +100,41 @@ struct HistoryView: View {
     
     // MARK: - Fetch Trade History
     private func fetchTradeHistory() {
-        guard let userId = privyManager.userId else {
-            errorMessage = "Not authenticated"
-            isLoading = false
-            return
-        }
-        
         isLoading = true
         errorMessage = nil
         
         Task {
             do {
-                let fetchedTrades = try await SupabaseManager.shared.fetchTradeRecaps(userId: userId)
+                // Fetch history from backend API
+                let historyResponse = try await BackendAPIManager.shared.fetchHistory(limit: 100, offset: 0)
+                
+                // Convert backend HistoryTrade to TradeRecapRecord
+                let convertedTrades = historyResponse.trades.map { historyTrade -> TradeRecapRecord in
+                    TradeRecapRecord(
+                        id: historyTrade.positionId,
+                        userId: historyTrade.userId,
+                        asset: historyTrade.asset,
+                        direction: historyTrade.direction,
+                        leverage: Int(historyTrade.leverage),
+                        entryPrice: historyTrade.entryPrice,
+                        closePrice: historyTrade.closePrice,
+                        betAmount: historyTrade.betAmount,
+                        totalPnl: historyTrade.totalPnl,
+                        finalPnl: historyTrade.totalPnl, // Backend doesn't separate final/realized
+                        realizedPnl: historyTrade.totalPnl,
+                        tradeDuration: historyTrade.tradeDuration,
+                        totalBuys: 1, // Backend doesn't track this
+                        totalBuyAmount: historyTrade.betAmount,
+                        totalSells: 0, // Backend doesn't track this
+                        totalSellAmount: 0.0,
+                        tickHistory: nil, // Backend doesn't store tick history
+                        chartMarkers: nil, // Backend doesn't store chart markers
+                        createdAt: historyTrade.createdAt
+                    )
+                }
+                
                 await MainActor.run {
-                    self.trades = fetchedTrades.sorted { 
+                    self.trades = convertedTrades.sorted { 
                         ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
                     }
                     self.isLoading = false
@@ -132,6 +143,7 @@ struct HistoryView: View {
                 await MainActor.run {
                     self.errorMessage = error.localizedDescription
                     self.isLoading = false
+                    print("❌ Failed to fetch trade history: \(error.localizedDescription)")
                 }
             }
         }
@@ -276,10 +288,9 @@ struct TradeRecapCard: View {
             
             Spacer()
             
-            // Right side: Replay button
+            // Right side: Replay button (disabled/greyed out)
             Button(action: {
-                HapticManager.shared.buttonPress()
-                onReplay()
+                // Replay disabled for now - do nothing
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill")
@@ -287,12 +298,13 @@ struct TradeRecapCard: View {
                     Text("Replay")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                 }
-                .foregroundColor(.black)
+                .foregroundColor(.white.opacity(0.3))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(accentColor)
+                .background(Color.white.opacity(0.1))
                 .cornerRadius(10)
             }
+            .disabled(true)
         }
         .padding(16)
         .background(glassBackground)
