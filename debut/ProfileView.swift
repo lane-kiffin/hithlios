@@ -129,10 +129,13 @@ struct ProfileView: View {
                         editingUsername = ""
                     }
                     
-                    // Backend doesn't support profile images yet
-                    profileImage = nil
-                    
                     isLoading = false
+                }
+                
+                // Fetch profile image from Supabase
+                let walletAddress = backendProfile.user.walletAddress
+                if !walletAddress.isEmpty {
+                    await loadProfileImageFromSupabase(walletAddress: walletAddress)
                 }
             } catch {
                 print("⚠️ Failed to load profile data: \(error.localizedDescription)")
@@ -155,6 +158,32 @@ struct ProfileView: View {
         }
     }
     
+    // MARK: - Load Profile Image from Supabase
+    private func loadProfileImageFromSupabase(walletAddress: String) async {
+        print("🔍 ProfileView: Loading image for wallet: \(walletAddress)")
+        print("🔍 ProfileView: Lowercased: \(walletAddress.lowercased())")
+        
+        do {
+            let profileImages = try await SupabaseManager.shared.fetchProfileImages(walletAddresses: [walletAddress.lowercased()])
+            
+            print("📦 ProfileView: Got \(profileImages.count) images back")
+            for (wallet, url) in profileImages {
+                print("  - \(wallet): \(url)")
+            }
+            
+            if let imageUrlString = profileImages[walletAddress.lowercased()],
+               let imageUrl = URL(string: imageUrlString) {
+                print("✅ ProfileView: Found image URL: \(imageUrlString)")
+                await loadImageFromURL(imageUrl)
+                print("✅ Profile image loaded from Supabase")
+            } else {
+                print("⚠️ ProfileView: No image found for wallet \(walletAddress.lowercased())")
+            }
+        } catch {
+            print("❌ ProfileView: Failed to fetch profile image: \(error)")
+        }
+    }
+    
     // MARK: - Load Image from PhotosPicker
     private func loadImage(from item: PhotosPickerItem?) async {
         guard let item = item else { return }
@@ -173,10 +202,30 @@ struct ProfileView: View {
     }
     
     // MARK: - Upload Profile Image
-    // Profile image upload not supported by backend yet
     private func uploadProfileImage(_ image: UIImage) async {
-        // Backend doesn't support profile images yet
-        print("⚠️ Profile image upload not supported by backend yet")
+        guard let walletAddress = privyManager.embeddedWalletAddress else {
+            print("⚠️ No wallet address for profile image upload")
+            return
+        }
+        
+        // Compress image
+        guard let imageData = image.jpegData(compressionQuality: 0.7) else {
+            print("⚠️ Failed to compress profile image")
+            return
+        }
+        
+        do {
+            // Upload to Supabase storage and update users table
+            let imageUrl = try await SupabaseManager.shared.uploadProfileImage(imageData, for: walletAddress)
+            print("✅ Profile image uploaded and saved to Supabase: \(imageUrl)")
+            
+            // Update local state
+            await MainActor.run {
+                profileImage = image
+            }
+        } catch {
+            print("❌ Failed to upload profile image: \(error.localizedDescription)")
+        }
     }
     
     // MARK: - Header
@@ -457,9 +506,25 @@ struct ProfileView: View {
         Task {
             // Save to backend only
             do {
-                let updatedProfile = try await backend.updateUsername(editingUsername)
+                let response = try await backend.updateUsername(editingUsername)
                 await MainActor.run {
-                    currentProfile = updatedProfile
+                    // Update just the username in the current profile
+                    if var profile = currentProfile {
+                        // Create updated user info with new username
+                        let updatedUser = UserInfo(
+                            userId: profile.user.userId,
+                            walletAddress: profile.user.walletAddress,
+                            username: response.user.username,
+                            createdAt: profile.user.createdAt,
+                            isNewUser: profile.user.isNewUser
+                        )
+                        currentProfile = UserProfileResponse(
+                            success: profile.success,
+                            user: updatedUser,
+                            balance: profile.balance,
+                            stats: profile.stats
+                        )
+                    }
                     isEditingUsername = false
                     isSavingUsername = false
                 }

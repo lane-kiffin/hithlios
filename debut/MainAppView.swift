@@ -64,6 +64,7 @@ struct SlotMachineView: View {
     @State private var showWithdraw = false
     @State private var showLeaderboard = false
     @State private var showHistory = false
+    @State private var showHowItWorks = false
 
     // Chart overlay animation states
     @State private var chartOverlayText: String? = nil
@@ -71,6 +72,10 @@ struct SlotMachineView: View {
     
     // Share card modal
     @State private var showShareCard = false
+    
+    // User profile info for clips/sharing
+    @State private var userProfileImageUrl: String? = nil
+    @State private var userUsername: String? = nil
 
     var body: some View {
         ZStack {
@@ -114,6 +119,10 @@ struct SlotMachineView: View {
                 onHistory: { showHistory = true }
             )
         )
+        // How it works popup overlay
+        .overlay(
+            HowItWorksPopup(isPresented: $showHowItWorks)
+        )
         // Full screen covers for menu items
         .fullScreenCover(isPresented: $showProfile) {
             ProfileView(privyManager: privyManager)
@@ -125,7 +134,7 @@ struct SlotMachineView: View {
             DepositWithdrawView(transactionType: .withdraw, privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showLeaderboard) {
-            LeaderboardView()
+            LeaderboardView(privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showHistory) {
             HistoryView(privyManager: privyManager)
@@ -133,6 +142,17 @@ struct SlotMachineView: View {
         // Share card modal
         .fullScreenCover(isPresented: $showShareCard) {
             if let trade = gameState.currentTrade {
+                // Create minimal profile with image URL for share card
+                let shareProfile: UserProfile? = {
+                    if let imageUrl = userProfileImageUrl {
+                        var profile = UserProfile.empty(id: privyManager.userId ?? "")
+                        profile.profileImageUrl = imageUrl
+                        profile.username = userUsername
+                        return profile
+                    }
+                    return nil
+                }()
+                
                 ShareCardModal(
                     trade: trade,
                     totalPNL: gameState.displayFinalPNL + gameState.displayRealizedPNL,
@@ -150,7 +170,7 @@ struct SlotMachineView: View {
                     tickHistory: gameState.finalTickHistory,
                     chartMarkers: gameState.chartMarkers,
                     onDismiss: { showShareCard = false },
-                    profile: nil  // Profile not available from backend yet
+                    profile: shareProfile
                 )
             }
         }
@@ -171,6 +191,11 @@ struct SlotMachineView: View {
             }
             
             loadUserProfile()
+            
+            // Load profile image and username from Supabase for clips
+            Task {
+                await loadUserProfileFromSupabase()
+            }
             
             // Listen for WebSocket position_closed events
             NotificationCenter.default.addObserver(
@@ -214,35 +239,42 @@ struct SlotMachineView: View {
         // which runs every 10 seconds during active trades
     }
     
-    // MARK: - Spinning View (during spin/lock phase)
+    // MARK: - Spinning View (during spin/lock phase) - Full Screen Immersive Experience
     @ViewBuilder
     private var spinningView: some View {
         VStack(spacing: 0) {
             Spacer()
             
-            // Center content area with subtle backing
-            VStack(spacing: 20) {
+            // Bet amount prominently displayed at top
+            VStack(spacing: 4) {
+                Text("STAKE")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .tracking(2)
+                    .foregroundColor(.white.opacity(0.5))
+                
+                Text("$\(String(format: "%.2f", gameState.betAmount))")
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                    .shadow(color: .white.opacity(0.3), radius: 10)
+            }
+            .padding(.bottom, 32)
+            
+            // Center content area
+            VStack(spacing: 24) {
                 // Live indicator
                 LiveMarketIndicator(isTradeActive: false)
                 
-                // Slot Machine - shows spinning/locking
+                // Slot Machine - shows spinning/locking (scaled up)
                 SlotMachine(gameState: gameState)
+                    .scaleEffect(1.15)
+                    .padding(.vertical, 8)
                 
                 // Status
                 statusIndicator
+                    .padding(.top, 8)
             }
-            .padding(.vertical, 24)
-            .padding(.horizontal, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 32)
-                    .fill(Color.black.opacity(0.25))
-                    .background(
-                        RoundedRectangle(cornerRadius: 32)
-                            .fill(.ultraThinMaterial)
-                            .opacity(0.3)
-                    )
-                    .padding(.horizontal, 8)
-            )
+            .padding(.vertical, 32)
+            .padding(.horizontal, 20)
             
             Spacer()
             Spacer()
@@ -280,7 +312,7 @@ struct SlotMachineView: View {
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
                 // Keep chart visible during closing (before reveal starts)
-                // COMBINED PNL + CHART (single container) - shows UNREALIZED PNL only
+                // COMBINED PNL + CHART + BALANCE (single container) - shows UNREALIZED PNL only
                 // Display PNL matches real leverage from backend
                 // Chart stays live during closing until backend confirms
                 SimpleChartView(
@@ -295,15 +327,13 @@ struct SlotMachineView: View {
                     },
                     onHistoryUpdate: { history in
                         gameState.finalTickHistory = history
-                    }
+                    },
+                    balance: gameState.balance,
+                    positionSize: gameState.currentPrincipal,
+                    realizedPNL: gameState.displayRealizedPNL
                 )
-                .frame(height: 240)
+                .frame(height: 280)  // Slightly taller to accommodate footer
                 .padding(.horizontal, 16)
-                
-                // Balance Display
-                balanceDisplay
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
                 
                 // Double / 50% Buttons (hide when closing)
                 if !gameState.isClosing {
@@ -316,9 +346,13 @@ struct SlotMachineView: View {
             
             Spacer()
             
-            // Close button at bottom (show "Closing..." when closing, hide during reveal)
+            // Close button at bottom with outcome preview (show "Closing..." when closing, hide during reveal)
             if !gameState.isRevealing {
-                ClosePositionButton(isClosing: gameState.isClosing) {
+                ClosePositionButton(
+                    isClosing: gameState.isClosing,
+                    currentPNL: gameState.displayPNL,
+                    currentPrincipal: gameState.currentPrincipal
+                ) {
                     if !gameState.isClosing {
                         withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
                             gameState.closePosition(userId: privyManager.userId)
@@ -598,15 +632,16 @@ struct SlotMachineView: View {
     // MARK: - Trade Recap Card
     @ViewBuilder
     private func priceRevealCard(trade: SlotGameState.MysteryTrade) -> some View {
-        // Get username from wallet address (backend profile username not available in recap yet)
+        // Get username - prefer stored username, fallback to truncated wallet
         let displayUsername: String = {
+            if let username = userUsername, !username.isEmpty {
+                return username
+            }
             if let wallet = privyManager.embeddedWalletAddress {
                 return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
             }
             return "Hit Trader"
         }()
-        
-        let profileImageUrl: String? = nil  // Backend doesn't support profile images yet
         
         TradeRecapView(
             trade: trade,
@@ -628,7 +663,7 @@ struct SlotMachineView: View {
                 }
             },
             username: displayUsername,
-            profileImageUrl: profileImageUrl
+            profileImageUrl: userProfileImageUrl
         )
         // Trade recap is handled by backend - no need to save separately
     }
@@ -730,6 +765,23 @@ struct SlotMachineView: View {
                 
                 // Slot Machine - centered
                 SlotMachine(gameState: gameState)
+                
+                // How it works button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showHowItWorks = true
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "questionmark.circle")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("How it works")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                    }
+                    .foregroundColor(.white.opacity(0.5))
+                }
+                .buttonStyle(PlainButtonStyle())
                 
                 // Status
                 statusIndicator
@@ -844,6 +896,35 @@ struct SlotMachineView: View {
             }
     }
     
+    // MARK: - Load User Profile from Supabase (for clips)
+    private func loadUserProfileFromSupabase() async {
+        guard let walletAddress = privyManager.embeddedWalletAddress else { return }
+        
+        do {
+            // Fetch profile image URL from Supabase
+            let profileImages = try await SupabaseManager.shared.fetchProfileImages(walletAddresses: [walletAddress.lowercased()])
+            
+            await MainActor.run {
+                if let imageUrl = profileImages[walletAddress.lowercased()] {
+                    userProfileImageUrl = imageUrl
+                    print("✅ Loaded profile image URL from Supabase for clips")
+                }
+            }
+            
+            // Also get username from backend profile if not already set
+            if userUsername == nil {
+                if let profile = try? await BackendAPIManager.shared.fetchProfile(),
+                   let username = profile.user.username, !username.isEmpty {
+                    await MainActor.run {
+                        userUsername = username
+                    }
+                }
+            }
+        } catch {
+            print("⚠️ Failed to load profile from Supabase: \(error)")
+        }
+    }
+    
     // MARK: - Minimal Header
     private var minimalHeader: some View {
         HStack {
@@ -912,7 +993,105 @@ struct SlotMachineView: View {
             .transition(.opacity)
         }
     }
+}
+
+// MARK: - Spin Progress Indicator (Horizontal Steps)
+struct SpinProgressIndicator: View {
+    let spinProgress: SlotGameState.SpinProgress
     
+    // Helper to check if a step is complete based on progress
+    private func isStepComplete(_ step: Int) -> Bool {
+        switch step {
+        case 0: // ASSET
+            return spinProgress == .assetLocked || spinProgress == .leverageLocked || 
+                   spinProgress == .directionLocked || spinProgress == .complete ||
+                   spinProgress == .revealing || spinProgress == .assetRevealed ||
+                   spinProgress == .leverageRevealed || spinProgress == .directionRevealed || spinProgress == .fullyRevealed
+        case 1: // LEVERAGE
+            return spinProgress == .leverageLocked || spinProgress == .directionLocked || 
+                   spinProgress == .complete || spinProgress == .revealing ||
+                   spinProgress == .assetRevealed || spinProgress == .leverageRevealed ||
+                   spinProgress == .directionRevealed || spinProgress == .fullyRevealed
+        case 2: // SIDE
+            return spinProgress == .directionLocked || spinProgress == .complete ||
+                   spinProgress == .revealing || spinProgress == .assetRevealed ||
+                   spinProgress == .leverageRevealed || spinProgress == .directionRevealed || spinProgress == .fullyRevealed
+        case 3: // LIVE
+            return spinProgress == .complete || spinProgress == .revealing ||
+                   spinProgress == .assetRevealed || spinProgress == .leverageRevealed ||
+                   spinProgress == .directionRevealed || spinProgress == .fullyRevealed
+        default:
+            return false
+        }
+    }
+    
+    // Helper to check if a step is currently active
+    private func isStepActive(_ step: Int) -> Bool {
+        switch step {
+        case 0: return spinProgress == .spinning
+        case 1: return spinProgress == .assetLocked
+        case 2: return spinProgress == .leverageLocked
+        case 3: return spinProgress == .directionLocked
+        default: return false
+        }
+    }
+    
+    private var steps: [(label: String, isComplete: Bool, isActive: Bool)] {
+        return [
+            ("ASSET", isStepComplete(0), isStepActive(0)),
+            ("LEVERAGE", isStepComplete(1), isStepActive(1)),
+            ("SIDE", isStepComplete(2), isStepActive(2)),
+            ("LIVE", isStepComplete(3), isStepActive(3))
+        ]
+    }
+    
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                // Step indicator
+                HStack(spacing: 6) {
+                    // Circle
+                    ZStack {
+                        Circle()
+                            .fill(step.isComplete ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color.white.opacity(0.2))
+                            .frame(width: 20, height: 20)
+                        
+                        if step.isComplete {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.black)
+                        } else if step.isActive {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 8, height: 8)
+                        }
+                    }
+                    .shadow(color: step.isComplete ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.5) : Color.clear, radius: 6)
+                    
+                    // Label
+                    Text(step.label)
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundColor(step.isComplete ? .white : (step.isActive ? .white.opacity(0.8) : .white.opacity(0.4)))
+                }
+                
+                // Connector line (not after last step)
+                if index < steps.count - 1 {
+                    Rectangle()
+                        .fill(steps[index].isComplete ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.6) : Color.white.opacity(0.15))
+                        .frame(height: 2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 4)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.black.opacity(0.3))
+        )
+    }
 }
 
 // MARK: - Sidebar Menu
@@ -1259,23 +1438,12 @@ class SlotGameState: ObservableObject {
     // Get live price from backend price feed
     func getLivePrice(for asset: String) -> Double {
         let price = priceFeed.getPrice(for: asset)
-        // Fallback if price feed not connected yet
+        // If no price available, return 0 - caller should handle this
+        // Do NOT use fake fallback prices as they cause incorrect PNL calculations
         if price == 0 {
-            let fallback = getFallbackPrice(for: asset)
-            print("⚠️ No live price for \(asset), using fallback: $\(fallback)")
-            return fallback
+            print("⚠️ No live price for \(asset) from backend WebSocket")
         }
         return price
-    }
-    
-    // Fallback prices if WebSocket not connected
-    private func getFallbackPrice(for asset: String) -> Double {
-        switch asset {
-        case "FART": return 0.0001
-        case "BONK": return 0.00002
-        case "WIF": return 2.5
-        default: return 100
-        }
     }
 
     // Backend-only mode - all trades go through the backend API
@@ -1500,10 +1668,10 @@ class SlotGameState: ObservableObject {
         backendPNLTask?.cancel()
         balanceUpdateTask?.cancel()
         
-        // Backend sync task - syncs every 1 second to get accurate PNL from backend
-        // Backend PNL is the ONLY source of truth - no client-side calculation
+        // Backend sync task - syncs every 30 seconds just to reconcile
+        // PNL is now calculated locally using WebSocket prices for smoother updates
         backendPNLTask = Task {
-            var retryDelay: TimeInterval = 1.0  // Sync every 1 second for smooth PNL updates
+            var retryDelay: TimeInterval = 30.0  // Reconcile with backend every 30 seconds
             while hasActiveTrade && !isClosing {
                 try? await Task.sleep(for: .seconds(retryDelay))
                 await MainActor.run {
@@ -1518,17 +1686,17 @@ class SlotGameState: ObservableObject {
                             self.backendCircuitBreakerOpen = false
                             self.backendCircuitBreakerOpenTime = nil
                             self.consecutiveBackendErrors = 0
-                            retryDelay = 1.0
+                            retryDelay = 30.0
                         }
                     }
                     
                     Task {
                         let success = await self.syncPositionFromBackend(trade: trade)
                         if success {
-                            retryDelay = 1.0  // Reset to 1 second on success
+                            retryDelay = 30.0  // Reset to 30 seconds on success
                         } else {
-                            // Exponential backoff: 1s, 2s, 4s, max 5s
-                            retryDelay = min(retryDelay * 2, 5.0)
+                            // Exponential backoff: 30s, 60s, max 60s
+                            retryDelay = min(retryDelay * 2, 60.0)
                         }
                     }
                 }
@@ -1568,8 +1736,7 @@ class SlotGameState: ObservableObject {
         }
         
         // Real-time PNL calculation using WebSocket prices (every 200ms for smooth UI)
-        // Price update loop - only tracks price and updates UI, no PNL calculation
-        // PNL comes exclusively from backend sync (every 1 second)
+        // PNL is calculated locally for instant updates, backend reconciles every 30s
         pnlUpdateTask = Task {
             while hasActiveTrade && !isClosing {
                 try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second for smooth UI
@@ -1579,11 +1746,16 @@ class SlotGameState: ObservableObject {
                     // Get LIVE price from WebSocket (backend or Binance)
                     let currentPrice = self.getLivePrice(for: trade.asset)
                     
+                    // Calculate PNL locally using WebSocket price (instant updates!)
+                    if currentPrice > 0 {
+                        self.calculatePNLFromPrice(currentPrice: currentPrice, trade: trade)
+                    }
+                    
                     // Log price every 2 seconds for debugging
                     if Date().timeIntervalSince(self.lastPriceLogTime) >= 2.0 {
                         self.lastPriceLogTime = Date()
                         let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
-                        print("📊 \(trade.asset): \(Int(realLeverage))x | Price $\(String(format: "%.4f", currentPrice)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [Backend]")
+                        print("📊 \(trade.asset): \(Int(realLeverage))x | Price $\(String(format: "%.4f", currentPrice)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [Local]")
                     }
                     
                     // Track price history for live activity widget (keep last 50 points)
@@ -1592,7 +1764,7 @@ class SlotGameState: ObservableObject {
                         self.priceHistory.removeFirst()
                     }
                     
-                    // Update Live Activity (uses currentPNL from backend sync)
+                    // Update Live Activity (uses currentPNL from local calculation)
                     self.updateLiveActivity(
                         currentPrice: currentPrice,
                         elapsedTime: Date().timeIntervalSince(trade.timestamp)
@@ -1608,8 +1780,8 @@ class SlotGameState: ObservableObject {
     }
     
     // MARK: - Calculate PNL from WebSocket Price
-    // DEPRECATED: No longer used - PNL comes exclusively from backend
-    // Keeping function for reference but it's not called anywhere
+    // Uses WebSocket prices for instant PNL updates (no REST polling!)
+    // Backend reconciles every 30 seconds to ensure accuracy
     @MainActor
     private func calculatePNLFromPrice(currentPrice: Double, trade: MysteryTrade) {
         guard !subPositions.isEmpty, currentPrice > 0 else { return }
@@ -1671,12 +1843,29 @@ class SlotGameState: ObservableObject {
             sum + (pos.entryPrice * pos.principal * pos.sizeMultiplier)
         } / totalPrincipal
         
+        // VALIDATION: Entry price must be reasonable (not 0, not stale/wrong)
+        // If entry price is wildly different from current price, something is wrong
+        guard weightedEntryPrice > 0 else {
+            print("🚨 CRITICAL: weightedEntryPrice is 0 or negative!")
+            return
+        }
+        
+        // Calculate price change ratio - should be small (typically <10% even with leverage)
+        let priceChange = (currentPrice - weightedEntryPrice) / weightedEntryPrice
+        
+        // SANITY CHECK: If price change is > 50%, something is likely wrong
+        // (This would mean 2500%+ PNL at 50x leverage, which is unrealistic)
+        if abs(priceChange) > 0.5 {
+            print("🚨 SUSPICIOUS: Price change of \(String(format: "%.1f%%", priceChange * 100)) detected!")
+            print("   Entry: $\(String(format: "%.2f", weightedEntryPrice))")
+            print("   Current: $\(String(format: "%.2f", currentPrice))")
+            print("   Asset: \(trade.asset)")
+            print("   This may indicate a price feed issue - skipping PNL update")
+            return
+        }
+        
         // Calculate PNL using weighted average entry price and real leverage
         // Formula matches backend: PnL = priceChange * leverage * collateral
-        // Backend uses: pnl = (pnlPercent / 100) * effectiveBet
-        // Where pnlPercent = priceChange * leverage * 100 (for LONG) or -priceChange * leverage * 100 (for SHORT)
-        // So: PnL = priceChange * leverage * collateral
-        let priceChange = (currentPrice - weightedEntryPrice) / weightedEntryPrice
         let totalPNL: Double
         
         if trade.direction == "LONG" {
@@ -1998,10 +2187,82 @@ class SlotGameState: ObservableObject {
             // Close active trade for push notifications
             await self.closeActiveTradeForNotifications()
             
+            // Save trade recap to Supabase for replay/clips
+            await self.saveTradeRecapToSupabase(trade: trade, userId: userId)
+            
             // End Live Activity
             LiveActivityManager.shared.endLiveActivity(finalPNL: self.finalPNL)
             
             // Stay on recap screen - user will click "Spin Again" to continue
+        }
+    }
+    
+    // MARK: - Save Trade Recap to Supabase
+    private func saveTradeRecapToSupabase(trade: MysteryTrade, userId: String?) async {
+        guard let userId = userId else {
+            print("⚠️ No userId for trade recap save")
+            return
+        }
+        
+        print("📝 Saving trade recap for userId: \(userId)")
+        print("📝 Trade details: \(trade.asset) \(trade.direction) \(trade.leverage)")
+        print("📝 Tick history count: \(self.finalTickHistory.count), Markers count: \(self.chartMarkers.count)")
+        
+        // Get username and wallet address from backend profile
+        let (username, profileImageUrl) = await fetchProfileDataForRecap(userId: userId)
+        
+        // Parse leverage from string (e.g., "20x" -> 20)
+        let leverageInt = Int(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 1
+        
+        do {
+            let recapId = try await SupabaseManager.shared.saveTradeRecap(
+                userId: userId,
+                username: username,
+                profileImageUrl: profileImageUrl,
+                asset: trade.asset,
+                direction: trade.direction,
+                leverage: leverageInt,
+                entryPrice: self.entryPrice,
+                closePrice: self.closePrice,
+                betAmount: self.totalBuyAmount,
+                totalPnl: self.finalPNL + self.realizedPNL,
+                finalPnl: self.finalPNL,
+                realizedPnl: self.realizedPNL,
+                tradeDuration: self.closeTime.timeIntervalSince(trade.timestamp),
+                totalBuys: self.totalBuys,
+                totalBuyAmount: self.totalBuyAmount,
+                totalSells: self.totalSells,
+                totalSellAmount: self.totalSellAmount,
+                tickHistory: self.finalTickHistory,
+                chartMarkers: self.chartMarkers,
+                tradeOpenedAt: trade.timestamp,
+                tradeClosedAt: self.closeTime
+            )
+            print("✅ Trade recap saved to Supabase! ID: \(recapId)")
+        } catch {
+            print("❌ Failed to save trade recap: \(error)")
+            print("❌ Error details: \(String(describing: error))")
+        }
+    }
+    
+    private func fetchProfileDataForRecap(userId: String) async -> (username: String?, profileImageUrl: String?) {
+        // Try to get username and wallet address from backend
+        do {
+            let profile = try await backend.fetchProfile()
+            let username = profile.user.username
+            let walletAddress = profile.user.walletAddress
+            
+            // Fetch profile image URL from Supabase users table
+            var profileImageUrl: String? = nil
+            if !walletAddress.isEmpty {
+                let profileImages = try await SupabaseManager.shared.fetchProfileImages(walletAddresses: [walletAddress.lowercased()])
+                profileImageUrl = profileImages[walletAddress.lowercased()]
+            }
+            
+            return (username, profileImageUrl)
+        } catch {
+            print("⚠️ Failed to fetch profile data for recap: \(error)")
+            return (nil, nil)
         }
     }
     
@@ -2483,35 +2744,46 @@ struct ShareTradeCard: View {
     // MARK: - Header
     private var headerSection: some View {
         HStack {
+            // Logo on left (bigger)
             Image("logo1")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(height: 48)
+                .frame(height: 80)
             
             Spacer()
             
-            // Live trade badge
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 12, height: 12)
-                    .shadow(color: accent, radius: 8)
+            // User info on right
+            HStack(spacing: 16) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(username)
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Text("Entry: \(ShareCardRenderer.formatPrice(entryPrice)) → Close: \(ShareCardRenderer.formatPrice(closePrice))")
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.6))
+                }
                 
-                Text("TRADE COMPLETE")
-                    .font(.system(size: 18, weight: .black, design: .rounded))
-                    .tracking(2)
-                    .foregroundColor(.white.opacity(0.9))
+                if let image = profileImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.4), radius: 8)
+                } else {
+                    Circle()
+                        .fill(accent.opacity(0.2))
+                        .frame(width: 56, height: 56)
+                        .overlay(
+                            Text(String(username.prefix(1)).uppercased())
+                                .font(.system(size: 24, weight: .black, design: .rounded))
+                                .foregroundColor(.white)
+                        )
+                        .overlay(Circle().stroke(accent.opacity(0.5), lineWidth: 2))
+                }
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
-            .background(
-                Capsule()
-                    .fill(Color.white.opacity(0.08))
-                    .overlay(
-                        Capsule()
-                            .stroke(accent.opacity(0.3), lineWidth: 2)
-                    )
-            )
         }
     }
     
@@ -2807,45 +3079,14 @@ struct ShareTradeCard: View {
     // MARK: - Footer
     private var footerSection: some View {
         HStack {
-            // User info
-            HStack(spacing: 16) {
-                if let image = profileImage {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 56, height: 56)
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 2))
-                        .shadow(color: .black.opacity(0.4), radius: 8)
-                } else {
-                    Circle()
-                        .fill(accent.opacity(0.2))
-                        .frame(width: 56, height: 56)
-                        .overlay(
-                            Text(String(username.prefix(1)).uppercased())
-                                .font(.system(size: 24, weight: .black, design: .rounded))
-                                .foregroundColor(.white)
-                        )
-                        .overlay(Circle().stroke(accent.opacity(0.5), lineWidth: 2))
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(username)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                    
-                    Text("Entry: \(ShareCardRenderer.formatPrice(entryPrice)) → Close: \(ShareCardRenderer.formatPrice(closePrice))")
-                        .font(.system(size: 14, weight: .medium, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.6))
-                }
-            }
-            
             Spacer()
             
-            // Referral Link
+            // Referral Link (centered)
             Text(referralLink)
-                .font(.system(size: 24, weight: .black, design: .rounded))
-                .foregroundColor(.white)
+                .font(.system(size: 28, weight: .black, design: .rounded))
+                .foregroundColor(.white.opacity(0.8))
+            
+            Spacer()
         }
     }
 }

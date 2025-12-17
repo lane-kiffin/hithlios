@@ -7,11 +7,10 @@ import Combine
 class BackendAPIManager: ObservableObject {
     static let shared = BackendAPIManager()
     
-    // Backend URL - Switch between local development and production
-    // For local development: use localhost
-    // For production: use Railway URL
-    // private let baseURL = "http://localhost:3001"  // Local development
-    private let baseURL = "https://hitone-server-1000x-demo.up.railway.app"  // Production Railway
+    // Backend URL - hitone-server
+    // Production: https://hitone-server-1000x-demo.up.railway.app
+    // Local: http://localhost:3001
+    private let baseURL = "https://hitone-server-1000x-demo.up.railway.app"
     
     // Token provider - set by the main app to provide auth tokens
     // This avoids direct dependency on PrivyManager for widget extension compatibility
@@ -146,14 +145,14 @@ class BackendAPIManager: ObservableObject {
     }
     
     /// PATCH /api/user/profile - Update username
-    func updateUsername(_ username: String) async throws -> UserProfileResponse {
+    func updateUsername(_ username: String) async throws -> ProfileUpdateResponse {
         let data = try await makeRequest(
             endpoint: "/api/user/profile",
             method: "PATCH",
             body: ["username": username],
             requiresAuth: true
         )
-        return try JSONDecoder().decode(UserProfileResponse.self, from: data)
+        return try JSONDecoder().decode(ProfileUpdateResponse.self, from: data)
     }
     
     /// GET /api/user/positions - Get open positions with leverage details
@@ -553,6 +552,13 @@ struct UserProfileResponse: Codable {
     let user: UserInfo
     let balance: BalanceInfo
     let stats: UserStats
+}
+
+/// Response from PATCH /api/user/profile (username update)
+struct ProfileUpdateResponse: Codable {
+    let success: Bool
+    let message: String?
+    let user: UserInfo
 }
 
 /// Response from GET /api/user/balance

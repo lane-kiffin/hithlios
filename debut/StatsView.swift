@@ -3,11 +3,9 @@ import SwiftUI
 struct StatsView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var backend = BackendAPIManager.shared
-    @ObservedObject var supabase = SupabaseManager.shared
     @ObservedObject var privyManager: PrivyManager
     @State private var isLoading = true
     @State private var currentProfile: UserProfileResponse?
-    @State private var supabaseProfile: UserProfile?
     
     init(privyManager: PrivyManager? = nil) {
         // Allow optional privyManager for preview
@@ -64,12 +62,11 @@ struct StatsView: View {
                     )
                     .padding(.horizontal, 32)
                 } else {
-                    // Stats content from backend and Supabase
+                    // Stats content from backend
                     let backendProfile = currentProfile
-                    let supaProfile = supabaseProfile
                     
-                    // Use Supabase PNL if available, otherwise backend
-                    let totalPnl = supaProfile?.totalPnl ?? backendProfile?.balance.realizedPnl ?? 0
+                    // Use backend PnL
+                    let totalPnl = backendProfile?.balance.realizedPnl ?? 0
                     let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
                     
                     ScrollView(showsIndicators: false) {
@@ -112,7 +109,7 @@ struct StatsView: View {
                                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                                             .foregroundColor(.white.opacity(0.7))
                                     }
-                                    Text("$\(String(format: "%.2f", backendProfile?.balance.available ?? supaProfile?.balance ?? 0))")
+                                    Text("$\(String(format: "%.2f", backendProfile?.balance.available ?? 0))")
                                         .font(.system(size: 32, weight: .black, design: .rounded))
                                         .foregroundColor(.white)
                                 }
@@ -201,14 +198,12 @@ struct StatsView: View {
                                 )
                             }
                             
-                            // Trading Stats Section - use Supabase data
-                            let totalSpins = supaProfile?.totalSpins ?? backendProfile?.stats.totalTrades ?? 0
-                            let totalVolume = supaProfile?.totalVolume ?? backendProfile?.stats.totalVolume ?? 0
-                            let wins = supaProfile?.wins ?? 0
-                            let losses = supaProfile?.losses ?? 0
+                            // Trading Stats Section - use backend data
+                            let totalTrades = backendProfile?.stats.totalTrades ?? 0
+                            let totalVolume = backendProfile?.stats.totalVolume ?? 0
                             let openPositions = backendProfile?.stats.openPositions ?? 0
                             
-                            if totalSpins > 0 || openPositions > 0 {
+                            if totalTrades > 0 || openPositions > 0 {
                                 VStack(alignment: .leading, spacing: 16) {
                                     HStack {
                                         Image(systemName: "chart.line.uptrend.xyaxis")
@@ -220,53 +215,16 @@ struct StatsView: View {
                                         Spacer()
                                     }
                                     
-                                    // Row 1: Spins, Wins, Losses
+                                    // Row 1: Trades, Open Positions, Volume
                                     LazyVGrid(columns: [
                                         GridItem(.flexible()),
                                         GridItem(.flexible()),
                                         GridItem(.flexible())
                                     ], spacing: 12) {
                                         StatCard(
-                                            value: "\(totalSpins)",
-                                            label: "Spins",
+                                            value: "\(totalTrades)",
+                                            label: "Trades",
                                             icon: "arrow.triangle.2.circlepath",
-                                            color: .white
-                                        )
-                                        
-                                        StatCard(
-                                            value: "\(wins)",
-                                            label: "Wins",
-                                            icon: "checkmark.circle.fill",
-                                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                                        )
-                                        
-                                        StatCard(
-                                            value: "\(losses)",
-                                            label: "Losses",
-                                            icon: "xmark.circle.fill",
-                                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
-                                        )
-                                    }
-                                    
-                                    // Row 2: Win Rate, Volume, Open
-                                    let winRate = totalSpins > 0 ? (Double(wins) / Double(totalSpins)) * 100 : 0
-                                    
-                                    LazyVGrid(columns: [
-                                        GridItem(.flexible()),
-                                        GridItem(.flexible()),
-                                        GridItem(.flexible())
-                                    ], spacing: 12) {
-                                        StatCard(
-                                            value: String(format: "%.1f%%", winRate),
-                                            label: "Win Rate",
-                                            icon: "percent",
-                                            color: winRate >= 50 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
-                                        )
-                                        
-                                        StatCard(
-                                            value: "$\(formatVolume(totalVolume))",
-                                            label: "Volume",
-                                            icon: "dollarsign.circle.fill",
                                             color: .white
                                         )
                                         
@@ -275,6 +233,13 @@ struct StatsView: View {
                                             label: "Open",
                                             icon: "chart.bar.fill",
                                             color: Color.blue
+                                        )
+                                        
+                                        StatCard(
+                                            value: "$\(formatVolume(totalVolume))",
+                                            label: "Volume",
+                                            icon: "dollarsign.circle.fill",
+                                            color: .white
                                         )
                                     }
                                 }
@@ -303,58 +268,53 @@ struct StatsView: View {
                                         )
                                 )
                                 
-                                // Best/Worst Trades from Supabase
-                                if let profile = supaProfile, (profile.biggestWin > 0 || profile.biggestLoss < 0) {
-                                    LazyVGrid(columns: [
-                                        GridItem(.flexible()),
-                                        GridItem(.flexible())
-                                    ], spacing: 12) {
-                                        if profile.biggestWin > 0 {
+                                // Balance Details from Backend
+                                if let profile = backendProfile {
+                                    // Best Trade from balance endpoint
+                                    if let biggestWin = profile.balance.biggestWin, biggestWin > 0 {
+                                        HStack(spacing: 12) {
                                             StatCard(
-                                                value: "+$\(String(format: "%.2f", profile.biggestWin))",
+                                                value: "+$\(String(format: "%.2f", biggestWin))",
                                                 label: "Best Trade",
                                                 icon: "arrow.up.right.circle.fill",
                                                 color: Color(red: 0.2, green: 0.95, blue: 0.5)
                                             )
+                                            
+                                            if let collateral = profile.balance.biggestWinCollateral, collateral > 0 {
+                                                StatCard(
+                                                    value: "$\(String(format: "%.2f", collateral))",
+                                                    label: "Best Bet",
+                                                    icon: "star.fill",
+                                                    color: Color.yellow
+                                                )
+                                            }
                                         }
-                                        
-                                        if profile.biggestLoss < 0 {
-                                            StatCard(
-                                                value: "-$\(String(format: "%.2f", abs(profile.biggestLoss)))",
-                                                label: "Worst Trade",
-                                                icon: "arrow.down.right.circle.fill",
-                                                color: Color(red: 1.0, green: 0.35, blue: 0.35)
-                                            )
-                                        }
+                                        .padding(24)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 24)
+                                                .fill(Color.black.opacity(0.4))
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 24)
+                                                        .fill(.ultraThinMaterial)
+                                                        .opacity(0.3)
+                                                )
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 24)
+                                                        .stroke(
+                                                            LinearGradient(
+                                                                colors: [
+                                                                    Color.white.opacity(0.15),
+                                                                    Color.white.opacity(0.05)
+                                                                ],
+                                                                startPoint: .topLeading,
+                                                                endPoint: .bottomTrailing
+                                                            ),
+                                                            lineWidth: 1
+                                                        )
+                                                )
+                                        )
                                     }
-                                    .padding(24)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 24)
-                                            .fill(Color.black.opacity(0.4))
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 24)
-                                                    .fill(.ultraThinMaterial)
-                                                    .opacity(0.3)
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 24)
-                                                    .stroke(
-                                                        LinearGradient(
-                                                            colors: [
-                                                                Color.white.opacity(0.15),
-                                                                Color.white.opacity(0.05)
-                                                            ],
-                                                            startPoint: .topLeading,
-                                                            endPoint: .bottomTrailing
-                                                        ),
-                                                        lineWidth: 1
-                                                    )
-                                            )
-                                    )
-                                }
-                                
-                                // Balance Details from Backend
-                                if let profile = backendProfile {
+                                    
                                     HStack(spacing: 12) {
                                         StatCard(
                                             value: "$\(String(format: "%.2f", profile.balance.available))",
@@ -407,40 +367,28 @@ struct StatsView: View {
             }
         }
         .onAppear {
-            // Load profile from both backend and Supabase
+            // Load profile from backend only
             Task {
                 isLoading = true
-                guard let userId = privyManager.userId else {
+                guard privyManager.userId != nil else {
                     await MainActor.run {
                         isLoading = false
                     }
                     return
                 }
                 
-                // Fetch both in parallel
-                async let backendTask: UserProfileResponse? = {
-                    do {
-                        return try await backend.fetchProfile()
-                    } catch {
-                        print("⚠️ Failed to load backend stats: \(error.localizedDescription)")
-                        return nil
+                // Fetch from backend
+                do {
+                    let profile = try await backend.fetchProfile()
+                    await MainActor.run {
+                        currentProfile = profile
+                        isLoading = false
                     }
-                }()
-                
-                async let supabaseTask: Void = {
-                    await supabase.fetchOrCreateProfile(
-                        privyUserId: userId,
-                        walletAddress: privyManager.embeddedWalletAddress
-                    )
-                }()
-                
-                let backendProfile = await backendTask
-                _ = await supabaseTask
-                
-                await MainActor.run {
-                    currentProfile = backendProfile
-                    supabaseProfile = supabase.currentProfile
-                    isLoading = false
+                } catch {
+                    print("⚠️ Failed to load backend stats: \(error.localizedDescription)")
+                    await MainActor.run {
+                        isLoading = false
+                    }
                 }
             }
         }

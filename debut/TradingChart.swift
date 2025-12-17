@@ -30,6 +30,11 @@ struct SimpleChartView: View {
     var onTickUpdate: ((Int) -> Void)? = nil  // Callback with current tick count
     var onHistoryUpdate: (([CGFloat]) -> Void)? = nil  // Callback with tick history for share card
     
+    // Balance & Position info (integrated into chart card)
+    var balance: Double = 0
+    var positionSize: Double = 0
+    var realizedPNL: Double = 0
+    
     @State private var glowIntensity: CGFloat = 0.5
     @State private var tickHistory: [CGFloat] = []
     @State private var opacity: Double = 0
@@ -149,11 +154,21 @@ struct SimpleChartView: View {
                         .frame(height: 1)
                         .padding(.horizontal, 16)
                     
-                    // Bottom section: Chart
+                    // Middle section: Chart
                     chartSection
                         .onChange(of: timeline.date) {
                             updateTick()
                         }
+                    
+                    // Bottom section: Balance & Position (if provided)
+                    if balance > 0 || positionSize > 0 {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.08))
+                            .frame(height: 1)
+                            .padding(.horizontal, 16)
+                        
+                        balancePositionFooter
+                    }
                 }
                 
                 // Buy/Sell Overlay Animation
@@ -393,11 +408,12 @@ struct SimpleChartView: View {
         displayedPNL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
     }
     
-    // MARK: - PNL Section (Unrealized/Live PNL)
+    // MARK: - PNL Section (Unrealized/Live PNL) - DOMINANT DESIGN
     private var pnlSection: some View {
-        HStack {
-            // Left: Status
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(spacing: 12) {
+            // Top row: Status and Timer
+            HStack {
+                // Left: Status
                 HStack(spacing: 6) {
                     Circle()
                         .fill(liveAccentColor)
@@ -410,53 +426,65 @@ struct SimpleChartView: View {
                         .foregroundColor(liveAccentColor)
                 }
                 
-                // Timer
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.4))
+                Spacer()
+                
+                // Right: "LIVE" badge and Timer
+                HStack(spacing: 8) {
+                    Text("LIVE")
+                        .font(.system(size: 8, weight: .black, design: .rounded))
+                        .tracking(1)
+                        .foregroundColor(.white.opacity(0.5))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.1))
+                        )
                     
-                    Text(formattedTime)
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.6))
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.4))
+                        
+                        Text(formattedTime)
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
                 }
             }
             
-            Spacer()
-            
-            // Right: PNL Amount (Live/Unrealized)
-            VStack(alignment: .trailing, spacing: 2) {
-                // "Live" label
-                Text("LIVE")
-                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                    .tracking(1)
-                    .foregroundColor(.white.opacity(0.4))
+            // DOMINANT PNL - Much larger, centered
+            HStack(spacing: 0) {
+                Spacer()
                 
-                // Main PNL (with micro-fluctuation)
+                // Main PNL (MASSIVE)
                 HStack(spacing: 0) {
                     Text(displayedPNL >= 0 ? "+" : "-")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
+                        .font(.system(size: 42, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     Text("$")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
+                        .font(.system(size: 42, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     Text(String(format: "%.2f", abs(displayedPNL)))
-                        .font(.system(size: 28, weight: .black, design: .rounded))
+                        .font(.system(size: 42, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                         .contentTransition(.numericText())
                 }
-                .shadow(color: accentColor.opacity(0.8), radius: 10)
+                .shadow(color: accentColor.opacity(0.6), radius: 15)
+                .shadow(color: accentColor.opacity(0.3), radius: 30)
                 
-                // Percentage (with micro-fluctuation)
-                HStack(spacing: 4) {
-                    Image(systemName: displayedPNL >= 0 ? "arrow.up.right" : "arrow.down.right")
-                        .font(.system(size: 10, weight: .bold))
-                    Text(String(format: "%.1f%%", abs((displayedPNL / betAmount) * 100)))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .contentTransition(.numericText())
-                }
-                .foregroundColor(displayedPNL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
+                Spacer()
             }
+            
+            // Percentage below (prominent but secondary)
+            HStack(spacing: 6) {
+                Image(systemName: displayedPNL >= 0 ? "arrow.up.right" : "arrow.down.right")
+                    .font(.system(size: 14, weight: .bold))
+                Text(String(format: "%.1f%%", abs((displayedPNL / betAmount) * 100)))
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
+            }
+            .foregroundColor(liveAccentColor)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
@@ -493,6 +521,67 @@ struct SimpleChartView: View {
             }
         }
         .padding(.bottom, 12)
+    }
+    
+    // MARK: - Balance & Position Footer
+    private var balancePositionFooter: some View {
+        HStack(spacing: 0) {
+            // Balance
+            HStack(spacing: 6) {
+                Image(systemName: "dollarsign.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.5))
+                
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Balance")
+                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.4))
+                    
+                    Text("$\(String(format: "%.2f", balance))")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            
+            // Divider
+            if positionSize > 0 {
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 1, height: 24)
+                    .padding(.horizontal, 8)
+                
+                // Position
+                HStack(spacing: 6) {
+                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(accentColor.opacity(0.7))
+                    
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Position")
+                            .font(.system(size: 8, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.4))
+                        
+                        HStack(spacing: 4) {
+                            Text("$\(String(format: "%.2f", positionSize))")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(accentColor)
+                            
+                            // Realized PNL if any
+                            if realizedPNL != 0 {
+                                let isProfit = realizedPNL >= 0
+                                Text("• \(isProfit ? "+" : "")$\(String(format: "%.2f", realizedPNL))")
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundColor(isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.7) : Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.7))
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
     
     // MARK: - Buy/Sell Markers

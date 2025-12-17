@@ -550,11 +550,19 @@ struct LiveMarketIndicator: View {
     }
 }
 
-// MARK: - Close Button
+// MARK: - Close Button with Outcome Preview
 struct ClosePositionButton: View {
     let isClosing: Bool
+    var currentPNL: Double = 0
+    var currentPrincipal: Double = 0
     let action: () -> Void
     @State private var isPressed = false
+    
+    private var isProfitable: Bool { currentPNL >= 0 }
+    private var returnAmount: Double { currentPrincipal + currentPNL }
+    private var accentColor: Color {
+        isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+    }
     
     var body: some View {
         VStack(spacing: 12) {
@@ -564,22 +572,49 @@ struct ClosePositionButton: View {
                     action()
                 }
             }) {
-                HStack(spacing: 8) {
-                    if isClosing {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(0.8)
-                    } else {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .black))
+                VStack(spacing: 4) {
+                    // Main action row
+                    HStack(spacing: 8) {
+                        if isClosing {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .scaleEffect(0.8)
+                            Text("CLOSING...")
+                                .font(.system(size: 14, weight: .black, design: .rounded))
+                                .tracking(0.5)
+                        } else {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .black))
+                            
+                            // Show outcome preview
+                            if currentPrincipal > 0 {
+                                HStack(spacing: 4) {
+                                    Text("CLOSE FOR")
+                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .tracking(0.5)
+                                    
+                                    Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", currentPNL))")
+                                        .font(.system(size: 14, weight: .black, design: .rounded))
+                                        .foregroundColor(accentColor)
+                                }
+                            } else {
+                                Text("CLOSE POSITION")
+                                    .font(.system(size: 14, weight: .black, design: .rounded))
+                                    .tracking(0.5)
+                            }
+                        }
                     }
-                    Text(isClosing ? "CLOSING..." : "CLOSE POSITION")
-                        .font(.system(size: 14, weight: .black, design: .rounded))
-                        .tracking(0.5)
+                    .foregroundColor(.white)
+                    
+                    // Return amount subtitle (only when not closing and we have data)
+                    if !isClosing && currentPrincipal > 0 {
+                        Text("(return $\(String(format: "%.2f", returnAmount)))")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.5))
+                    }
                 }
-                .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 54)
+                .frame(height: currentPrincipal > 0 && !isClosing ? 58 : 54)
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 16)
@@ -590,10 +625,28 @@ struct ClosePositionButton: View {
                                     .opacity(isClosing ? 0.3 : 0.5)
                             )
                         
+                        // Subtle color tint based on PNL
+                        if !isClosing && currentPrincipal > 0 {
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: accentColor.opacity(0.15), location: 0),
+                                            .init(color: Color.clear, location: 0.5)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        }
+                        
                         RoundedRectangle(cornerRadius: 16)
                             .stroke(
                                 LinearGradient(
-                                    colors: [Color.white.opacity(isClosing ? 0.3 : 0.6), Color.white.opacity(isClosing ? 0.1 : 0.2)],
+                                    colors: [
+                                        isClosing ? Color.white.opacity(0.3) : accentColor.opacity(0.6),
+                                        isClosing ? Color.white.opacity(0.1) : accentColor.opacity(0.2)
+                                    ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
@@ -601,7 +654,7 @@ struct ClosePositionButton: View {
                             )
                     }
                 )
-                .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
+                .shadow(color: isClosing ? .black.opacity(0.3) : accentColor.opacity(0.2), radius: 10, y: 5)
                 .scaleEffect(isPressed && !isClosing ? 0.97 : 1.0)
             }
             .buttonStyle(PlainButtonStyle())
@@ -648,5 +701,310 @@ struct BetAmountDisplay: View {
                     .fill(Color.black.opacity(0.3))
                     .overlay(Capsule().stroke(Color.white.opacity(0.3), lineWidth: 1))
             )
+    }
+}
+
+// MARK: - How It Works Popup
+struct HowItWorksPopup: View {
+    @Binding var isPresented: Bool
+    @State private var currentPage = 0
+    
+    private let pages = [
+        HowItWorksPage(
+            title: "The Slots",
+            items: [
+                HowItWorksItem(
+                    icon: "🎰",
+                    title: "ASSET",
+                    description: "Random crypto asset (FART, BONK, WIF)",
+                    accentColor: Color(red: 1.0, green: 0.45, blue: 0.4)
+                ),
+                HowItWorksItem(
+                    icon: "⚡",
+                    title: "LEVERAGE",
+                    description: "10x to 50x multiplier on your bet",
+                    accentColor: Color(red: 1.0, green: 0.75, blue: 0.3)
+                ),
+                HowItWorksItem(
+                    icon: "📈",
+                    title: "SIDE",
+                    description: "LONG (price up = profit) or SHORT (price down = profit)",
+                    accentColor: Color(red: 0.4, green: 0.85, blue: 1.0)
+                )
+            ]
+        ),
+        HowItWorksPage(
+            title: "Playing",
+            items: [
+                HowItWorksItem(
+                    icon: "🎯",
+                    title: "SPIN",
+                    description: "Tap the button to spin with your bet amount",
+                    accentColor: .white
+                ),
+                HowItWorksItem(
+                    icon: "⏱️",
+                    title: "LIVE TRADE",
+                    description: "Watch your position in real-time with live prices",
+                    accentColor: Color(red: 0.3, green: 0.95, blue: 0.55)
+                ),
+                HowItWorksItem(
+                    icon: "💰",
+                    title: "P&L",
+                    description: "Your profit or loss updates every tick",
+                    accentColor: Color(red: 0.3, green: 0.95, blue: 0.55)
+                )
+            ]
+        ),
+        HowItWorksPage(
+            title: "During Trade",
+            items: [
+                HowItWorksItem(
+                    icon: "green-hit",
+                    title: "ADD",
+                    description: "Add more to your position at your bet amount",
+                    accentColor: Color(red: 0.2, green: 0.95, blue: 0.5)
+                ),
+                HowItWorksItem(
+                    icon: "red-hit",
+                    title: "50%",
+                    description: "Sell half your position to lock in partial P&L",
+                    accentColor: Color(red: 1.0, green: 0.35, blue: 0.35)
+                ),
+                HowItWorksItem(
+                    icon: "✖️",
+                    title: "CLOSE",
+                    description: "Tap to close and lock in your current P&L",
+                    accentColor: .white
+                )
+            ]
+        ),
+        HowItWorksPage(
+            title: "Share",
+            items: [
+                HowItWorksItem(
+                    icon: "📸",
+                    title: "SCREENSHOT",
+                    description: "Take a screenshot to instantly close your position",
+                    accentColor: .white
+                ),
+                HowItWorksItem(
+                    icon: "🎬",
+                    title: "CLIP IT",
+                    description: "Record a video clip of your trade to share",
+                    accentColor: Color(red: 0.4, green: 0.85, blue: 1.0)
+                ),
+                HowItWorksItem(
+                    icon: "📊",
+                    title: "SHARE P&L",
+                    description: "Share an image of your trade results",
+                    accentColor: Color(red: 1.0, green: 0.75, blue: 0.3)
+                )
+            ]
+        )
+    ]
+    
+    var body: some View {
+        ZStack {
+            // Dimmed background
+            if isPresented {
+                Color.black.opacity(0.75)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        HapticManager.shared.buttonPress()
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            isPresented = false
+                        }
+                    }
+                    .transition(.opacity)
+            }
+            
+            // Popup panel
+            if isPresented {
+                VStack(spacing: 0) {
+                    // Header
+                    HStack {
+                        Text("How it works")
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                        
+                        Spacer()
+                        
+                        Button(action: {
+                            HapticManager.shared.buttonPress()
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                isPresented = false
+                            }
+                        }) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.white.opacity(0.6))
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(Color.white.opacity(0.1)))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                    .padding(.bottom, 16)
+                    
+                    // Page content
+                    TabView(selection: $currentPage) {
+                        ForEach(0..<pages.count, id: \.self) { index in
+                            HowItWorksPageView(page: pages[index])
+                                .tag(index)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .frame(height: 320)
+                    
+                    // Page dots
+                    HStack(spacing: 8) {
+                        ForEach(0..<pages.count, id: \.self) { index in
+                            Circle()
+                                .fill(currentPage == index ? Color.white : Color.white.opacity(0.3))
+                                .frame(width: 8, height: 8)
+                                .onTapGesture {
+                                    HapticManager.shared.selectionChanged()
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                                        currentPage = index
+                                    }
+                                }
+                        }
+                    }
+                    .padding(.vertical, 16)
+                    
+                    // Got it button
+                    Button(action: {
+                        HapticManager.shared.buttonPress()
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            isPresented = false
+                        }
+                    }) {
+                        Text("Got it")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(Color.white)
+                            )
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 28)
+                        .fill(Color.black.opacity(0.85))
+                        .background(
+                            RoundedRectangle(cornerRadius: 28)
+                                .fill(.ultraThinMaterial)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 28)
+                                .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                        )
+                )
+                .padding(.horizontal, 24)
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: isPresented)
+    }
+}
+
+// MARK: - How It Works Data Structures
+struct HowItWorksPage {
+    let title: String
+    let items: [HowItWorksItem]
+}
+
+struct HowItWorksItem {
+    let icon: String
+    let title: String
+    let description: String
+    let accentColor: Color
+}
+
+// MARK: - How It Works Page View
+struct HowItWorksPageView: View {
+    let page: HowItWorksPage
+    
+    var body: some View {
+        VStack(spacing: 16) {
+            // Page title
+            Text(page.title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .tracking(1.5)
+                .foregroundColor(.white.opacity(0.5))
+                .padding(.bottom, 4)
+            
+            // Items
+            ForEach(0..<page.items.count, id: \.self) { index in
+                HowItWorksItemView(item: page.items[index])
+            }
+            
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+    }
+}
+
+// MARK: - How It Works Item View
+struct HowItWorksItemView: View {
+    let item: HowItWorksItem
+    
+    var body: some View {
+        HStack(spacing: 14) {
+            // Icon with colored background
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(item.accentColor.opacity(0.15))
+                    .frame(width: 44, height: 44)
+                
+                // Check for special image icons
+                if item.icon == "green-hit" {
+                    Image("green-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 28, height: 28)
+                } else if item.icon == "red-hit" {
+                    Image("red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 28, height: 28)
+                } else {
+                    Text(item.icon)
+                        .font(.system(size: 20))
+                }
+            }
+            
+            // Text content
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(item.accentColor)
+                
+                Text(item.description)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.7))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.white.opacity(0.05))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(item.accentColor.opacity(0.2), lineWidth: 1)
+                )
+        )
     }
 }

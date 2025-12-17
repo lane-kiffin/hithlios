@@ -3,16 +3,19 @@ import Combine
 import Supabase
 
 // MARK: - Supabase Manager
+// Handles direct Supabase operations that don't go through the backend:
+// - Profile image uploads/storage
+// - Trade recaps with tick history (for replay/clips)
+// - Profile image fetching (for leaderboard enrichment)
 class SupabaseManager: ObservableObject {
     static let shared = SupabaseManager()
     
-    // Supabase credentials
-    private let supabaseURLString = "https://jcbzidypktjfagrdqooj.supabase.co"
-    private let supabaseKey = "sb_publishable_QdS0BkfP2B2PzejECoEW8A_kb31fMn3"
+    // Supabase credentials - hitone-server project (clcqfsnycwpuvibzakgl)
+    private let supabaseURLString = "https://clcqfsnycwpuvibzakgl.supabase.co"
+    private let supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsY3Fmc255Y3dwdXZpYnpha2dsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU4OTMzNTYsImV4cCI6MjA4MTQ2OTM1Nn0.qim8tik6ikH2FcJ4cfAex8k7nSdsIU8Hexx0K_5VsYU"
     
     private(set) var client: SupabaseClient?
     
-    @Published var currentProfile: UserProfile?
     @Published var isLoading = false
     @Published var error: String?
     
@@ -37,341 +40,40 @@ class SupabaseManager: ObservableObject {
         }
     }
     
-    // MARK: - Profile Operations
+    // MARK: - Profile Image Operations
     
-    /// Fetch or create user profile using Privy user ID
+    /// Update profile image URL in users table
     @MainActor
-    func fetchOrCreateProfile(privyUserId: String, walletAddress: String?) async {
-        // Skip if not configured
-        guard isConfigured, let client = client else {
-            // Create mock profile for development
-            var mockProfile = UserProfile.empty(id: privyUserId)
-            mockProfile.walletAddress = walletAddress
-            mockProfile.balance = 10000 // Starting balance for testing
-            currentProfile = mockProfile
-            return
+    func updateProfileImage(url: String, for walletAddress: String) async throws {
+        guard let client = client else { 
+            print("⚠️ Supabase client not initialized")
+            return 
         }
         
-        isLoading = true
-        error = nil
+        // Update users table by wallet_address
+        let normalizedWallet = walletAddress.lowercased()
         
         do {
-            // Try to fetch existing profile
-            let response: UserProfile? = try await client
-                .from("profiles")
-                .select()
-                .eq("id", value: privyUserId)
-                .single()
+            try await client
+                .from("users")
+                .update(["profile_image_url": url])
+                .eq("wallet_address", value: normalizedWallet)
                 .execute()
-                .value
             
-            if var profile = response {
-                // Update wallet address if changed
-                if let wallet = walletAddress, profile.walletAddress != wallet {
-                    try await updateWalletAddress(wallet, for: privyUserId)
-                    profile.walletAddress = wallet
-                }
-                currentProfile = profile
-            } else {
-                // Create new profile
-                let newProfile = UserProfile.empty(id: privyUserId)
-                try await createProfile(newProfile, walletAddress: walletAddress)
-            }
+            print("✅ Profile image URL saved to Supabase for wallet: \(normalizedWallet)")
         } catch {
-            // Profile doesn't exist, create it
-            let newProfile = UserProfile.empty(id: privyUserId)
-            do {
-                try await createProfile(newProfile, walletAddress: walletAddress)
-            } catch {
-                self.error = "Failed to create profile: \(error.localizedDescription)"
-            }
+            print("❌ Failed to save profile image URL to Supabase: \(error)")
+            throw error
         }
-        
-        isLoading = false
     }
-    
-    /// Update wallet address
-    @MainActor
-    func updateWalletAddress(_ walletAddress: String, for userId: String) async throws {
-        guard let client = client else {
-            currentProfile?.walletAddress = walletAddress
-            return
-        }
-        
-        try await client
-            .from("profiles")
-            .update(["wallet_address": walletAddress])
-            .eq("id", value: userId)
-            .execute()
-        
-        currentProfile?.walletAddress = walletAddress
-    }
-    
-    /// Create a new user profile
-    @MainActor
-    private func createProfile(_ profile: UserProfile, walletAddress: String?) async throws {
-        guard let client = client else { return }
-        
-        // Starting balance for new users
-        let startingBalance: Double = 10000.0
-        
-        var profileData: [String: AnyJSON] = [
-            "id": .string(profile.id),
-            "balance": .double(startingBalance),
-            "total_volume": .double(0),
-            "total_pnl": .double(0),
-            "total_spins": .integer(0),
-            "wins": .integer(0),
-            "losses": .integer(0),
-            "biggest_win": .double(0),
-            "biggest_loss": .double(0),
-            "referral_count": .integer(0),
-            "fees_earned": .double(0),
-            "xp": .integer(0)
-        ]
-        
-        if let wallet = walletAddress {
-            profileData["wallet_address"] = .string(wallet)
-        }
-        
-        // Generate unique referral code
-        let referralCode = generateReferralCode(for: profile.id)
-        profileData["referral_code"] = .string(referralCode)
-        
-        try await client
-            .from("profiles")
-            .insert(profileData)
-            .execute()
-        
-        // Fetch the created profile
-        let created: UserProfile = try await client
-            .from("profiles")
-            .select()
-            .eq("id", value: profile.id)
-            .single()
-            .execute()
-            .value
-        
-        currentProfile = created
-    }
-    
-    /// Update username
-    @MainActor
-    func updateUsername(_ username: String, for userId: String) async throws {
-        guard let client = client else {
-            currentProfile?.username = username
-            return
-        }
-        
-        try await client
-            .from("profiles")
-            .update(["username": username])
-            .eq("id", value: userId)
-            .execute()
-        
-        currentProfile?.username = username
-    }
-    
-    /// Update profile image URL
-    @MainActor
-    func updateProfileImage(url: String, for userId: String) async throws {
-        guard let client = client else { return }
-        
-        try await client
-            .from("profiles")
-            .update(["profile_image_url": url])
-            .eq("id", value: userId)
-            .execute()
-        
-        currentProfile?.profileImageUrl = url
-    }
-    
-    /// Update user balance
-    @MainActor
-    func updateBalance(_ newBalance: Double, for userId: String) async throws {
-        guard let client = client else {
-            currentProfile?.balance = newBalance
-            return
-        }
-        
-        try await client
-            .from("profiles")
-            .update(["balance": newBalance])
-            .eq("id", value: userId)
-            .execute()
-        
-        currentProfile?.balance = newBalance
-    }
-    
-    // MARK: - Trade & Stats Operations
-    
-    /// Record a completed trade and update user stats
-    @MainActor
-    func recordTrade(
-        userId: String,
-        asset: String,
-        direction: String,
-        leverage: Int,
-        entryPrice: Double,
-        exitPrice: Double,
-        betAmount: Double,
-        pnl: Double,
-        newBalance: Double
-    ) async throws {
-        // Update local profile stats regardless of Supabase connection
-        guard var profile = currentProfile else { return }
-        
-        profile.totalVolume += betAmount
-        profile.totalPnl += pnl
-        profile.totalSpins += 1
-        profile.balance = newBalance // Use the actual balance from game state
-        
-        if pnl > 0 {
-            profile.wins += 1
-            if pnl > profile.biggestWin {
-                profile.biggestWin = pnl
-            }
-        } else if pnl < 0 {
-            profile.losses += 1
-            if pnl < profile.biggestLoss {
-                profile.biggestLoss = pnl
-            }
-        }
-        
-        // XP calculation: 10 XP per spin + bonus for wins
-        let xpGain = 10 + (pnl > 0 ? Int(pnl / 10) : 0)
-        profile.xp += max(xpGain, 10)
-        
-        // Update local profile immediately
-        currentProfile = profile
-        
-        // If Supabase not configured, we're done (local update only)
-        guard let client = client else {
-            print("Supabase not configured - trade recorded locally only")
-            return
-        }
-        
-        // Insert trade record to Supabase
-        let tradeData: [String: AnyJSON] = [
-            "id": .string(UUID().uuidString),
-            "user_id": .string(userId),
-            "asset": .string(asset),
-            "direction": .string(direction),
-            "leverage": .integer(leverage),
-            "entry_price": .double(entryPrice),
-            "exit_price": .double(exitPrice),
-            "bet_amount": .double(betAmount),
-            "pnl": .double(pnl),
-            "status": .string("closed")
-        ]
-        
-        try await client
-            .from("trades")
-            .insert(tradeData)
-            .execute()
-        
-        // Update user stats in Supabase
-        let statsUpdate: [String: AnyJSON] = [
-            "total_volume": .double(profile.totalVolume),
-            "total_pnl": .double(profile.totalPnl),
-            "total_spins": .integer(profile.totalSpins),
-            "balance": .double(profile.balance),
-            "wins": .integer(profile.wins),
-            "losses": .integer(profile.losses),
-            "biggest_win": .double(profile.biggestWin),
-            "biggest_loss": .double(profile.biggestLoss),
-            "xp": .integer(profile.xp)
-        ]
-        
-        try await client
-            .from("profiles")
-            .update(statsUpdate)
-            .eq("id", value: userId)
-            .execute()
-    }
-    
-    /// Fetch trade history for a user
-    @MainActor
-    func fetchTradeHistory(userId: String, limit: Int = 100) async throws -> [TradeHistory] {
-        guard let client = client else {
-            // Return empty array if Supabase not configured
-            return []
-        }
-        
-        let response: [TradeHistory] = try await client
-            .from("trades")
-            .select()
-            .eq("user_id", value: userId)
-            .eq("status", value: "closed")
-            .order("closed_at", ascending: false)
-            .limit(limit)
-            .execute()
-            .value
-        
-        return response
-    }
-    
-    /// Create an active trade for push notification monitoring
-    @MainActor
-    func createActiveTrade(
-        tradeId: String,
-        userId: String,
-        deviceToken: String,
-        asset: String,
-        direction: String,
-        leverage: Int,
-        entryPrice: Double,
-        betAmount: Double,
-        positionMultiplier: Double = 1.0
-    ) async throws {
-        guard let client = client else {
-            print("⚠️ Supabase not configured - active trade not created")
-            return
-        }
-        
-        let activeTradeData: [String: AnyJSON] = [
-            "id": .string(tradeId),
-            "user_id": .string(userId),
-            "device_token": .string(deviceToken),
-            "asset": .string(asset),
-            "direction": .string(direction),
-            "leverage": .integer(leverage),
-            "entry_price": .double(entryPrice),
-            "bet_amount": .double(betAmount),
-            "position_multiplier": .double(positionMultiplier),
-            "status": .string("open")
-        ]
-        
-        try await client
-            .from("active_trades")
-            .insert(activeTradeData)
-            .execute()
-        
-        print("✅ Active trade created for push notifications: \(tradeId)")
-    }
-    
-    /// Close an active trade (when trade is closed)
-    @MainActor
-    func closeActiveTrade(tradeId: String) async throws {
-        guard let client = client else { return }
-        
-        try await client
-            .from("active_trades")
-            .update(["status": "closed"])
-            .eq("id", value: tradeId)
-            .execute()
-        
-        print("✅ Active trade closed: \(tradeId)")
-    }
-    
-    // MARK: - Profile Image Storage
     
     /// Upload profile image to Supabase Storage
     @MainActor
-    func uploadProfileImage(_ imageData: Data, for userId: String) async throws -> String {
+    func uploadProfileImage(_ imageData: Data, for walletAddress: String) async throws -> String {
         guard let client = client else { return "" }
         
-        let fileName = "\(userId)/avatar.jpg"
+        let normalizedWallet = walletAddress.lowercased()
+        let fileName = "\(normalizedWallet)/avatar.jpg"
         
         // Upload to storage bucket
         try await client.storage
@@ -383,101 +85,90 @@ class SupabaseManager: ObservableObject {
             .from("avatars")
             .getPublicURL(path: fileName)
         
-        // Update profile with image URL
-        try await updateProfileImage(url: publicURL.absoluteString, for: userId)
+        // Update users table with image URL
+        try await updateProfileImage(url: publicURL.absoluteString, for: normalizedWallet)
         
         return publicURL.absoluteString
     }
     
-    // MARK: - Referral System
-    
-    /// Apply referral code
+    /// Fetch profile images for multiple wallet addresses (for leaderboard enrichment)
     @MainActor
-    func applyReferralCode(_ code: String, for userId: String) async throws -> Bool {
-        guard let client = client else { return false }
+    func fetchProfileImages(walletAddresses: [String]) async throws -> [String: String] {
+        guard let client = client else {
+            print("⚠️ fetchProfileImages: Supabase client not initialized")
+            return [:]
+        }
         
-        // Find referrer by code
-        let referrer: UserProfile? = try await client
-            .from("profiles")
-            .select()
-            .eq("referral_code", value: code.uppercased())
-            .single()
+        // Normalize all wallet addresses to lowercase
+        let normalizedAddresses = walletAddresses.map { $0.lowercased() }
+        
+        // Query users table for profile images by wallet address
+        let response: [UserProfileImageRecord] = try await client
+            .from("users")
+            .select("wallet_address, profile_image_url")
+            .in("wallet_address", values: normalizedAddresses)
             .execute()
             .value
         
-        guard let referrer = referrer, referrer.id != userId else {
-            return false
+        // Build dictionary of wallet_address -> profile_image_url
+        var result: [String: String] = [:]
+        for record in response {
+            if let imageUrl = record.profileImageUrl, !imageUrl.isEmpty {
+                result[record.walletAddress.lowercased()] = imageUrl
+            }
         }
         
-        // Update current user's referred_by
-        try await client
-            .from("profiles")
-            .update(["referred_by": referrer.id])
-            .eq("id", value: userId)
-            .execute()
-        
-        // Increment referrer's referral count
-        try await client
-            .from("profiles")
-            .update(["referral_count": referrer.referralCount + 1])
-            .eq("id", value: referrer.id)
-            .execute()
-        
-        return true
+        return result
     }
     
-    // MARK: - Leaderboard
-    
-    /// Fetch leaderboard from Supabase profiles table, ordered by total_pnl
+    /// Fetch profile images by usernames (for leaderboard when wallet addresses are truncated)
     @MainActor
-    func fetchLeaderboard(limit: Int = 50, offset: Int = 0) async throws -> [LeaderboardEntry] {
+    func fetchProfileImagesByUsername(usernames: [String]) async throws -> [String: String] {
         guard let client = client else {
-            return []
+            print("⚠️ fetchProfileImagesByUsername: Supabase client not initialized")
+            return [:]
         }
         
-        // Fetch profiles ordered by total_pnl descending
-        let profiles: [UserProfile] = try await client
-            .from("profiles")
-            .select()
-            .order("total_pnl", ascending: false)
-            .range(from: offset, to: offset + limit - 1)
+        // Filter out empty/nil usernames and normalize to lowercase
+        let validUsernames = usernames.compactMap { $0.isEmpty ? nil : $0.lowercased() }
+        guard !validUsernames.isEmpty else {
+            return [:]
+        }
+        
+        print("🔍 fetchProfileImagesByUsername: Querying \(validUsernames.count) usernames")
+        
+        // Query users table for profile images by username
+        let response: [UserProfileByUsernameRecord] = try await client
+            .from("users")
+            .select("username, profile_image_url")
+            .in("username", values: validUsernames)
             .execute()
             .value
         
-        // Convert to LeaderboardEntry format with rank
-        return profiles.enumerated().map { index, profile in
-            // Use wallet address or fallback to user ID prefix
-            let walletAddr: String
-            if let wallet = profile.walletAddress, !wallet.isEmpty {
-                walletAddr = wallet
-            } else {
-                // Fallback: use first 6 and last 4 chars of user ID
-                let id = profile.id
-                if id.count >= 10 {
-                    walletAddr = String(id.prefix(6)) + "..." + String(id.suffix(4))
-                } else {
-                    walletAddr = id.prefix(6) + "..."
-                }
+        print("📦 fetchProfileImagesByUsername: Got \(response.count) results")
+        
+        // Build dictionary of username -> profile_image_url
+        var result: [String: String] = [:]
+        for record in response {
+            if let username = record.username,
+               let imageUrl = record.profileImageUrl,
+               !imageUrl.isEmpty {
+                result[username.lowercased()] = imageUrl
+                print("  ✅ \(username): \(imageUrl.prefix(50))...")
             }
-            
-            return LeaderboardEntry(
-                rank: offset + index + 1,
-                username: profile.username,
-                walletAddress: walletAddr,
-                realizedPnl: profile.totalPnl, // Real PNL value from Supabase
-                totalTrades: profile.totalSpins,
-                totalVolume: profile.totalVolume,
-                profileImageUrl: profile.profileImageUrl
-            )
         }
+        
+        return result
     }
     
     // MARK: - Trade Recap Operations
     
-    /// Save trade recap data to Supabase for later viewing
+    /// Save trade recap data to Supabase for clip playback and sharing
     @MainActor
     func saveTradeRecap(
         userId: String,
+        username: String?,
+        profileImageUrl: String?,
         asset: String,
         direction: String,
         leverage: Int,
@@ -493,21 +184,17 @@ class SupabaseManager: ObservableObject {
         totalSells: Int,
         totalSellAmount: Double,
         tickHistory: [CGFloat],
-        chartMarkers: [ChartMarker]
+        chartMarkers: [ChartMarker],
+        tradeOpenedAt: Date?,
+        tradeClosedAt: Date?
     ) async throws -> String {
         let recapId = UUID().uuidString
         
+        // Generate referral link from username
+        let referralLink: String? = username.map { "hit.one/\($0.lowercased())" }
+        
         // Convert tick history to Double array for JSON
         let tickHistoryDouble = tickHistory.map { Double($0) }
-        
-        // Convert chart markers to JSON-serializable format
-        let _: [[String: AnyJSON]] = chartMarkers.map { marker in
-            [
-                "type": .string(marker.type == .buy ? "buy" : "sell"),
-                "tickIndex": .integer(marker.tickIndex),
-                "pnlValue": .double(Double(marker.pnlValue))
-            ]
-        }
         
         // If Supabase not configured, just return the ID (local-only mode)
         guard let client = client else {
@@ -517,7 +204,6 @@ class SupabaseManager: ObservableObject {
         
         // Build the recap data
         var recapData: [String: AnyJSON] = [
-            "id": .string(recapId),
             "user_id": .string(userId),
             "asset": .string(asset),
             "direction": .string(direction),
@@ -535,22 +221,37 @@ class SupabaseManager: ObservableObject {
             "total_sell_amount": .double(totalSellAmount)
         ]
         
-        // Store tick history as JSON array
-        let tickHistoryJson = try JSONEncoder().encode(tickHistoryDouble)
-        if let tickHistoryString = String(data: tickHistoryJson, encoding: .utf8) {
-            recapData["tick_history"] = .string(tickHistoryString)
+        // Add username and referral link for clips
+        if let username = username {
+            recapData["username"] = .string(username)
+        }
+        if let referralLink = referralLink {
+            recapData["referral_link"] = .string(referralLink)
+        }
+        if let profileImageUrl = profileImageUrl {
+            recapData["profile_image_url"] = .string(profileImageUrl)
         }
         
-        // Store chart markers as JSON array
-        let markersJson = try JSONSerialization.data(withJSONObject: chartMarkers.map { marker in
-            [
-                "type": marker.type == .buy ? "buy" : "sell",
-                "tickIndex": marker.tickIndex,
-                "pnlValue": Double(marker.pnlValue)
-            ]
-        })
-        if let markersString = String(data: markersJson, encoding: .utf8) {
-            recapData["chart_markers"] = .string(markersString)
+        // Store tick history as JSONB array (must be actual array, not string)
+        recapData["tick_history"] = .array(tickHistoryDouble.map { .double($0) })
+        
+        // Store chart markers as JSONB array
+        let markersArray: [AnyJSON] = chartMarkers.map { marker in
+            .object([
+                "type": .string(marker.type == .buy ? "buy" : "sell"),
+                "tickIndex": .integer(marker.tickIndex),
+                "pnlValue": .double(Double(marker.pnlValue))
+            ])
+        }
+        recapData["chart_markers"] = .array(markersArray)
+        
+        // Add trade timestamps
+        let formatter = ISO8601DateFormatter()
+        if let openedAt = tradeOpenedAt {
+            recapData["trade_opened_at"] = .string(formatter.string(from: openedAt))
+        }
+        if let closedAt = tradeClosedAt {
+            recapData["trade_closed_at"] = .string(formatter.string(from: closedAt))
         }
         
         try await client
@@ -558,7 +259,7 @@ class SupabaseManager: ObservableObject {
             .insert(recapData)
             .execute()
         
-        print("✅ Trade recap saved: \(recapId)")
+        print("✅ Trade recap saved: \(recapId) for user: \(username ?? "unknown")")
         return recapId
     }
     
@@ -566,8 +267,11 @@ class SupabaseManager: ObservableObject {
     @MainActor
     func fetchTradeRecaps(userId: String, limit: Int = 20) async throws -> [TradeRecapRecord] {
         guard let client = client else {
+            print("⚠️ Supabase client not configured for fetchTradeRecaps")
             return []
         }
+        
+        print("🔍 Querying trade_recaps for user_id: \(userId)")
         
         let response: [TradeRecapRecord] = try await client
             .from("trade_recaps")
@@ -578,20 +282,13 @@ class SupabaseManager: ObservableObject {
             .execute()
             .value
         
+        print("🔍 Query returned \(response.count) records")
         return response
-    }
-    
-    // MARK: - Helpers
-    
-    private func generateReferralCode(for userId: String) -> String {
-        let characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        let prefix = String(userId.prefix(4)).uppercased()
-        let suffix = String((0..<4).map { _ in characters.randomElement()! })
-        return "\(prefix)\(suffix)"
     }
 }
 
 // MARK: - Trade Recap Record Model
+// Note: CodableChartMarker is defined in TradeRecapView.swift
 struct TradeRecapRecord: Codable, Identifiable {
     let id: String
     let userId: String
@@ -609,9 +306,69 @@ struct TradeRecapRecord: Codable, Identifiable {
     let totalBuyAmount: Double
     let totalSells: Int
     let totalSellAmount: Double
-    let tickHistory: String? // JSON string of [Double]
-    let chartMarkers: String? // JSON string of markers
+    let tickHistory: [Double]? // JSONB array from Supabase
+    let chartMarkers: [CodableChartMarker]? // JSONB array from Supabase
     let createdAt: Date?
+    
+    // User display info for clips
+    let username: String?
+    let referralLink: String?
+    let profileImageUrl: String?
+    let tradeOpenedAt: Date?
+    let tradeClosedAt: Date?
+    
+    // Custom init for manual creation (backend trades without replay data)
+    init(
+        id: String,
+        userId: String,
+        asset: String,
+        direction: String,
+        leverage: Int,
+        entryPrice: Double,
+        closePrice: Double,
+        betAmount: Double,
+        totalPnl: Double,
+        finalPnl: Double,
+        realizedPnl: Double,
+        tradeDuration: Double,
+        totalBuys: Int,
+        totalBuyAmount: Double,
+        totalSells: Int,
+        totalSellAmount: Double,
+        tickHistory: [Double]?,
+        chartMarkers: [CodableChartMarker]?,
+        createdAt: Date?,
+        username: String?,
+        referralLink: String?,
+        profileImageUrl: String?,
+        tradeOpenedAt: Date?,
+        tradeClosedAt: Date?
+    ) {
+        self.id = id
+        self.userId = userId
+        self.asset = asset
+        self.direction = direction
+        self.leverage = leverage
+        self.entryPrice = entryPrice
+        self.closePrice = closePrice
+        self.betAmount = betAmount
+        self.totalPnl = totalPnl
+        self.finalPnl = finalPnl
+        self.realizedPnl = realizedPnl
+        self.tradeDuration = tradeDuration
+        self.totalBuys = totalBuys
+        self.totalBuyAmount = totalBuyAmount
+        self.totalSells = totalSells
+        self.totalSellAmount = totalSellAmount
+        self.tickHistory = tickHistory
+        self.chartMarkers = chartMarkers
+        self.createdAt = createdAt
+        self.username = username
+        self.referralLink = referralLink
+        self.profileImageUrl = profileImageUrl
+        self.tradeOpenedAt = tradeOpenedAt
+        self.tradeClosedAt = tradeClosedAt
+    }
     
     enum CodingKeys: String, CodingKey {
         case id
@@ -633,36 +390,47 @@ struct TradeRecapRecord: Codable, Identifiable {
         case tickHistory = "tick_history"
         case chartMarkers = "chart_markers"
         case createdAt = "created_at"
+        case username
+        case referralLink = "referral_link"
+        case profileImageUrl = "profile_image_url"
+        case tradeOpenedAt = "trade_opened_at"
+        case tradeClosedAt = "trade_closed_at"
     }
     
-    // Parse tick history from JSON string
+    // Get tick history as CGFloat array
     func getTickHistory() -> [CGFloat] {
-        guard let tickHistoryString = tickHistory,
-              let data = tickHistoryString.data(using: .utf8),
-              let doubles = try? JSONDecoder().decode([Double].self, from: data) else {
-            return []
-        }
-        return doubles.map { CGFloat($0) }
+        guard let history = tickHistory else { return [] }
+        return history.map { CGFloat($0) }
     }
     
-    // Parse chart markers from JSON string
+    // Get chart markers converted to ChartMarker type
     func getChartMarkers() -> [ChartMarker] {
-        guard let markersString = chartMarkers,
-              let data = markersString.data(using: .utf8),
-              let markersArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return []
-        }
-        
-        return markersArray.compactMap { dict -> ChartMarker? in
-            guard let typeString = dict["type"] as? String,
-                  let tickIndex = dict["tickIndex"] as? Int,
-                  let pnlValue = dict["pnlValue"] as? Double else {
-                return nil
-            }
-            
-            let type: ChartOverlayType = typeString == "buy" ? .buy : .sell
-            return ChartMarker(type: type, tickIndex: tickIndex, pnlValue: CGFloat(pnlValue))
+        guard let markers = chartMarkers else { return [] }
+        return markers.map { marker in
+            let type: ChartOverlayType = marker.type == "buy" ? .buy : .sell
+            return ChartMarker(type: type, tickIndex: marker.tickIndex, pnlValue: CGFloat(marker.pnlValue))
         }
     }
 }
 
+// MARK: - User Profile Image Record (for leaderboard enrichment)
+struct UserProfileImageRecord: Codable {
+    let walletAddress: String
+    let profileImageUrl: String?
+    
+    enum CodingKeys: String, CodingKey {
+        case walletAddress = "wallet_address"
+        case profileImageUrl = "profile_image_url"
+    }
+}
+
+// MARK: - User Profile by Username Record (for leaderboard with truncated wallets)
+struct UserProfileByUsernameRecord: Codable {
+    let username: String?
+    let profileImageUrl: String?
+    
+    enum CodingKeys: String, CodingKey {
+        case username
+        case profileImageUrl = "profile_image_url"
+    }
+}

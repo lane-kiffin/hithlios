@@ -145,10 +145,61 @@ Get balance only.
     "available": 1200.00,
     "locked": 1000.00,
     "unrealizedPnl": 150.00,
-    "realizedPnl": 100.00
-  }
+    "realizedPnl": 100.00,
+    "biggestWin": 250.00,
+    "biggestWinCollateral": 100.00
+  },
+  "walletAddress": "0x..."
 }
 ```
+
+**Biggest Win Fields:**
+- `biggestWin` - Dollar amount of the largest single-position profit
+- `biggestWinCollateral` - Collateral used for that trade (for calculating % return in UI: `biggestWin / biggestWinCollateral * 100`)
+
+### GET /api/user/history
+
+Get trade history (closed positions).
+
+**Query Parameters:**
+- `offset` (optional, default: 0) - Pagination offset
+- `limit` (optional, default: 20, max: 100) - Number of trades to return
+
+```json
+{
+  "trades": [
+    {
+      "positionId": "uuid",
+      "userId": "uuid",
+      "market": "ETH",
+      "side": "LONG",
+      "size": 0.5,
+      "leverage": 20,
+      "entryPrice": 2000.00,
+      "notional": 1000.00,
+      "collateral": 50.00,
+      "stopLossPrice": 1950.00,
+      "liquidationPrice": 1900.00,
+      "unrealizedPnl": 0,
+      "status": "CLOSED",
+      "openedAt": 1702345600000,
+      "closedAt": 1702346500000,
+      "closePrice": 2100.00,
+      "realizedPnl": 25.00,
+      "lastUpdatedAt": 1702346500000
+    }
+  ],
+  "total": 45,
+  "offset": 0,
+  "limit": 20
+}
+```
+
+**Notes:**
+- Returns trades in reverse chronological order (newest first)
+- Includes full position details for each closed trade
+- `realizedPnl` is the profit/loss for that specific trade
+- Partial closes are stored as separate history entries
 
 ### GET /api/user/positions
 
@@ -527,7 +578,8 @@ const close = await fetch('http://localhost:3001/api/user/close', {
 6. **Add to Position** (optional) - `POST /api/user/trade/position/:id/add`
 7. **Sell Half** (optional) - `POST /api/user/trade/position/:id/sell-half`
 8. **Close Position** - `POST /api/user/close`
-9. **View Leaderboard** - `GET /api/leaderboard`
+9. **View Trade History** - `GET /api/user/history`
+10. **View Leaderboard** - `GET /api/leaderboard`
 
 ### Position Lifecycle
 

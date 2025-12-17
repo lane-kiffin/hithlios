@@ -8,6 +8,7 @@ struct HistoryView: View {
     @State private var trades: [TradeRecapRecord] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var selectedTradeForReplay: TradeRecapRecord?
     
     private let accentGreen = Color(red: 0.2, green: 0.95, blue: 0.5)
     private let accentRed = Color(red: 1.0, green: 0.35, blue: 0.35)
@@ -46,8 +47,8 @@ struct HistoryView: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(trades) { trade in
-                                TradeRecapCard(trade: trade) {
-                                    // Replay disabled for now
+                                TradeRecapCard(trade: trade, hasReplayData: trade.tickHistory != nil && !(trade.tickHistory?.isEmpty ?? true)) {
+                                    selectedTradeForReplay = trade
                                 }
                             }
                         }
@@ -60,6 +61,11 @@ struct HistoryView: View {
         }
         .onAppear {
             fetchTradeHistory()
+        }
+        .fullScreenCover(item: $selectedTradeForReplay) { trade in
+            TradeReplayView(trade: trade) {
+                selectedTradeForReplay = nil
+            }
         }
     }
     
@@ -104,13 +110,41 @@ struct HistoryView: View {
         errorMessage = nil
         
         Task {
+            let userId = privyManager.userId ?? ""
+            print("📜 Fetching trade history for userId: \(userId)")
+            
+            // First try to fetch from Supabase (has full replay data with tick history)
             do {
-                // Fetch history from backend API
+                let supabaseTrades = try await SupabaseManager.shared.fetchTradeRecaps(
+                    userId: userId,
+                    limit: 100
+                )
+                print("📜 Supabase returned \(supabaseTrades.count) trade recaps")
+            } catch {
+                print("❌ Supabase fetch error: \(error)")
+            }
+            
+            let supabaseTrades = try? await SupabaseManager.shared.fetchTradeRecaps(
+                userId: userId,
+                limit: 100
+            )
+            
+            // Also fetch from backend API for any trades not in Supabase
+            var allTrades: [TradeRecapRecord] = supabaseTrades ?? []
+            
+            do {
                 let historyResponse = try await BackendAPIManager.shared.fetchHistory(limit: 100, offset: 0)
                 
-                // Convert backend HistoryTrade to TradeRecapRecord
-                let convertedTrades = historyResponse.trades.map { historyTrade -> TradeRecapRecord in
-                    TradeRecapRecord(
+                // Only add backend trades that aren't already in Supabase
+                let supabaseIds = Set(allTrades.map { $0.id })
+                
+                let backendOnlyTrades = historyResponse.trades.compactMap { historyTrade -> TradeRecapRecord? in
+                    // Skip if we already have this trade from Supabase
+                    if supabaseIds.contains(historyTrade.positionId) {
+                        return nil
+                    }
+                    
+                    return TradeRecapRecord(
                         id: historyTrade.positionId,
                         userId: historyTrade.userId,
                         asset: historyTrade.asset,
@@ -120,30 +154,47 @@ struct HistoryView: View {
                         closePrice: historyTrade.closePrice,
                         betAmount: historyTrade.betAmount,
                         totalPnl: historyTrade.totalPnl,
-                        finalPnl: historyTrade.totalPnl, // Backend doesn't separate final/realized
+                        finalPnl: historyTrade.totalPnl,
                         realizedPnl: historyTrade.totalPnl,
                         tradeDuration: historyTrade.tradeDuration,
-                        totalBuys: 1, // Backend doesn't track this
+                        totalBuys: 1,
                         totalBuyAmount: historyTrade.betAmount,
-                        totalSells: 0, // Backend doesn't track this
+                        totalSells: 0,
                         totalSellAmount: 0.0,
-                        tickHistory: nil, // Backend doesn't store tick history
-                        chartMarkers: nil, // Backend doesn't store chart markers
-                        createdAt: historyTrade.createdAt
+                        tickHistory: nil,
+                        chartMarkers: nil,
+                        createdAt: historyTrade.createdAt,
+                        username: nil,
+                        referralLink: nil,
+                        profileImageUrl: nil,
+                        tradeOpenedAt: nil,
+                        tradeClosedAt: nil
                     )
                 }
                 
+                allTrades.append(contentsOf: backendOnlyTrades)
+                
                 await MainActor.run {
-                    self.trades = convertedTrades.sorted { 
+                    self.trades = allTrades.sorted { 
                         ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
                     }
                     self.isLoading = false
                 }
             } catch {
-                await MainActor.run {
-                    self.errorMessage = error.localizedDescription
-                    self.isLoading = false
-                    print("❌ Failed to fetch trade history: \(error.localizedDescription)")
+                // If backend fails but we have Supabase data, still show it
+                if !allTrades.isEmpty {
+                    await MainActor.run {
+                        self.trades = allTrades.sorted { 
+                            ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
+                        }
+                        self.isLoading = false
+                    }
+                } else {
+                    await MainActor.run {
+                        self.errorMessage = error.localizedDescription
+                        self.isLoading = false
+                        print("❌ Failed to fetch trade history: \(error.localizedDescription)")
+                    }
                 }
             }
         }
@@ -203,6 +254,7 @@ struct HistoryView: View {
 // MARK: - Trade Recap Card
 struct TradeRecapCard: View {
     let trade: TradeRecapRecord
+    let hasReplayData: Bool
     let onReplay: () -> Void
     
     private var isProfitable: Bool {
@@ -288,9 +340,12 @@ struct TradeRecapCard: View {
             
             Spacer()
             
-            // Right side: Replay button (disabled/greyed out)
+            // Right side: Replay button (enabled when has replay data)
             Button(action: {
-                // Replay disabled for now - do nothing
+                if hasReplayData {
+                    HapticManager.shared.buttonPress()
+                    onReplay()
+                }
             }) {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill")
@@ -298,13 +353,17 @@ struct TradeRecapCard: View {
                     Text("Replay")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                 }
-                .foregroundColor(.white.opacity(0.3))
+                .foregroundColor(hasReplayData ? .white : .white.opacity(0.3))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.1))
+                .background(hasReplayData ? accentColor.opacity(0.2) : Color.white.opacity(0.1))
                 .cornerRadius(10)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(hasReplayData ? accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
+                )
             }
-            .disabled(true)
+            .disabled(!hasReplayData)
         }
         .padding(16)
         .background(glassBackground)

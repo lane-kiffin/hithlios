@@ -94,6 +94,14 @@ struct TradeRecapView: View {
     @State private var showDuration = false
     @State private var showButtons = false
     
+    // Story-style animation states
+    @State private var storyPhase: Int = 0  // 0=start, 1=chart, 2=pnl, 3=stats, 4=actions
+    @State private var chartProgress: CGFloat = 0
+    @State private var pnlScale: CGFloat = 0.5
+    @State private var pnlOpacity: Double = 0
+    @State private var statsOpacity: Double = 0
+    @State private var actionsOpacity: Double = 0
+    
     
     // Milestone celebration states
     @State private var currentMilestone: (emoji: String, text: String)? = nil
@@ -140,8 +148,8 @@ struct TradeRecapView: View {
     
     var body: some View {
         ZStack {
-            // Particle effects overlay (behind content)
-            if showPNL {
+            // Particle effects overlay (behind content) - triggers on PNL reveal
+            if storyPhase >= 2 {
                 ParticleEffectView(
                     isWin: isProfitable,
                     intensity: min(1.0, max(0.3, abs(totalPNL / max(totalBuyAmount, 1)))),
@@ -151,39 +159,53 @@ struct TradeRecapView: View {
                 .transition(.opacity)
             }
             
-            VStack(spacing: 12) {
-                // Chart Recap with PNL Overlay
-                if showPNL {
-                    chartRecapCard
-                        .transition(.opacity)
-                }
+            // Story-style vertical layout
+            VStack(spacing: 0) {
+                Spacer()
                 
-                // Entry / Close Prices
-                if showPrices {
-                    pricesCard
+                // Animated Chart Section (expands from center)
+                if storyPhase >= 1 {
+                    storyChartSection
                         .transition(.asymmetric(
-                            insertion: .scale(scale: 0.8).combined(with: .opacity),
+                            insertion: .scale(scale: 0.9).combined(with: .opacity),
                             removal: .opacity
                         ))
                 }
                 
-                // Trade Activity (Buys/Sells) + Duration combined
-                if showDuration {
-                    activityDurationCard
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.8).combined(with: .opacity),
-                            removal: .opacity
-                        ))
+                // PNL Reveal (big impact)
+                if storyPhase >= 2 {
+                    storyPnlSection
+                        .scaleEffect(pnlScale)
+                        .opacity(pnlOpacity)
                 }
                 
-                // Action Buttons
-                if showButtons {
-                    actionButtons
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .bottom).combined(with: .opacity),
-                            removal: .opacity
-                        ))
+                Spacer()
+                
+                // Stats row (fades in)
+                if storyPhase >= 3 {
+                    storyStatsSection
+                        .opacity(statsOpacity)
                 }
+                
+                // Action buttons (slides up)
+                if storyPhase >= 4 {
+                    storyActionsSection
+                        .opacity(actionsOpacity)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 16)
+            
+            // Tap hint overlay (early phases)
+            if storyPhase < 2 {
+                VStack {
+                    Spacer()
+                    Text("tap to continue")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.4))
+                        .padding(.bottom, 40)
+                }
+                .allowsHitTesting(false)
             }
             
             // Milestone Celebration Overlay
@@ -269,10 +291,430 @@ struct TradeRecapView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            advanceStory()
+        }
         .onAppear {
-            animateIn()
             loadProfileImage()
+            startStoryAnimation()
+        }
+    }
+    
+    // MARK: - Story Animation Control
+    private func startStoryAnimation() {
+        // Auto-advance through story phases
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            storyPhase = 1
+        }
+        
+        // Chart draws in
+        withAnimation(.easeInOut(duration: 1.2).delay(0.3)) {
+            chartProgress = 1.0
+        }
+        
+        // PNL reveals after chart
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+                storyPhase = 2
+                pnlScale = 1.15
+                pnlOpacity = 1.0
+            }
+            HapticManager.shared.tradeComplete()
+            
+            // Settle PNL scale
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    pnlScale = 1.0
+                }
+            }
+        }
+        
+        // Stats fade in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            withAnimation(.easeOut(duration: 0.4)) {
+                storyPhase = 3
+                statsOpacity = 1.0
+            }
+        }
+        
+        // Actions slide up
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                storyPhase = 4
+                actionsOpacity = 1.0
+            }
+        }
+    }
+    
+    private func advanceStory() {
+        // Allow tapping to skip ahead
+        if storyPhase < 4 {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                storyPhase = 4
+                chartProgress = 1.0
+                pnlScale = 1.0
+                pnlOpacity = 1.0
+                statsOpacity = 1.0
+                actionsOpacity = 1.0
+            }
+            HapticManager.shared.buttonPress()
+        }
+    }
+    
+    // MARK: - Story Chart Section
+    private var storyChartSection: some View {
+        ZStack {
+            // Chart background
+            RoundedRectangle(cornerRadius: 20)
+                .fill(Color.black.opacity(0.4))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+            
+            GeometryReader { geo in
+                let width = geo.size.width - 32
+                let height = geo.size.height - 24
+                
+                ZStack {
+                    // Grid
+                    staticGridView(width: width, height: height)
+                        .offset(x: 16, y: 12)
+                    
+                    // Entry line
+                    entryLineWithPrice(width: width, height: height)
+                        .offset(x: 16, y: 12)
+                    
+                    // Animated chart line
+                    animatedStoryChartLine(width: width, height: height, progress: chartProgress)
+                        .offset(x: 16, y: 12)
+                    
+                    // Markers (appear as chart reaches them)
+                    animatedMarkersView(width: width, height: height, progress: chartProgress)
+                        .offset(x: 16, y: 12)
+                }
+            }
+        }
+        .frame(height: 180)
+    }
+    
+    // MARK: - Animated Story Chart Line
+    private func animatedStoryChartLine(width: CGFloat, height: CGFloat, progress: CGFloat) -> some View {
+        let ticks = tickHistory
+        let visibleCount = Int(CGFloat(ticks.count) * progress)
+        let visibleTicks = Array(ticks.prefix(max(1, visibleCount)))
+        
+        let pointCount = max(ticks.count, 2)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let maxScale = height * 0.8
+        let availableHeight = maxScale / 2
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        
+        return ZStack {
+            // Gradient fill
+            if visibleTicks.count > 1 {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height / 2))
+                    
+                    for (index, tick) in visibleTicks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    
+                    let lastX = CGFloat(visibleTicks.count - 1) * stepX
+                    path.addLine(to: CGPoint(x: lastX, y: height / 2))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.3),
+                            accentColor.opacity(0.05),
+                            accentColor.opacity(0)
+                        ],
+                        startPoint: isProfitable ? .top : .bottom,
+                        endPoint: isProfitable ? .bottom : .top
+                    )
+                )
+                .frame(width: width, height: height)
+            }
+            
+            // Line
+            if visibleTicks.count > 1 {
+                Path { path in
+                    for (index, tick) in visibleTicks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(
+                    LinearGradient(
+                        colors: [accentColor.opacity(0.4), accentColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                )
+                .shadow(color: accentColor.opacity(0.6), radius: 5)
+                .frame(width: width, height: height)
+            }
+            
+            // Animated end dot
+            if let lastTick = visibleTicks.last, visibleTicks.count > 0 {
+                let lastX = CGFloat(visibleTicks.count - 1) * stepX
+                let lastY = (height / 2) - (lastTick * scaleFactor)
+                
+                ZStack {
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 16, height: 16)
+                        .blur(radius: 8)
+                        .opacity(0.6)
+                    
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: accentColor.opacity(0.9), radius: 6)
+                }
+                .position(x: lastX, y: lastY)
+                .frame(width: width, height: height)
+            }
+        }
+        .frame(width: width, height: height)
+        .drawingGroup()
+    }
+    
+    // MARK: - Animated Markers (appear as chart reaches them)
+    private func animatedMarkersView(width: CGFloat, height: CGFloat, progress: CGFloat) -> some View {
+        let ticks = tickHistory
+        let currentVisibleIndex = Int(CGFloat(ticks.count) * progress)
+        
+        let pointCount = max(ticks.count, 2)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let maxScale = height * 0.8
+        let availableHeight = maxScale / 2
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        
+        return ZStack {
+            ForEach(chartMarkers) { marker in
+                if marker.tickIndex < ticks.count && marker.tickIndex >= 0 && marker.tickIndex <= currentVisibleIndex {
+                    let x = CGFloat(marker.tickIndex) * stepX
+                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
+                    
+                    Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 22, height: 22)
+                        .shadow(color: marker.type.color.opacity(0.6), radius: 4)
+                        .position(x: x, y: y - 14)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+    
+    // MARK: - Story PNL Section
+    private var storyPnlSection: some View {
+        VStack(spacing: 6) {
+            // Label
+            Text("REALIZED P&L")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .tracking(2)
+                .foregroundColor(.white.opacity(0.5))
+            
+            // Big PNL number
+            HStack(spacing: 0) {
+                Text(isProfitable ? "+" : "-")
+                    .font(.system(size: 18, weight: .black))
+                    .foregroundColor(accentColor)
+                Text("$")
+                    .font(.system(size: 44, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+                Text(String(format: "%.2f", abs(totalPNL)))
+                    .font(.system(size: 44, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+            }
+            .shadow(color: accentColor.opacity(0.8), radius: 20)
+            
+            // Percentage
+            HStack(spacing: 6) {
+                Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                    .font(.system(size: 14, weight: .bold))
+                Text(String(format: "%.1f%%", abs((totalPNL / totalBuyAmount) * 100)))
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+            }
+            .foregroundColor(accentColor)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(accentColor.opacity(0.15))
+            )
+        }
+        .padding(.vertical, 20)
+    }
+    
+    // MARK: - Story Stats Section
+    private var storyStatsSection: some View {
+        HStack(spacing: 24) {
+            // Duration
+            VStack(spacing: 2) {
+                Image(systemName: "clock")
+                    .font(.system(size: 14))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(formatDuration(tradeDuration))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+            }
+            
+            // Divider
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 30)
+            
+            // Entry → Exit
+            VStack(spacing: 2) {
+                Text("ENTRY → EXIT")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text("\(formatPriceShort(entryPrice)) → \(formatPriceShort(closePrice))")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.8))
+            }
+            
+            // Divider
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 30)
+            
+            // Buys
+            VStack(spacing: 2) {
+                Image("green-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 14, height: 14)
+                Text("\(totalBuys) × $\(String(format: "%.0f", totalBuyAmount))")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.3))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+        )
+        .padding(.bottom, 12)
+    }
+    
+    // MARK: - Story Actions Section
+    private var storyActionsSection: some View {
+        VStack(spacing: 10) {
+            // Share row
+            HStack(spacing: 10) {
+                // Clip It
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    downloadRecapClip()
+                }) {
+                    HStack(spacing: 6) {
+                        if isDownloading {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        Text(isDownloading ? "Creating..." : "Clip It")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.white.opacity(0.1))
+                    )
+                }
+                .disabled(isDownloading)
+                
+                // Share
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onShare()
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Share")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.white.opacity(0.1))
+                    )
+                }
+            }
+            
+            // Spin Again (full width, prominent)
+            Button(action: {
+                HapticManager.shared.buttonPress()
+                onSpinAgain()
+            }) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("Spin Again")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                }
+                .foregroundColor(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                )
+                .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+    
+    // MARK: - Short Price Formatter
+    private func formatPriceShort(_ price: Double) -> String {
+        if price >= 1000 {
+            return String(format: "$%.0f", price)
+        } else if price >= 1 {
+            return String(format: "$%.2f", price)
+        } else {
+            return String(format: "$%.4f", price)
         }
     }
     
@@ -310,7 +752,214 @@ struct TradeRecapView: View {
         }
     }
     
-    // MARK: - Chart Recap Card with PNL Overlay
+    // MARK: - Combined PNL + Chart Card
+    private var combinedPnlChartCard: some View {
+        VStack(spacing: 0) {
+            // Top section: PNL Display
+            VStack(spacing: 4) {
+                // Duration on top right
+                HStack {
+                    Spacer()
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.6))
+                        
+                        Text(formatDuration(tradeDuration))
+                            .font(.system(size: 16, weight: .black, design: .monospaced))
+                            .foregroundColor(.white)
+                    }
+                }
+                
+                // PNL centered
+                VStack(alignment: .center, spacing: 4) {
+                    Text("REALIZED P&L")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(1)
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    HStack(spacing: 0) {
+                        Text(isProfitable ? "+" : "-")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(accentColor)
+                        Text("$")
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .foregroundColor(accentColor)
+                        Text(String(format: "%.2f", abs(totalPNL)))
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .foregroundColor(accentColor)
+                    }
+                    .shadow(color: accentColor.opacity(0.6), radius: 12)
+                    
+                    HStack(spacing: 4) {
+                        Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(String(format: "%.1f%%", abs((totalPNL / totalBuyAmount) * 100)))
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(accentColor)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            
+            // Divider
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // Bottom section: Chart with entry/exit prices
+            chartWithPricesSection
+                .frame(height: 160)
+        }
+        .background(glassBackground(color: accentColor))
+    }
+    
+    // MARK: - Chart Section (prices shown in footer below)
+    private var chartWithPricesSection: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width - 32
+            let height = geometry.size.height - 16
+            
+            ZStack(alignment: .topLeading) {
+                // Grid
+                staticGridView(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Entry line (dashed baseline)
+                entryLineWithPrice(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Static chart line
+                staticChartLine(width: width, height: height)
+                    .offset(x: 16, y: 8)
+                
+                // Static markers (buy/sell)
+                staticMarkersView(width: width, height: height)
+                    .offset(x: 16, y: 8)
+            }
+        }
+    }
+    
+    // MARK: - Entry Line (dashed baseline)
+    private func entryLineWithPrice(width: CGFloat, height: CGFloat) -> some View {
+        // Dashed entry line only (price shown in footer below)
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: height / 2))
+            path.addLine(to: CGPoint(x: width, y: height / 2))
+        }
+        .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        .frame(width: width, height: height)
+    }
+    
+    // MARK: - Exit Price Label
+    private func exitPriceLabel(width: CGFloat, height: CGFloat) -> some View {
+        let ticks = tickHistory
+        let pointCount = max(ticks.count, 2)
+        let stepX = width / CGFloat(pointCount - 1)
+        
+        // Calculate Y position for exit based on final tick
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let maxScale = height * 0.8
+        let availableHeight = maxScale / 2
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        
+        let lastTick = ticks.last ?? 0
+        let lastX = CGFloat(ticks.count - 1) * stepX
+        let lastY = (height / 2) - (lastTick * scaleFactor)
+        
+        return ZStack {
+            // Exit price label near end
+            Text(formatPrice(closePrice))
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundColor(accentColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(Color.black.opacity(0.5))
+                        .overlay(
+                            Capsule()
+                                .stroke(accentColor.opacity(0.3), lineWidth: 1)
+                        )
+                )
+                .position(x: min(lastX, width - 35), y: lastY - 16)
+                .frame(width: width, height: height)
+        }
+        .frame(width: width, height: height)
+    }
+    
+    // MARK: - Activity Card (Buys/Sells only)
+    private var activityCard: some View {
+        HStack(spacing: 0) {
+            // Buys section
+            HStack(spacing: 10) {
+                Image("green-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 16, height: 16)
+                
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("BUYS")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    HStack(spacing: 4) {
+                        Text("\(totalBuys)")
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .foregroundColor(.white)
+                        
+                        Text("$\(String(format: "%.0f", totalBuyAmount))")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            
+            // Divider
+            Rectangle()
+                .fill(Color.white.opacity(0.1))
+                .frame(width: 1, height: 40)
+            
+            // Sells section
+            HStack(spacing: 10) {
+                Image("red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 16, height: 16)
+                
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SELLS")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(0.5)
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    HStack(spacing: 4) {
+                        Text("\(totalSells)")
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .foregroundColor(.white)
+                        
+                        Text("$\(String(format: "%.0f", totalSellAmount))")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(glassBackgroundSubtle)
+    }
+    
+    // MARK: - Chart Recap Card with PNL Overlay (kept for reference/video generation)
     private var chartRecapCard: some View {
         ZStack {
             // Static Chart Background - match live chart proportions
@@ -669,39 +1318,6 @@ struct TradeRecapView: View {
         }
     }
     
-    // MARK: - Prices Card
-    private var pricesCard: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("ENTRY")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text(formatPrice(entryPrice))
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
-                    .foregroundColor(.white)
-            }
-            
-            Spacer()
-            
-            Image(systemName: "arrow.right")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundColor(.white.opacity(0.3))
-            
-            Spacer()
-            
-            VStack(alignment: .trailing, spacing: 4) {
-                Text("CLOSE")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text(formatPrice(closePrice))
-                    .font(.system(size: 16, weight: .black, design: .monospaced))
-                    .foregroundColor(accentColor)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .background(glassBackgroundSubtle)
-    }
     
     // MARK: - Activity Card (Buys/Sells)
     private var activityDurationCard: some View {
@@ -772,21 +1388,18 @@ struct TradeRecapView: View {
                 // Clip It Button
                 Button(action: {
                     HapticManager.shared.buttonPress()
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
-                        showComingSoon = true
-                    }
-                    // Auto-dismiss after 2 seconds
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(2))
-                        withAnimation(.easeOut(duration: 0.3)) {
-                            showComingSoon = false
-                        }
-                    }
+                    downloadRecapClip()
                 }) {
                     HStack(spacing: 8) {
-                        Image(systemName: "video.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("Clip It")
+                        if isDownloading {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        Text(isDownloading ? "Creating..." : "Clip It")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(.white)
@@ -824,6 +1437,7 @@ struct TradeRecapView: View {
                     )
                     .shadow(color: Color(red: 0.5, green: 0.3, blue: 0.9).opacity(0.3), radius: 8, x: 0, y: 4)
                 }
+                .disabled(isDownloading)
                 
                 // Share Button
                 Button(action: {
@@ -965,12 +1579,12 @@ struct TradeRecapView: View {
         }
     }
     
-    // MARK: - Generate Clip Video
+    // MARK: - Generate Clip Video (TikTok Native 9:16 Vertical Format)
     @MainActor
     private func generateClipVideo() async -> URL? {
-        let size = CGSize(width: 1080, height: 1080) // Square video format
-        let fps: Int32 = 30
-        let duration: Double = 3.0 // 3 second video
+        let size = CGSize(width: 1080, height: 1920) // TikTok/Reels 9:16 vertical format
+        let fps: Int32 = 60 // 60fps for buttery smooth animation
+        let duration: Double = 5.0 // 5 second video for dramatic reveals
         let totalFrames = Int(duration * Double(fps))
         
         // Create temporary file URL
@@ -1024,8 +1638,8 @@ struct TradeRecapView: View {
             let progress = CGFloat(frame) / CGFloat(totalFrames - 1)
             let presentationTime = CMTime(value: frameCount, timescale: fps)
             
-            // Create view with current progress
-            let animatedClipView = AnimatedClipViewWithProgress(
+            // Create TikTok Native vertical clip view with current progress
+            let animatedClipView = TikTokClipView(
                 trade: trade,
                 totalPNL: totalPNL,
                 finalPNL: finalPNL,
@@ -1311,10 +1925,10 @@ struct AnimatedClipViewWithProgress: View {
     
     private var headerSection: some View {
         HStack {
-            Image("logo1")
+            Image("logo2")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(height: 48)
+                .frame(height: 80)
             
             Spacer()
             
@@ -1414,32 +2028,75 @@ struct AnimatedClipViewWithProgress: View {
         .frame(height: 280)
     }
     
+    // Pre-interpolate tick history for ultra-smooth animation
+    private func interpolatedTickHistory(targetCount: Int = 300) -> [CGFloat] {
+        guard tickHistory.count > 1 else { return tickHistory }
+        
+        var result: [CGFloat] = []
+        let sourceCount = tickHistory.count
+        
+        for i in 0..<targetCount {
+            let t = CGFloat(i) / CGFloat(targetCount - 1)
+            let sourceIndex = t * CGFloat(sourceCount - 1)
+            let lowerIndex = Int(floor(sourceIndex))
+            let upperIndex = min(lowerIndex + 1, sourceCount - 1)
+            let fraction = sourceIndex - CGFloat(lowerIndex)
+            
+            // Smooth interpolation using smoothstep
+            let smoothFraction = fraction * fraction * (3 - 2 * fraction)
+            let value = tickHistory[lowerIndex] + (tickHistory[upperIndex] - tickHistory[lowerIndex]) * smoothFraction
+            result.append(value)
+        }
+        
+        return result
+    }
+    
     private func animatedClipChartLine(width: CGFloat, height: CGFloat) -> some View {
-        let visibleTickCount = Int(animationProgress * CGFloat(tickHistory.count))
-        let visibleTicks = Array(tickHistory.prefix(max(1, visibleTickCount)))
+        guard tickHistory.count > 1 else { return AnyView(EmptyView()) }
         
-        guard visibleTicks.count > 1 else { return AnyView(EmptyView()) }
+        // Use pre-interpolated smooth data
+        let smoothTicks = interpolatedTickHistory(targetCount: 300)
+        let totalPoints = smoothTicks.count
+        let stepX = width / CGFloat(totalPoints - 1)
         
-        let pointCount = max(tickHistory.count, 30)
-        let stepX = width / CGFloat(max(pointCount - 1, 1))
+        let minTick = smoothTicks.min() ?? 0
+        let maxTick = smoothTicks.max() ?? 0
+        let maxScale = height * 0.75
+        let availableHeight = maxScale / 2
         
-        let minTick = tickHistory.min() ?? 0
-        let maxTick = tickHistory.max() ?? 0
-        let maxScale = height * 0.75 // Increased for more exciting movements
-        let availableHeight = maxScale / 2 // Half of maxScale above and below center
-        
-        // Calculate scale factor to ensure both min and max ticks fit within bounds
         let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
+        // Apply easing for smooth acceleration/deceleration
+        let easedProgress = easeInOutCubic(Double(animationProgress))
+        
+        // Calculate exact position with eased progress
+        let exactPosition = CGFloat(easedProgress) * CGFloat(totalPoints - 1)
+        let currentIndex = Int(floor(exactPosition))
+        let fraction = exactPosition - CGFloat(currentIndex)
+        
         var points: [CGPoint] = []
-        for (index, tick) in visibleTicks.enumerated() {
-            let x = CGFloat(index) * stepX
-            // Clamp Y to prevent overflow
-            let y = (height / 2) - (tick * scaleFactor)
+        
+        // Add all points up to current index
+        for i in 0...min(currentIndex, totalPoints - 1) {
+            let x = CGFloat(i) * stepX
+            let y = (height / 2) - (smoothTicks[i] * scaleFactor)
             points.append(CGPoint(x: x, y: y))
         }
+        
+        // Add interpolated point for smooth animation between ticks
+        if currentIndex < totalPoints - 1 && fraction > 0 {
+            let currentTick = smoothTicks[currentIndex]
+            let nextTick = smoothTicks[currentIndex + 1]
+            let interpolatedTick = currentTick + (nextTick - currentTick) * fraction
+            
+            let x = exactPosition * stepX
+            let y = (height / 2) - (interpolatedTick * scaleFactor)
+            points.append(CGPoint(x: x, y: y))
+        }
+        
+        guard points.count > 1 else { return AnyView(EmptyView()) }
         
         return AnyView(
             ZStack {
@@ -1529,6 +2186,11 @@ struct AnimatedClipViewWithProgress: View {
             }
             .drawingGroup()
         )
+    }
+    
+    // Easing function for smooth animation acceleration/deceleration
+    private func easeInOutCubic(_ t: Double) -> Double {
+        return t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
     }
     
     private func animatedClipMarkers(width: CGFloat, height: CGFloat) -> some View {
@@ -1844,10 +2506,10 @@ struct TradeRecapClipView: View {
     // MARK: - Header
     private var headerSection: some View {
         HStack {
-            Image("logo1")
+            Image("logo2")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(height: 48)
+                .frame(height: 80)
             
             Spacer()
             
@@ -2258,5 +2920,360 @@ private struct ClipChip: View {
                         .stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
         )
+    }
+}
+
+// MARK: - TikTok Native Vertical Clip View (9:16 format) - Cash App Style
+struct TikTokClipView: View {
+    let trade: SlotGameState.MysteryTrade
+    let totalPNL: Double
+    let finalPNL: Double
+    let realizedPNL: Double
+    let entryPrice: Double
+    let closePrice: Double
+    let closeTime: Date
+    let betAmount: Double
+    let totalBuys: Int
+    let totalBuyAmount: Double
+    let totalSells: Int
+    let totalSellAmount: Double
+    let tradeDuration: TimeInterval
+    let username: String
+    let referralLink: String
+    let profileImage: UIImage?
+    let tickHistory: [CGFloat]
+    let chartMarkers: [ChartMarker]
+    let animationProgress: CGFloat // 0.0 to 1.0
+    
+    private var isProfit: Bool { totalPNL >= 0 }
+    
+    // Cash App style vibrant colors
+    private var bgColor: Color {
+        isProfit ? Color(red: 0.0, green: 0.85, blue: 0.35) : Color(red: 1.0, green: 0.25, blue: 0.25)
+    }
+    
+    private var percent: Double { (totalPNL / max(betAmount, 1)) * 100 }
+    
+    // Animation phases - simpler, punchier timing
+    // Phase 1: 0.00 - 0.25 = Build up (show asset info)
+    // Phase 2: 0.25 - 0.50 = Number counting up
+    // Phase 3: 0.50 - 0.75 = Hold on final number
+    // Phase 4: 0.75 - 1.00 = Show footer/CTA
+    
+    private var introProgress: Double {
+        if animationProgress < 0.25 { return easeOutCubic(animationProgress / 0.25) }
+        return 1.0
+    }
+    
+    private var numberProgress: Double {
+        if animationProgress < 0.25 { return 0 }
+        if animationProgress < 0.50 { return easeOutCubic((animationProgress - 0.25) / 0.25) }
+        return 1.0
+    }
+    
+    private var footerProgress: Double {
+        if animationProgress < 0.70 { return 0 }
+        return easeOutCubic((animationProgress - 0.70) / 0.30)
+    }
+    
+    // Animated PNL value (counts up)
+    private var displayPNL: Double {
+        return totalPNL * numberProgress
+    }
+    
+    var body: some View {
+        ZStack {
+            // SOLID vibrant background - Cash App style
+            bgColor
+                .ignoresSafeArea()
+            
+            // Subtle animated chart behind everything
+            if numberProgress > 0 && tickHistory.count > 1 {
+                subtleChart
+                    .opacity(0.12 + 0.08 * numberProgress) // Subtle: 12-20% opacity
+            }
+            
+            VStack(spacing: 0) {
+                // Header: Logo on left, User info on right
+                HStack {
+                    // Logo on left
+                    Image("logo2")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(height: 80)
+                        .opacity(introProgress)
+                    
+                    Spacer()
+                    
+                    // User info on right
+                    if introProgress > 0 {
+                        HStack(spacing: 16) {
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(username.isEmpty ? "Hit Trader" : username)
+                                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                                    .foregroundColor(.black.opacity(0.9))
+                                
+                                Text(referralLink.isEmpty ? "hit.one" : referralLink)
+                                    .font(.system(size: 20, weight: .medium, design: .rounded))
+                                    .foregroundColor(.black.opacity(0.5))
+                            }
+                            
+                            // Profile image or logo fallback
+                            if let image = profileImage {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 70, height: 70)
+                                    .clipShape(Circle())
+                                    .overlay(Circle().stroke(Color.black.opacity(0.15), lineWidth: 2))
+                            } else {
+                                Circle()
+                                    .fill(Color.black.opacity(0.1))
+                                    .frame(width: 70, height: 70)
+                                    .overlay(
+                                        Text(String((username.isEmpty ? "Hit Trader" : username).prefix(1)).uppercased())
+                                            .font(.system(size: 28, weight: .black, design: .rounded))
+                                            .foregroundColor(.black.opacity(0.6))
+                                    )
+                                    .overlay(Circle().stroke(Color.black.opacity(0.15), lineWidth: 2))
+                            }
+                        }
+                        .opacity(introProgress)
+                    }
+                }
+                .padding(.horizontal, 48)
+                .padding(.top, 80)
+                
+                Spacer()
+                
+                // GIANT PNL NUMBER - dominates the screen
+                pnlDisplay
+                    .opacity(numberProgress > 0 ? 1 : 0)
+                    .scaleEffect(0.5 + 0.5 * numberProgress)
+                
+                Spacer()
+                
+                // Trade info pills (bigger, single source of truth)
+                if introProgress > 0 {
+                    tradeInfoPills
+                        .opacity(introProgress)
+                        .padding(.horizontal, 40)
+                }
+                
+                Spacer()
+                
+                // Bottom section with profile
+                if footerProgress > 0 {
+                    footerSection
+                        .opacity(footerProgress)
+                        .offset(y: 50 * (1 - footerProgress))
+                        .padding(.horizontal, 48)
+                        .padding(.bottom, 80)
+                }
+            }
+        }
+        .frame(width: 1080, height: 1920)
+    }
+    
+    // MARK: - Subtle Animated Chart (black line, minimal)
+    private var subtleChart: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height: CGFloat = 600 // Chart height
+            let yOffset = geo.size.height * 0.35 // Position behind PNL area
+            
+            smoothChartLine(width: width, height: height)
+                .offset(y: yOffset)
+        }
+    }
+    
+    private func smoothChartLine(width: CGFloat, height: CGFloat) -> some View {
+        // Interpolate for ultra-smooth curve
+        let smoothTicks = interpolatedTicks(targetCount: 150)
+        guard smoothTicks.count > 1 else { return AnyView(EmptyView()) }
+        
+        let totalPoints = smoothTicks.count
+        let padding: CGFloat = 80
+        let chartWidth = width - (padding * 2)
+        let stepX = chartWidth / CGFloat(totalPoints - 1)
+        
+        // Scale factors
+        let minTick = smoothTicks.min() ?? 0
+        let maxTick = smoothTicks.max() ?? 0
+        let maxScale = height * 0.6
+        let availableHeight = maxScale / 2
+        
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        
+        // Animate based on numberProgress
+        let exactPosition = CGFloat(numberProgress) * CGFloat(totalPoints - 1)
+        let currentIndex = Int(floor(exactPosition))
+        let fraction = exactPosition - CGFloat(currentIndex)
+        
+        // Build points
+        var points: [CGPoint] = []
+        for i in 0...min(currentIndex, totalPoints - 1) {
+            let x = padding + CGFloat(i) * stepX
+            let y = (height / 2) - (smoothTicks[i] * scaleFactor)
+            points.append(CGPoint(x: x, y: y))
+        }
+        
+        // Add interpolated end point for smooth animation
+        if currentIndex < totalPoints - 1 && fraction > 0 {
+            let currentTick = smoothTicks[currentIndex]
+            let nextTick = smoothTicks[currentIndex + 1]
+            let interpolatedTick = currentTick + (nextTick - currentTick) * fraction
+            let x = padding + exactPosition * stepX
+            let y = (height / 2) - (interpolatedTick * scaleFactor)
+            points.append(CGPoint(x: x, y: y))
+        }
+        
+        guard points.count > 1 else { return AnyView(EmptyView()) }
+        
+        return AnyView(
+            ZStack {
+                // Smooth Catmull-Rom spline curve
+                Path { path in
+                    path.move(to: points[0])
+                    
+                    if points.count == 2 {
+                        path.addLine(to: points[1])
+                    } else {
+                        // Catmull-Rom spline for buttery smooth curve
+                        for i in 0..<points.count {
+                            let p0 = points[max(0, i - 1)]
+                            let p1 = points[i]
+                            let p2 = points[min(points.count - 1, i + 1)]
+                            let p3 = points[min(points.count - 1, i + 2)]
+                            
+                            if i == 0 {
+                                path.move(to: p1)
+                            }
+                            
+                            if i < points.count - 1 {
+                                let tension: CGFloat = 0.3
+                                let cp1x = p1.x + (p2.x - p0.x) * tension
+                                let cp1y = p1.y + (p2.y - p0.y) * tension
+                                let cp2x = p2.x - (p3.x - p1.x) * tension
+                                let cp2y = p2.y - (p3.y - p1.y) * tension
+                                
+                                path.addCurve(
+                                    to: p2,
+                                    control1: CGPoint(x: cp1x, y: cp1y),
+                                    control2: CGPoint(x: cp2x, y: cp2y)
+                                )
+                            }
+                        }
+                    }
+                }
+                .stroke(
+                    Color.black,
+                    style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: width, height: height)
+                
+                // Glowing end dot
+                if let lastPoint = points.last {
+                    Circle()
+                        .fill(Color.black)
+                        .frame(width: 24, height: 24)
+                        .position(x: lastPoint.x, y: lastPoint.y)
+                        .frame(width: width, height: height)
+                }
+            }
+            .drawingGroup()
+        )
+    }
+    
+    private func interpolatedTicks(targetCount: Int) -> [CGFloat] {
+        guard tickHistory.count > 1 else { return tickHistory }
+        var result: [CGFloat] = []
+        let sourceCount = tickHistory.count
+        for i in 0..<targetCount {
+            let t = CGFloat(i) / CGFloat(targetCount - 1)
+            let sourceIndex = t * CGFloat(sourceCount - 1)
+            let lowerIndex = Int(floor(sourceIndex))
+            let upperIndex = min(lowerIndex + 1, sourceCount - 1)
+            let fraction = sourceIndex - CGFloat(lowerIndex)
+            // Smoothstep interpolation
+            let smoothFraction = fraction * fraction * (3 - 2 * fraction)
+            let value = tickHistory[lowerIndex] + (tickHistory[upperIndex] - tickHistory[lowerIndex]) * smoothFraction
+            result.append(value)
+        }
+        return result
+    }
+    
+    // MARK: - Giant PNL Display
+    private var pnlDisplay: some View {
+        VStack(spacing: 16) {
+            // Win/Loss indicator
+            Text(isProfit ? "YOU WON" : "YOU LOST")
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .tracking(3)
+                .foregroundColor(.black.opacity(0.5))
+            
+            // MASSIVE dollar amount - all same size, baseline aligned
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                Text(isProfit ? "+$" : "-$")
+                    .font(.system(size: 160, weight: .black, design: .rounded))
+                    .foregroundColor(.black)
+                
+                Text(formatPNLAnimated(displayPNL))
+                    .font(.system(size: 160, weight: .black, design: .rounded))
+                    .foregroundColor(.black)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+            }
+            
+            // Percentage
+            Text(String(format: "%@%.1f%%", isProfit ? "+" : "", percent * numberProgress))
+                .font(.system(size: 48, weight: .bold, design: .rounded))
+                .foregroundColor(.black.opacity(0.6))
+        }
+        .padding(.horizontal, 48)
+    }
+    
+    // MARK: - Trade Info Pills (bigger, clean)
+    private var tradeInfoPills: some View {
+        HStack(spacing: 20) {
+            infoPill(trade.asset)
+            infoPill(trade.direction.uppercased())
+            infoPill("\(trade.leverage)x")
+        }
+    }
+    
+    private func infoPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 32, weight: .bold, design: .rounded))
+            .foregroundColor(.black)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 18)
+            .background(
+                Capsule()
+                    .fill(Color.black.opacity(0.12))
+            )
+    }
+    
+    // MARK: - Footer Section (empty now, user info moved to header)
+    private var footerSection: some View {
+        EmptyView()
+    }
+    
+    // MARK: - Helpers
+    private func easeOutCubic(_ t: Double) -> Double {
+        return 1 - pow(1 - t, 3)
+    }
+    
+    private func formatPNLAnimated(_ value: Double) -> String {
+        let absValue = abs(value)
+        if absValue >= 1000 {
+            return String(format: "%.0f", absValue)
+        } else if absValue >= 100 {
+            return String(format: "%.0f", absValue)
+        } else {
+            return String(format: "%.2f", absValue)
+        }
     }
 }
