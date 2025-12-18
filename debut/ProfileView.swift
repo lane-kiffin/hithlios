@@ -65,14 +65,9 @@ struct ProfileView: View {
                         VStack(spacing: 20) {
                             // Profile Card
                             profileCard
-                            
+
                             // Account Info
                             accountInfoCard
-                            
-                            // Wallet Address
-                            if let wallet = privyManager.embeddedWalletAddress {
-                                walletCard(address: wallet)
-                            }
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
@@ -449,21 +444,45 @@ struct ProfileView: View {
                     }
                 }
                 
-                // Wallet Address
+                // Wallet Address with copy button
                 if let wallet = privyManager.embeddedWalletAddress {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
                         Image(systemName: "wallet.pass.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.4))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.6))
+                            .frame(width: 32, height: 32)
+                            .background(
+                                Circle()
+                                    .fill(Color.white.opacity(0.1))
+                            )
+
                         Text(wallet.prefix(6) + "..." + wallet.suffix(4))
-                            .font(.system(size: 13, weight: .medium, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.5))
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.7))
+
+                        Button(action: {
+                            UIPasteboard.general.string = wallet
+                            HapticManager.shared.selectionChanged()
+                        }) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.5))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    Circle()
+                                        .fill(Color.white.opacity(0.08))
+                                )
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
                     .background(
                         Capsule()
-                            .fill(Color.white.opacity(0.08))
+                            .fill(Color.white.opacity(0.06))
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                            )
                     )
                 }
             }
@@ -771,66 +790,6 @@ struct ProfileView: View {
                     )
             )
         }
-    }
-    
-    // MARK: - Wallet Card
-    private func walletCard(address: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "wallet.pass.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(.white.opacity(0.7))
-                .frame(width: 40, height: 40)
-                .background(
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.15),
-                                    Color.white.opacity(0.08)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .background(
-                            Circle()
-                                .fill(.ultraThinMaterial)
-                                .opacity(0.2)
-                        )
-                )
-            
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Wallet Address")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text(address.prefix(6) + "..." + address.suffix(4))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
-            }
-            
-            Spacer()
-            
-            Button(action: {
-                UIPasteboard.general.string = address
-                HapticManager.shared.selectionChanged()
-            }) {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.7))
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(Color.white.opacity(0.1))
-                            .background(
-                                Circle()
-                                    .fill(.ultraThinMaterial)
-                                    .opacity(0.2)
-                            )
-                    )
-            }
-        }
-        .padding(20)
-        .background(cardBackground)
     }
     
     // MARK: - Format Volume
