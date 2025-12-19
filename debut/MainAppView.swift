@@ -55,6 +55,7 @@ struct PremiumBackground: View {
 struct SlotMachineView: View {
     @ObservedObject var appState: AppState
     @EnvironmentObject var privyManager: PrivyManager
+    @Environment(\.scenePhase) var scenePhase
     @StateObject private var gameState = SlotGameState()
     @StateObject private var priceFeed = PriceFeedManager.shared
     @State private var showMenu = false
@@ -76,6 +77,15 @@ struct SlotMachineView: View {
     // User profile info for clips/sharing
     @State private var userProfileImageUrl: String? = nil
     @State private var userUsername: String? = nil
+    
+    // Rotating spin phrases
+    @State private var spinPhraseIndex: Int = 0
+    private let spinPhrases = [
+        "Letting Fate decide",
+        "One hit can change your life",
+        "This could be the one",
+        "Locking position"
+    ]
 
     var body: some View {
         ZStack {
@@ -183,6 +193,10 @@ struct SlotMachineView: View {
             if privyManager.userId != nil {
                 Task { @MainActor in
                     await loadBalanceImmediately()
+                    
+                    // Check for and restore any open positions (handles force quit/swipe away)
+                    // This ensures users can see and close their positions after app restart
+                    await gameState.restoreOpenPosition()
                 }
             }
             
@@ -228,6 +242,18 @@ struct SlotMachineView: View {
         .onDisappear {
             priceFeed.disconnect()
             NotificationCenter.default.removeObserver(self, name: Notification.Name("positionClosed"), object: nil)
+        }
+        // Handle app coming back from background - check for position updates
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if newPhase == .active && oldPhase != .active {
+                // App became active - check if we need to restore a position
+                // This handles cases where the app was backgrounded for a long time
+                if privyManager.userId != nil && !gameState.hasActiveTrade && !gameState.isSpinning {
+                    Task { @MainActor in
+                        await gameState.restoreOpenPosition()
+                    }
+                }
+            }
         }
         // REMOVED: accountNav onChange handler
         // accountNav is calculated as principal + PnL, which is incorrect for available balance
@@ -971,12 +997,16 @@ struct SlotMachineView: View {
                 ProgressView()
                     .progressViewStyle(CircularProgressViewStyle(tint: .white))
                     .scaleEffect(0.7)
-                Text("LOCKING POSITION")
+                Text(spinPhrases[spinPhraseIndex].uppercased())
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .tracking(1)
                     .foregroundColor(.white.opacity(0.7))
             }
             .transition(.opacity)
+            .onAppear {
+                // Pick next phrase in rotation for this spin
+                spinPhraseIndex = (spinPhraseIndex + 1) % spinPhrases.count
+            }
         } else if gameState.isRevealing {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
@@ -1419,7 +1449,7 @@ class SlotGameState: ObservableObject {
     struct MysteryTrade {
         let id = UUID()
         let betAmount: Double
-        let timestamp = Date()
+        let timestamp: Date
         let asset: String
         let leverage: String  // Display leverage (e.g., "20x")
         let actualLeverage: Double  // Actual leverage from backend (e.g., 19.962...)
@@ -1429,6 +1459,127 @@ class SlotGameState: ObservableObject {
         // Display leverage - shows rounded value for UI
         var displayLeverage: String {
             leverage
+        }
+        
+        // Initialize with default timestamp (now)
+        init(betAmount: Double, asset: String, leverage: String, actualLeverage: Double, direction: String, backendPositionId: String? = nil) {
+            self.betAmount = betAmount
+            self.timestamp = Date()
+            self.asset = asset
+            self.leverage = leverage
+            self.actualLeverage = actualLeverage
+            self.direction = direction
+            self.backendPositionId = backendPositionId
+        }
+        
+        // Initialize with custom timestamp (for restoring from backend)
+        init(betAmount: Double, timestamp: Date, asset: String, leverage: String, actualLeverage: Double, direction: String, backendPositionId: String? = nil) {
+            self.betAmount = betAmount
+            self.timestamp = timestamp
+            self.asset = asset
+            self.leverage = leverage
+            self.actualLeverage = actualLeverage
+            self.direction = direction
+            self.backendPositionId = backendPositionId
+        }
+    }
+    
+    // MARK: - Position Restoration (after force quit)
+    /// Checks for open positions on backend and restores trade UI if found
+    /// Called on app appear to handle force quit/swipe away scenarios
+    @MainActor
+    func restoreOpenPosition() async {
+        // Don't restore if already have an active trade or currently spinning
+        guard currentTrade == nil && !isSpinning && spinProgress == .idle else {
+            print("⏭️ Skip position restore - already have active trade or spinning")
+            return
+        }
+        
+        do {
+            let positionsResponse = try await backend.fetchPositions()
+            
+            // Check if there are any open positions
+            guard let position = positionsResponse.positions.first else {
+                print("✅ No open positions to restore")
+                return
+            }
+            
+            print("🔄 Restoring open position: \(position.market) \(position.side)")
+            
+            // Extract asset from market (remove -PERP suffix if present)
+            let asset = position.market.replacingOccurrences(of: "-PERP", with: "")
+            
+            // Format leverage for display
+            let leverageInt = Int(position.leverage)
+            let leverageDisplay = "\(leverageInt)x"
+            
+            // Get collateral as bet amount
+            let betAmount = position.collateral ?? (position.notional ?? 0) / position.leverage
+            
+            // Get timestamp from openedAt or use now
+            let timestamp: Date
+            if let openedAt = position.openedAt {
+                timestamp = Date(timeIntervalSince1970: Double(openedAt) / 1000.0)
+            } else {
+                timestamp = Date()
+            }
+            
+            // Create MysteryTrade from position
+            var restoredTrade = MysteryTrade(
+                betAmount: betAmount,
+                timestamp: timestamp,
+                asset: asset,
+                leverage: leverageDisplay,
+                actualLeverage: position.leverage,
+                direction: position.side,
+                backendPositionId: position.positionId
+            )
+            
+            // Restore all trade state
+            self.currentTrade = restoredTrade
+            self.backendPositionId = position.positionId
+            self.activeTradeId = position.positionId
+            self.entryPrice = position.entryPrice
+            self.currentPNL = position.unrealizedPnl
+            self.currentPNLPercent = position.pnlPercent ?? 0
+            self.currentPrincipal = betAmount
+            self.betAmount = betAmount
+            self.totalBuyAmount = betAmount
+            
+            // Create initial sub-position
+            self.subPositions = [SubPosition(
+                principal: betAmount,
+                entryPrice: position.entryPrice,
+                timestamp: timestamp,
+                coin: asset,
+                sizeMultiplier: 1.0
+            )]
+            
+            // Set spin progress to complete (trade is active)
+            withAnimation(.easeInOut(duration: 0.3)) {
+                self.spinProgress = .complete
+            }
+            
+            // Start Live Activity for restored position
+            if let tradeId = position.positionId {
+                LiveActivityManager.shared.startLiveActivity(
+                    tradeId: tradeId,
+                    asset: asset,
+                    direction: position.side,
+                    leverage: leverageDisplay,
+                    betAmount: betAmount,
+                    entryPrice: position.entryPrice
+                )
+            }
+            
+            // Start PNL update loops
+            self.startPNLUpdates()
+            
+            print("✅ Position restored: \(asset) \(position.side) @ $\(String(format: "%.2f", position.entryPrice))")
+            print("   PNL: $\(String(format: "%.2f", position.unrealizedPnl)) | Collateral: $\(String(format: "%.2f", betAmount))")
+            
+        } catch {
+            print("⚠️ Failed to check for open positions: \(error.localizedDescription)")
         }
     }
     

@@ -229,7 +229,7 @@ struct SplashScreenView: View {
                 .ignoresSafeArea(.all)
             
             // Logo centered on black background - matches launch screen
-            Image("logoLS")
+            Image("ferfrf")
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.9, maxHeight: UIScreen.main.bounds.height * 0.9)

@@ -19,7 +19,7 @@ class PriceFeedManager: ObservableObject {
     private var pingTimer: Timer?
     
     // Backend WebSocket - hitone-server (Railway deployment)
-    private let backendWsURL = "wss://hitone-server-1000x-demo.up.railway.app"
+    private let backendWsURL = "ws://localhost:3001"
     
     private init() {
         // Prices are populated dynamically from backend WebSocket

@@ -216,7 +216,7 @@ struct BetControls: View {
                             .progressViewStyle(CircularProgressViewStyle(tint: .white))
                             .scaleEffect(1.5)
                     } else {
-                        Image("logo1")
+                        Image("HitOne-Logo-White 1")
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 55, height: 55)
@@ -238,6 +238,14 @@ struct BetControls: View {
                         withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { buttonScale = 1.0 }
                     }
             )
+            
+            // "Press ✜ to spin" text
+            if !gameState.isSpinning && !gameState.hasActiveTrade {
+                Text("Press ✜ to spin")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.6))
+                    .tracking(0.5)
+            }
         }
         .onAppear {
             withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {

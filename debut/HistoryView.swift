@@ -148,89 +148,108 @@ struct HistoryView: View {
             let userId = privyManager.userId ?? ""
             print("📜 Fetching trade history for userId: \(userId)")
             
-            // First try to fetch from Supabase (has full replay data with tick history)
-            do {
-                let supabaseTrades = try await SupabaseManager.shared.fetchTradeRecaps(
-                    userId: userId,
-                    limit: 100
-                )
-                print("📜 Supabase returned \(supabaseTrades.count) trade recaps")
-            } catch {
-                print("❌ Supabase fetch error: \(error)")
-            }
+            // Prefer Supabase (has full replay data with tick history)
+            // Only use backend as fallback if Supabase fails or returns empty
+            var allTrades: [TradeRecapRecord] = []
+            var seenIds = Set<String>()
             
-            let supabaseTrades = try? await SupabaseManager.shared.fetchTradeRecaps(
+            // Try Supabase first
+            if let supabaseTrades = try? await SupabaseManager.shared.fetchTradeRecaps(
                 userId: userId,
                 limit: 100
-            )
-            
-            // Also fetch from backend API for any trades not in Supabase
-            var allTrades: [TradeRecapRecord] = supabaseTrades ?? []
-            
-            do {
-                let historyResponse = try await BackendAPIManager.shared.fetchHistory(limit: 100, offset: 0)
+            ), !supabaseTrades.isEmpty {
+                print("📜 Supabase returned \(supabaseTrades.count) trade recaps")
                 
-                // Only add backend trades that aren't already in Supabase
-                let supabaseIds = Set(allTrades.map { $0.id })
-                
-                let backendOnlyTrades = historyResponse.trades.compactMap { historyTrade -> TradeRecapRecord? in
-                    // Skip if we already have this trade from Supabase
-                    if supabaseIds.contains(historyTrade.positionId) {
-                        return nil
+                // Deduplicate Supabase trades by ID
+                for trade in supabaseTrades {
+                    if !seenIds.contains(trade.id) {
+                        allTrades.append(trade)
+                        seenIds.insert(trade.id)
+                    } else {
+                        print("⚠️ Duplicate Supabase trade skipped: \(trade.id)")
                     }
+                }
+                print("📜 After Supabase deduplication: \(allTrades.count) unique trades")
+            } else {
+                print("📜 Supabase returned no trades, trying backend...")
+                
+                // Fallback to backend if Supabase is empty or fails
+                do {
+                    let historyResponse = try await BackendAPIManager.shared.fetchHistory(limit: 100, offset: 0)
+                    print("📜 Backend returned \(historyResponse.trades.count) trades")
                     
-                    return TradeRecapRecord(
-                        id: historyTrade.positionId,
-                        userId: historyTrade.userId,
-                        asset: historyTrade.asset,
-                        direction: historyTrade.direction,
-                        leverage: Int(historyTrade.leverage),
-                        entryPrice: historyTrade.entryPrice,
-                        closePrice: historyTrade.closePrice,
-                        betAmount: historyTrade.betAmount,
-                        totalPnl: historyTrade.totalPnl,
-                        finalPnl: historyTrade.totalPnl,
-                        realizedPnl: historyTrade.totalPnl,
-                        tradeDuration: historyTrade.tradeDuration,
-                        totalBuys: 1,
-                        totalBuyAmount: historyTrade.betAmount,
-                        totalSells: 0,
-                        totalSellAmount: 0.0,
-                        tickHistory: nil,
-                        chartMarkers: nil,
-                        createdAt: historyTrade.createdAt,
-                        username: nil,
-                        referralLink: nil,
-                        profileImageUrl: nil,
-                        tradeOpenedAt: nil,
-                        tradeClosedAt: nil
-                    )
-                }
-                
-                allTrades.append(contentsOf: backendOnlyTrades)
-                
-                await MainActor.run {
-                    self.trades = allTrades.sorted { 
-                        ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
-                    }
-                    self.isLoading = false
-                }
-            } catch {
-                // If backend fails but we have Supabase data, still show it
-                if !allTrades.isEmpty {
-                    await MainActor.run {
-                        self.trades = allTrades.sorted { 
-                            ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
+                    // Deduplicate backend trades
+                    for historyTrade in historyResponse.trades {
+                        if !seenIds.contains(historyTrade.positionId) {
+                            seenIds.insert(historyTrade.positionId)
+                            allTrades.append(TradeRecapRecord(
+                                id: historyTrade.positionId,
+                                userId: historyTrade.userId,
+                                asset: historyTrade.asset,
+                                direction: historyTrade.direction,
+                                leverage: Int(historyTrade.leverage),
+                                entryPrice: historyTrade.entryPrice,
+                                closePrice: historyTrade.closePrice,
+                                betAmount: historyTrade.betAmount,
+                                totalPnl: historyTrade.totalPnl,
+                                finalPnl: historyTrade.totalPnl,
+                                realizedPnl: historyTrade.totalPnl,
+                                tradeDuration: historyTrade.tradeDuration,
+                                totalBuys: 1,
+                                totalBuyAmount: historyTrade.betAmount,
+                                totalSells: 0,
+                                totalSellAmount: 0.0,
+                                tickHistory: nil,
+                                chartMarkers: nil,
+                                createdAt: historyTrade.createdAt,
+                                username: nil,
+                                referralLink: nil,
+                                profileImageUrl: nil,
+                                tradeOpenedAt: nil,
+                                tradeClosedAt: nil
+                            ))
+                        } else {
+                            print("⚠️ Duplicate backend trade skipped: \(historyTrade.positionId)")
                         }
-                        self.isLoading = false
                     }
-                } else {
+                } catch {
                     await MainActor.run {
                         self.errorMessage = error.localizedDescription
                         self.isLoading = false
                         print("❌ Failed to fetch trade history: \(error.localizedDescription)")
                     }
+                    return
                 }
+            }
+            
+            // Final deduplication pass using composite key (positionId + closedAt) as fallback
+            var finalTrades: [TradeRecapRecord] = []
+            var seenCompositeKeys = Set<String>()
+            
+            for trade in allTrades {
+                // Use composite key: id + timestamp if available, otherwise just id
+                let compositeKey: String
+                if let closedAt = trade.tradeClosedAt {
+                    compositeKey = "\(trade.id)_\(Int(closedAt.timeIntervalSince1970))"
+                } else {
+                    compositeKey = trade.id
+                }
+                
+                if !seenCompositeKeys.contains(compositeKey) {
+                    finalTrades.append(trade)
+                    seenCompositeKeys.insert(compositeKey)
+                } else {
+                    print("⚠️ Duplicate trade filtered (composite key): \(trade.id)")
+                }
+            }
+            
+            print("📜 Final deduplicated count: \(finalTrades.count) trades")
+            
+            await MainActor.run {
+                self.trades = finalTrades.sorted { 
+                    ($0.createdAt ?? Date.distantPast) > ($1.createdAt ?? Date.distantPast) 
+                }
+                self.isLoading = false
             }
         }
     }

@@ -41,12 +41,33 @@ class NotificationManager: NSObject, ObservableObject {
         self.deviceToken = tokenString
         print("📱 Device Token: \(tokenString)")
         
-        // Store device token - you can save this to UserDefaults or send to your backend
+        // Store device token locally
         UserDefaults.standard.set(tokenString, forKey: "deviceToken")
+        
+        // Send to backend
+        sendDeviceTokenToBackend(tokenString)
     }
     
     func getStoredDeviceToken() -> String? {
         return UserDefaults.standard.string(forKey: "deviceToken")
+    }
+    
+    /// Send device token to backend for push notifications
+    private func sendDeviceTokenToBackend(_ token: String) {
+        Task {
+            do {
+                try await BackendAPIManager.shared.registerDeviceToken(token)
+            } catch {
+                print("⚠️ Failed to register device token with backend: \(error.localizedDescription)")
+                // Token is stored locally, will retry on next app launch
+            }
+        }
+    }
+    
+    /// Re-send stored device token to backend (call after login)
+    func resendDeviceTokenIfNeeded() {
+        guard let token = getStoredDeviceToken() else { return }
+        sendDeviceTokenToBackend(token)
     }
 }
 

@@ -10,7 +10,7 @@ class BackendAPIManager: ObservableObject {
     // Backend URL - hitone-server
     // Production: https://hitone-server-1000x-demo.up.railway.app
     // Local: http://localhost:3001
-    private let baseURL = "https://hitone-server-1000x-demo.up.railway.app"
+    private let baseURL = "http://localhost:3001"
     
     // Token provider - set by the main app to provide auth tokens
     // This avoids direct dependency on PrivyManager for widget extension compatibility
@@ -253,6 +253,53 @@ class BackendAPIManager: ObservableObject {
             requiresAuth: true
         )
         return try JSONDecoder().decode(SellHalfResponse.self, from: data)
+    }
+    
+    // MARK: - Push Notifications
+    
+    /// POST /api/user/device-token - Register device token for push notifications
+    func registerDeviceToken(_ token: String) async throws {
+        _ = try await makeRequest(
+            endpoint: "/api/user/device-token",
+            method: "POST",
+            body: ["deviceToken": token],
+            requiresAuth: true
+        )
+        print("✅ Device token registered with backend")
+    }
+    
+    /// DELETE /api/user/device-token - Remove device token (on logout)
+    func removeDeviceToken() async throws {
+        _ = try await makeRequest(
+            endpoint: "/api/user/device-token",
+            method: "DELETE",
+            requiresAuth: true
+        )
+        print("✅ Device token removed from backend")
+    }
+    
+    // MARK: - Live Activity Token Registration
+    
+    /// POST /api/user/device-token/live-activity - Register Live Activity push token
+    /// This enables the backend to end Live Activities when positions close (e.g., stop loss)
+    func registerLiveActivityToken(positionId: String, token: String) async throws {
+        _ = try await makeRequest(
+            endpoint: "/api/user/device-token/live-activity",
+            method: "POST",
+            body: ["positionId": positionId, "token": token],
+            requiresAuth: true
+        )
+        print("✅ Live Activity token registered with backend for position \(positionId.prefix(8))...")
+    }
+    
+    /// DELETE /api/user/device-token/live-activity/:positionId - Remove Live Activity token
+    func removeLiveActivityToken(positionId: String) async throws {
+        _ = try await makeRequest(
+            endpoint: "/api/user/device-token/live-activity/\(positionId)",
+            method: "DELETE",
+            requiresAuth: true
+        )
+        print("✅ Live Activity token removed from backend")
     }
 }
 

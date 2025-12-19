@@ -2,6 +2,9 @@ import Foundation
 import ActivityKit
 
 // MARK: - Live Activity Attributes
+// Note: Only PNL data is displayed in the widgets.
+// Asset, direction, and leverage are stored but NOT shown (privacy).
+// All PNL values come from the backend (position.unrealizedPnl) - no client calculations.
 struct TradeActivityAttributes: ActivityAttributes {
     // Simplified marker for Live Activity (must be Codable)
     struct ActivityMarker: Codable, Hashable {

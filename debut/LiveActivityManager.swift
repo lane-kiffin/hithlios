@@ -189,7 +189,16 @@ class LiveActivityManager {
     
     // Send push token to backend for remote updates
     private func sendPushTokenToBackend(tradeId: String, token: String) async {
-        // Note: Backend integration for Live Activity push updates can be implemented here
-        // This allows backend to push updates to Live Activity even when app is closed
+        // Send the Live Activity push token to the backend
+        // This allows the backend to end the Live Activity when the position is closed
+        // (e.g., via stop loss, liquidation, or server-side close)
+        do {
+            try await BackendAPIManager.shared.registerLiveActivityToken(
+                positionId: tradeId,
+                token: token
+            )
+        } catch {
+            print("❌ Failed to register Live Activity token with backend: \(error.localizedDescription)")
+        }
     }
 }
