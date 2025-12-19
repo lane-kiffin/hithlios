@@ -14,6 +14,9 @@ class AppState: ObservableObject {
     @Published var isAuthenticated = false
     @Published var userId: String?
     @Published var embeddedWalletAddress: String?
+    @Published var needsProfileSetup = false
+    @Published var hasCheckedNewUser = false
+    @Published var isCheckingProfile = false
 }
 
 @main
@@ -33,8 +36,21 @@ struct debutApp: App {
                 // Main app content
                 Group {
                     if privyManager.isAuthenticated {
-                        MainAppView(appState: appState)
+                        // Show loading or profile setup while checking, prevent flash of main app
+                        if appState.isCheckingProfile || (!appState.hasCheckedNewUser && !appState.needsProfileSetup) {
+                            // Show smooth pulsing logo while checking profile
+                            ProfileCheckLoadingView()
+                        } else if appState.needsProfileSetup {
+                            ProfileSetupView {
+                                withAnimation(.easeInOut(duration: 0.3)) {
+                                    appState.needsProfileSetup = false
+                                }
+                            }
                             .environmentObject(privyManager)
+                        } else {
+                            MainAppView(appState: appState)
+                                .environmentObject(privyManager)
+                        }
                     } else if privyManager.isReady {
                         LoginView { userId, walletAddress in
                             appState.isAuthenticated = true
@@ -97,22 +113,83 @@ struct debutApp: App {
                 appState.userId = privyManager.userId
                 appState.embeddedWalletAddress = privyManager.embeddedWalletAddress
                 
+                // Reset profile setup check flag for new session
+                appState.hasCheckedNewUser = false
+                appState.needsProfileSetup = false
+                appState.isCheckingProfile = true
+                
                 // Connect WebSocket for real-time prices from backend
                 PriceFeedManager.shared.connect()
                 
-                // Fetch initial account info
+                // Check if this is a new user that needs profile setup
+                // Wait for token to be available and retry if needed
                 Task {
-                    do {
-                        let positions = try await BackendAPIManager.shared.fetchPositions()
-                        print("✅ Backend connected - Account NAV: $\(positions.accountNav)")
-                    } catch {
-                        print("⚠️ Backend positions fetch failed: \(error.localizedDescription)")
+                    // Wait a bit for Privy session to fully initialize
+                    try? await Task.sleep(nanoseconds: 500_000_000) // 0.5 seconds
+                    
+                    // Retry logic for profile fetch (token might not be ready immediately)
+                    var profileResponse: UserProfileResponse?
+                    var lastError: Error?
+                    
+                    for attempt in 1...3 {
+                        do {
+                            // Check if token is available before making request
+                            if let token = await PrivyManager.shared.getAccessToken(), !token.isEmpty {
+                                print("🔐 Token available, attempting profile fetch (attempt \(attempt))")
+                            } else {
+                                print("⏳ Token not ready yet, waiting... (attempt \(attempt))")
+                                try? await Task.sleep(nanoseconds: 500_000_000) // Wait 0.5s more
+                                continue
+                            }
+                            
+                            profileResponse = try await BackendAPIManager.shared.fetchProfile()
+                            print("✅ Backend connected - User: \(profileResponse!.user.userId)")
+                            break // Success, exit retry loop
+                        } catch {
+                            lastError = error
+                            print("⚠️ Profile fetch attempt \(attempt) failed: \(error.localizedDescription)")
+                            
+                            // If it's a 401, wait and retry (token might still be initializing)
+                            if attempt < 3 {
+                                let delay = UInt64(attempt * 500_000_000) // Exponential backoff: 0.5s, 1s
+                                try? await Task.sleep(nanoseconds: delay)
+                            }
+                        }
+                    }
+                    
+                    await MainActor.run {
+                        appState.isCheckingProfile = false
+                        
+                        if let profile = profileResponse {
+                            print("   isNewUser: \(profile.user.isNewUser?.description ?? "nil")")
+                            print("   username: '\(profile.user.username ?? "nil")'")
+                            
+                            // Check if user hasn't set up profile (no username)
+                            let username = profile.user.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            let hasNoUsername = username.isEmpty
+                            
+                            // Show profile setup if user has no username
+                            if hasNoUsername {
+                                print("📝 Showing profile setup - username is empty")
+                                appState.needsProfileSetup = true
+                            } else {
+                                print("⏭️ Skipping profile setup - username exists: '\(username)'")
+                            }
+                        } else {
+                            print("⚠️ Could not fetch profile after retries: \(lastError?.localizedDescription ?? "unknown error")")
+                            // On persistent error, don't block user from accessing app
+                            // They can set up profile later from settings
+                        }
+                        appState.hasCheckedNewUser = true
                     }
                 }
             } else {
                 appState.isAuthenticated = false
                 appState.userId = nil
                 appState.embeddedWalletAddress = nil
+                appState.needsProfileSetup = false
+                appState.hasCheckedNewUser = false
+                appState.isCheckingProfile = false
                 
                 // Disconnect WebSocket when logged out
                 PriceFeedManager.shared.disconnect()
@@ -158,5 +235,36 @@ struct SplashScreenView: View {
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.9, maxHeight: UIScreen.main.bounds.height * 0.9)
         }
         .transition(.opacity)
+    }
+}
+
+// MARK: - Profile Check Loading View
+struct ProfileCheckLoadingView: View {
+    @State private var pulseScale: CGFloat = 1.0
+    @State private var pulseOpacity: CGFloat = 0.6
+    
+    var body: some View {
+        ZStack {
+            // Background - use static glass background like rest of app
+            PremiumBackground()
+            
+            // Pulsing logo
+            Image("HitOne-Logo-White 1")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(height: 120)
+                .scaleEffect(pulseScale)
+                .opacity(pulseOpacity)
+        }
+        .onAppear {
+            // Smooth, continuous pulse animation
+            withAnimation(
+                .easeInOut(duration: 1.2)
+                .repeatForever(autoreverses: true)
+            ) {
+                pulseScale = 1.15
+                pulseOpacity = 1.0
+            }
+        }
     }
 }

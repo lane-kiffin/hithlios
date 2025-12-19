@@ -9,6 +9,7 @@ struct HistoryView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var selectedTradeForReplay: TradeRecapRecord?
+    @State private var selectedTradeForShare: TradeRecapRecord?
     
     private let accentGreen = Color(red: 0.2, green: 0.95, blue: 0.5)
     private let accentRed = Color(red: 1.0, green: 0.35, blue: 0.35)
@@ -47,9 +48,16 @@ struct HistoryView: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(trades) { trade in
-                                TradeRecapCard(trade: trade, hasReplayData: trade.tickHistory != nil && !(trade.tickHistory?.isEmpty ?? true)) {
-                                    selectedTradeForReplay = trade
-                                }
+                                TradeRecapCard(
+                                    trade: trade,
+                                    hasReplayData: trade.tickHistory != nil && !(trade.tickHistory?.isEmpty ?? true),
+                                    onReplay: {
+                                        selectedTradeForReplay = trade
+                                    },
+                                    onShare: {
+                                        selectedTradeForShare = trade
+                                    }
+                                )
                             }
                         }
                         .padding(.horizontal, 20)
@@ -66,6 +74,33 @@ struct HistoryView: View {
             TradeReplayView(trade: trade) {
                 selectedTradeForReplay = nil
             }
+        }
+        .fullScreenCover(item: $selectedTradeForShare) { trade in
+            let pnlPercent = trade.betAmount > 0 ? (trade.totalPnl / trade.betAmount) * 100 : 0
+            
+            // Get username - prefer trade's saved username, then try wallet address
+            let username: String = {
+                if let tradeUsername = trade.username, !tradeUsername.isEmpty {
+                    return tradeUsername.hasPrefix("@") ? tradeUsername : "@\(tradeUsername)"
+                }
+                if let wallet = privyManager.embeddedWalletAddress {
+                    return "@" + String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+                }
+                return "@User"
+            }()
+            
+            TradePnLCardView(
+                asset: trade.asset,
+                direction: trade.direction.uppercased(),
+                leverage: "\(trade.leverage)x",
+                entryPrice: trade.entryPrice,
+                exitPrice: trade.closePrice,
+                positionSize: trade.betAmount,
+                pnlAmount: trade.totalPnl,
+                pnlPercent: pnlPercent,
+                duration: trade.tradeDuration,
+                username: username
+            )
         }
     }
     
@@ -256,6 +291,7 @@ struct TradeRecapCard: View {
     let trade: TradeRecapRecord
     let hasReplayData: Bool
     let onReplay: () -> Void
+    let onShare: () -> Void
     
     private var isProfitable: Bool {
         trade.totalPnl >= 0
@@ -340,30 +376,50 @@ struct TradeRecapCard: View {
             
             Spacer()
             
-            // Right side: Replay button (enabled when has replay data)
-            Button(action: {
-                if hasReplayData {
+            // Right side: Action buttons
+            HStack(spacing: 8) {
+                // Replay button (enabled when has replay data)
+                Button(action: {
+                    if hasReplayData {
+                        HapticManager.shared.buttonPress()
+                        onReplay()
+                    }
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("Replay")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(hasReplayData ? .white : .white.opacity(0.3))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(hasReplayData ? accentColor.opacity(0.2) : Color.white.opacity(0.1))
+                    .cornerRadius(10)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(hasReplayData ? accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
+                    )
+                }
+                .disabled(!hasReplayData)
+                
+                // Share button
+                Button(action: {
                     HapticManager.shared.buttonPress()
-                    onReplay()
+                    onShare()
+                }) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.white.opacity(0.15))
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                        )
                 }
-            }) {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 12, weight: .bold))
-                    Text("Replay")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                }
-                .foregroundColor(hasReplayData ? .white : .white.opacity(0.3))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(hasReplayData ? accentColor.opacity(0.2) : Color.white.opacity(0.1))
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(hasReplayData ? accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
-                )
             }
-            .disabled(!hasReplayData)
         }
         .padding(16)
         .background(glassBackground)

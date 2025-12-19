@@ -97,6 +97,7 @@
 				LoginView.swift,
 				MainAppView.swift,
 				NotificationManager.swift,
+				ProfileSetupView.swift,
 				PriceFeedManager.swift,
 				PrivyManager.swift,
 				ProfileV2View.swift,

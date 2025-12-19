@@ -392,7 +392,6 @@ struct SpinResponse: Codable {
     let position: PositionResponse?
     let trade: SpinTrade?  // Legacy support
     let error: String?
-    let attempted: SpinAttempted?
     
     // Computed property to get trade from position if needed
     var tradeOrPosition: SpinTrade? {
@@ -401,12 +400,6 @@ struct SpinResponse: Codable {
         }
         return trade
     }
-}
-
-struct SpinAttempted: Codable {
-    let market: String
-    let direction: String
-    let price: Double
 }
 
 /// Response from POST /api/close

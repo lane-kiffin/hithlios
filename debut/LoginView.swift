@@ -17,14 +17,14 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            // Clean background
-            LoginBackground()
+            // Clean background - pause shader during transitions
+            LoginBackground(shouldAnimate: !showEmailForm)
 
             VStack(spacing: 0) {
                 Spacer()
 
                 // Logo centered, positioned slightly above center
-                Image("logo1")
+                Image("logo2")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(height: 100)
@@ -42,14 +42,20 @@ struct LoginView: View {
                             .foregroundColor(.white.opacity(0.9))
                             .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
                             .padding(.bottom, 8)
+                            .transition(.opacity.combined(with: .scale(scale: 0.95)))
                     }
 
-                    // Auth buttons
-                    if !showEmailForm {
-                        authMethodSelection
-                    } else {
-                        authForm
+                    // Auth buttons - use ZStack for smoother transitions
+                    ZStack {
+                        if !showEmailForm {
+                            authMethodSelection
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else {
+                            authForm
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
                     }
+                    .animation(.easeInOut(duration: 0.2), value: showEmailForm)
 
                     // Terms text
                     if !showEmailForm {
@@ -116,9 +122,8 @@ struct LoginView: View {
                 title: "Sign in with Email",
                 style: .dark
             ) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                    showEmailForm = true
-                }
+                // Simple, fast transition
+                showEmailForm = true
             }
         }
     }
@@ -337,33 +342,43 @@ struct LoginView: View {
 // MARK: - Login Background with Animated Gradient
 struct LoginBackground: View {
     @State private var startTime = Date.now
+    var shouldAnimate: Bool = true
 
     var body: some View {
         GeometryReader { geo in
-            TimelineView(.animation) { timeline in
-                let elapsedTime = timeline.date.timeIntervalSince(startTime)
-
-                // Extra padding to prevent black corners from showing during warping
-                let extraPadding: CGFloat = 120
-                let width = geo.size.width + extraPadding * 2
-                let height = geo.size.height + extraPadding * 2
-
-                // Image-based approach: uses actual gradient image for accurate colors
-                Image("LoginGradient")
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: width, height: height)
-                    .distortionEffect(
-                        ShaderLibrary.warpDistortion(
-                            .float2(width, height),
-                            .float(Float(elapsedTime))
-                        ),
-                        maxSampleOffset: CGSize(width: 100, height: 100)
-                    )
-                    .offset(x: -extraPadding, y: -extraPadding)
+            if shouldAnimate {
+                TimelineView(.animation(minimumInterval: 1/60)) { timeline in
+                    let elapsedTime = timeline.date.timeIntervalSince(startTime)
+                    backgroundContent(geo: geo, elapsedTime: elapsedTime)
+                }
+            } else {
+                // Static background during transitions - no shader, no TimelineView
+                backgroundContent(geo: geo, elapsedTime: 0)
             }
         }
         .ignoresSafeArea(.all)
+    }
+    
+    @ViewBuilder
+    private func backgroundContent(geo: GeometryProxy, elapsedTime: TimeInterval) -> some View {
+        // Extra padding to prevent black corners from showing during warping
+        let extraPadding: CGFloat = 120
+        let width = geo.size.width + extraPadding * 2
+        let height = geo.size.height + extraPadding * 2
+
+        // Image-based approach: uses actual gradient image for accurate colors
+        Image("LoginGradient")
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: width, height: height)
+            .distortionEffect(
+                ShaderLibrary.warpDistortion(
+                    .float2(width, height),
+                    .float(Float(elapsedTime))
+                ),
+                maxSampleOffset: CGSize(width: 100, height: 100)
+            )
+            .offset(x: -extraPadding, y: -extraPadding)
     }
 }
 

@@ -20,7 +20,6 @@ struct TradePnLCardView: View {
     let duration: TimeInterval
     let username: String
 
-    // MARK: - Initial background (for testing)
     private var initialBackground: UIImage?
 
     // MARK: - State
@@ -43,7 +42,6 @@ struct TradePnLCardView: View {
         isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
     }
 
-    // MARK: - Initializer with sample data for testing
     init(
         asset: String = "BTC",
         direction: String = "LONG",
@@ -68,11 +66,12 @@ struct TradePnLCardView: View {
         self.duration = duration
         self.username = username
         self.initialBackground = initialBackground
-        // Set initial background state - use provided or default to test-backdrop
+        // Set initial background state - default to test-backdrop if not provided
         if let bg = initialBackground {
             _backgroundImage = State(initialValue: bg)
         } else if let defaultBg = UIImage(named: "test-backdrop") {
             _backgroundImage = State(initialValue: defaultBg)
+            _selectedBackdropIndex = State(initialValue: 0) // test-backdrop is first in array
         }
     }
 
@@ -334,19 +333,19 @@ struct TradePnLCardView: View {
                 .foregroundColor(.white.opacity(0.4))
             }
 
-            // Export button
-            Button(action: exportCard) {
+            // Download button - saves to photos
+            Button(action: downloadCard) {
                 HStack(spacing: 12) {
                     if isExporting {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: .black))
                             .scaleEffect(0.9)
                     } else {
-                        Image(systemName: "square.and.arrow.up")
+                        Image(systemName: "arrow.down.to.line")
                             .font(.system(size: 18, weight: .semibold))
                     }
 
-                    Text(isExporting ? "Exporting..." : "Export Card")
+                    Text(isExporting ? "Saving..." : "Download")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                 }
                 .foregroundColor(.black)
@@ -423,7 +422,7 @@ struct TradePnLCardView: View {
                     .font(.system(size: 56))
                     .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
 
-                Text("Card Exported!")
+                Text("Saved to Photos!")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
             }
@@ -462,7 +461,40 @@ struct TradePnLCardView: View {
         }
     }
 
-    // MARK: - Export Card
+    // MARK: - Download Card (save to photos)
+    private func downloadCard() {
+        isExporting = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
+        // Render the card to image
+        let renderer = ImageRenderer(content: renderableCard)
+        renderer.scale = 3.0 // High quality
+
+        guard let image = renderer.uiImage else {
+            isExporting = false
+            return
+        }
+
+        // Save directly to photo library
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        
+        // Show success feedback
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            isExporting = false
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                showExportSuccess = true
+            }
+            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+            
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                withAnimation {
+                    showExportSuccess = false
+                }
+            }
+        }
+    }
+    
+    // MARK: - Share Card (show share sheet)
     private func exportCard() {
         isExporting = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -741,7 +773,6 @@ struct TradeDetailItem: View {
         leverage: "50x",
         pnlAmount: 425.80,
         pnlPercent: 85.16,
-        username: "@COMFORTLOOT",
-        initialBackground: UIImage(named: "test-backdrop")
+        username: "@COMFORTLOOT"
     )
 }

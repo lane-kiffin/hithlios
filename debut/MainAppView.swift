@@ -65,8 +65,6 @@ struct SlotMachineView: View {
     @State private var showLeaderboard = false
     @State private var showHistory = false
     @State private var showHowItWorks = false
-    @State private var showTradeCard = false
-    @State private var showPnLCard = false
 
     // Chart overlay animation states
     @State private var chartOverlayText: String? = nil
@@ -118,9 +116,7 @@ struct SlotMachineView: View {
                 onDeposit: { showDeposit = true },
                 onWithdraw: { showWithdraw = true },
                 onLeaderboard: { showLeaderboard = true },
-                onHistory: { showHistory = true },
-                onTradeCard: { showTradeCard = true },
-                onPnLCard: { showPnLCard = true }
+                onHistory: { showHistory = true }
             )
         )
         // How it works popup overlay
@@ -143,44 +139,34 @@ struct SlotMachineView: View {
         .fullScreenCover(isPresented: $showHistory) {
             HistoryView(privyManager: privyManager)
         }
-        .fullScreenCover(isPresented: $showTradeCard) {
-            TradePnLCardView()
-        }
-        .fullScreenCover(isPresented: $showPnLCard) {
-            ProfileV2View(privyManager: privyManager)
-        }
-        // Share card modal
+        // Share card modal - new TradePnLCardView with custom backgrounds
         .fullScreenCover(isPresented: $showShareCard) {
             if let trade = gameState.currentTrade {
-                // Create minimal profile with image URL for share card
-                let shareProfile: UserProfile? = {
-                    if let imageUrl = userProfileImageUrl {
-                        var profile = UserProfile.empty(id: privyManager.userId ?? "")
-                        profile.profileImageUrl = imageUrl
-                        profile.username = userUsername
-                        return profile
+                let totalPNL = gameState.displayFinalPNL + gameState.displayRealizedPNL
+                let pnlPercent = gameState.totalBuyAmount > 0 ? (totalPNL / gameState.totalBuyAmount) * 100 : 0
+                
+                // Get username for share card
+                let shareUsername: String = {
+                    if let username = userUsername, !username.isEmpty {
+                        return username.hasPrefix("@") ? username : "@\(username)"
                     }
-                    return nil
+                    if let wallet = privyManager.embeddedWalletAddress {
+                        return "@" + String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+                    }
+                    return "@User"
                 }()
                 
-                ShareCardModal(
-                    trade: trade,
-                    totalPNL: gameState.displayFinalPNL + gameState.displayRealizedPNL,
-                    finalPNL: gameState.displayFinalPNL,
-                    realizedPNL: gameState.displayRealizedPNL,
+                TradePnLCardView(
+                    asset: trade.asset,
+                    direction: trade.direction.uppercased(),
+                    leverage: trade.leverage,  // Already includes "x" (e.g., "20x")
                     entryPrice: gameState.entryPrice,
-                    closePrice: gameState.closePrice,
-                    closeTime: gameState.closeTime,
-                    betAmount: gameState.totalBuyAmount,
-                    totalBuys: gameState.totalBuys,
-                    totalBuyAmount: gameState.totalBuyAmount,
-                    totalSells: gameState.totalSells,
-                    totalSellAmount: gameState.totalSellAmount,
-                    tradeDuration: gameState.closeTime.timeIntervalSince(trade.timestamp),
-                    tickHistory: gameState.finalTickHistory,
-                    chartMarkers: gameState.chartMarkers,
-                    onDismiss: { showShareCard = false },
-                    profile: shareProfile
+                    exitPrice: gameState.closePrice,
+                    positionSize: gameState.totalBuyAmount,
+                    pnlAmount: totalPNL,
+                    pnlPercent: pnlPercent,
+                    duration: gameState.closeTime.timeIntervalSince(trade.timestamp),
+                    username: shareUsername
                 )
             }
         }
@@ -1113,8 +1099,6 @@ struct SidebarMenu: View {
     var onWithdraw: () -> Void
     var onLeaderboard: () -> Void
     var onHistory: () -> Void
-    var onTradeCard: () -> Void
-    var onPnLCard: () -> Void
     
     var body: some View {
         ZStack {
@@ -1193,20 +1177,6 @@ struct SidebarMenu: View {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                     onHistory()
-                                }
-                            }
-
-                            MenuItemButton(icon: "square.and.arrow.up.on.square", title: "PnL Card") {
-                                closeMenu()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    onTradeCard()
-                                }
-                            }
-
-                            MenuItemButton(icon: "chart.line.uptrend.xyaxis", title: "Profile V2") {
-                                closeMenu()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    onPnLCard()
                                 }
                             }
                         }
@@ -1569,16 +1539,6 @@ class SlotGameState: ObservableObject {
                     print("⚠️ No backend collateral/notional found, using betAmount as fallback")
                 }
                 
-                // Debug: Log collateral values
-                print("💰 Trade initialized:")
-                print("   Bet Amount: $\(String(format: "%.2f", self.betAmount))")
-                print("   Backend Collateral: \(response.position?.collateral != nil ? "$\(String(format: "%.2f", response.position!.collateral!))" : "nil")")
-                print("   Backend Notional: \(response.position?.notional != nil ? "$\(String(format: "%.2f", response.position!.notional!))" : "nil")")
-                print("   Calculated Collateral: $\(String(format: "%.2f", backendCollateral))")
-                print("   Entry Price: $\(String(format: "%.2f", entryPrice))")
-                print("   Leverage: \(leverageInt)x")
-                print("   Direction: \(trade.direction)")
-                
                 let firstPosition = SubPosition(
                     principal: backendCollateral,
                     entryPrice: entryPrice,
@@ -1679,9 +1639,7 @@ class SlotGameState: ObservableObject {
     private var balanceUpdateTask: Task<Void, Never>?
     @Published var lastBackendPNLUpdate: Date?
     private var lastBalanceUpdate: Date = Date.distantPast
-    
-    private var lastPriceLogTime: Date = Date.distantPast
-    
+
     // Circuit breaker for backend errors
     private var consecutiveBackendErrors: Int = 0
     private var backendCircuitBreakerOpen: Bool = false
@@ -1775,13 +1733,6 @@ class SlotGameState: ObservableObject {
                     // Calculate PNL locally using WebSocket price (instant updates!)
                     if currentPrice > 0 {
                         self.calculatePNLFromPrice(currentPrice: currentPrice, trade: trade)
-                    }
-                    
-                    // Log price every 2 seconds for debugging
-                    if Date().timeIntervalSince(self.lastPriceLogTime) >= 2.0 {
-                        self.lastPriceLogTime = Date()
-                        let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 10
-                        print("📊 \(trade.asset): \(Int(realLeverage))x | Price $\(String(format: "%.4f", currentPrice)) | PNL: $\(String(format: "%.2f", self.currentPNL)) [Local]")
                     }
                     
                     // Track price history for live activity widget (keep last 50 points)
@@ -1902,31 +1853,12 @@ class SlotGameState: ObservableObject {
             totalPNL = -priceChange * realLeverage * effectivePrincipal
         }
         
-        // Debug: Log calculation details periodically (every 2 seconds)
-        let now = Date()
-        if now.timeIntervalSince(lastPnLCalculationLog) >= 2.0 {
-            lastPnLCalculationLog = now
-            print("📊 PnL Calculation:")
-            print("   Entry: $\(String(format: "%.2f", weightedEntryPrice))")
-            print("   Current: $\(String(format: "%.2f", currentPrice))")
-            print("   Price Change: \(String(format: "%.4f%%", priceChange * 100))")
-            print("   Leverage: \(Int(realLeverage))x")
-            print("   totalPrincipal (from subPositions): $\(String(format: "%.2f", totalPrincipal))")
-            print("   currentPrincipal: $\(String(format: "%.2f", self.currentPrincipal))")
-            print("   effectivePrincipal (used): $\(String(format: "%.2f", effectivePrincipal))")
-            print("   Direction: \(trade.direction)")
-            print("   Calculated PnL: $\(String(format: "%.2f", totalPNL))")
-            print("   PnL %: \(String(format: "%.2f%%", (totalPNL / effectivePrincipal) * 100))")
-        }
-        
         // Store PNL (calculated with real leverage, matching backend)
         self.currentPNL = totalPNL
         
         // Calculate PNL percentage based on effective principal
         self.currentPNLPercent = (totalPNL / effectivePrincipal) * 100.0
     }
-    
-    private var lastPnLCalculationLog: Date = Date.distantPast
     
     // MARK: - Sync Position from Backend
     // Gets PNL directly from backend - no client-side calculation

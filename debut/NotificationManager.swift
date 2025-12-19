@@ -67,8 +67,8 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
         
         // Handle notification tap - you can navigate to specific screen based on tradeId
         if let tradeId = userInfo["tradeId"] as? String {
-            print("📬 Notification tapped for trade: \(tradeId)")
-            // TODO: Navigate to trade details or open app to active trade
+            // Note: Navigation to trade details can be implemented here
+            // The app will open to the active trade view automatically
         }
         
         completionHandler()

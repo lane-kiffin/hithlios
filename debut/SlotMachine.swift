@@ -76,7 +76,7 @@ struct ModernSlotContainer: View {
     private var spinSymbols: [String] {
         switch title {
         case "ASSET":
-            return ["FART", "BONK", "WIF", "???", "FART", "BONK", "WIF", "???"]
+            return ["DOGE", "BTC", "ETH", "SOL", "DOGE", "BTC", "ETH", "SOL"]
         case "LEVERAGE":
             return ["10x", "15x", "20x", "25x", "30x", "40x", "50x", "???"]
         case "SIDE":
@@ -716,7 +716,7 @@ struct HowItWorksPopup: View {
                 HowItWorksItem(
                     icon: "🎰",
                     title: "ASSET",
-                    description: "Random crypto asset (FART, BONK, WIF)",
+                    description: "Random crypto asset (DOGE, BTC, ETH, SOL)",
                     accentColor: Color(red: 1.0, green: 0.45, blue: 0.4)
                 ),
                 HowItWorksItem(
