@@ -2923,7 +2923,7 @@ private struct ClipChip: View {
     }
 }
 
-// MARK: - TikTok Native Vertical Clip View (9:16 format) - Cash App Style
+// MARK: - TikTok Native Vertical Clip View (9:16 format) - Clean Gradient Style
 struct TikTokClipView: View {
     let trade: SlotGameState.MysteryTrade
     let totalPNL: Double
@@ -2947,33 +2947,28 @@ struct TikTokClipView: View {
     
     private var isProfit: Bool { totalPNL >= 0 }
     
-    // Cash App style vibrant colors
-    private var bgColor: Color {
-        isProfit ? Color(red: 0.0, green: 0.85, blue: 0.35) : Color(red: 1.0, green: 0.25, blue: 0.25)
+    // Accent color based on win/loss
+    private var accentColor: Color {
+        isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
     }
     
     private var percent: Double { (totalPNL / max(betAmount, 1)) * 100 }
     
-    // Animation phases - simpler, punchier timing
-    // Phase 1: 0.00 - 0.25 = Build up (show asset info)
-    // Phase 2: 0.25 - 0.50 = Number counting up
-    // Phase 3: 0.50 - 0.75 = Hold on final number
-    // Phase 4: 0.75 - 1.00 = Show footer/CTA
-    
+    // Animation phases
     private var introProgress: Double {
-        if animationProgress < 0.25 { return easeOutCubic(animationProgress / 0.25) }
+        if animationProgress < 0.20 { return easeOutCubic(animationProgress / 0.20) }
         return 1.0
     }
     
     private var numberProgress: Double {
-        if animationProgress < 0.25 { return 0 }
-        if animationProgress < 0.50 { return easeOutCubic((animationProgress - 0.25) / 0.25) }
+        if animationProgress < 0.20 { return 0 }
+        if animationProgress < 0.50 { return easeOutCubic((animationProgress - 0.20) / 0.30) }
         return 1.0
     }
     
     private var footerProgress: Double {
-        if animationProgress < 0.70 { return 0 }
-        return easeOutCubic((animationProgress - 0.70) / 0.30)
+        if animationProgress < 0.60 { return 0 }
+        return easeOutCubic((animationProgress - 0.60) / 0.40)
     }
     
     // Animated PNL value (counts up)
@@ -2983,136 +2978,130 @@ struct TikTokClipView: View {
     
     var body: some View {
         ZStack {
-            // SOLID vibrant background - Cash App style
-            bgColor
-                .ignoresSafeArea()
+            // Premium gradient background
+            Color.black
             
-            // Subtle animated chart behind everything
-            if numberProgress > 0 && tickHistory.count > 1 {
-                subtleChart
-                    .opacity(0.12 + 0.08 * numberProgress) // Subtle: 12-20% opacity
-            }
+            Image("gradient-1972")
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 1080, height: 1920)
+                .clipped()
+            
+            // Darkening overlay for depth
+            LinearGradient(
+                colors: [
+                    Color.black.opacity(0.5),
+                    Color.black.opacity(0.2),
+                    Color.black.opacity(0.6)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
             
             VStack(spacing: 0) {
-                // Header: Logo on left, User info on right
+                // Header: Logo + User
                 HStack {
-                    // Logo on left
-                    Image("logo2")
+                    Image("logo1")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(height: 80)
-                        .opacity(introProgress)
+                        .frame(height: 70)
                     
                     Spacer()
                     
-                    // User info on right
-                    if introProgress > 0 {
-                        HStack(spacing: 16) {
-                            VStack(alignment: .trailing, spacing: 4) {
-                                Text(username.isEmpty ? "Hit Trader" : username)
-                                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                                    .foregroundColor(.black.opacity(0.9))
-                                
-                                Text(referralLink.isEmpty ? "hit.one" : referralLink)
-                                    .font(.system(size: 20, weight: .medium, design: .rounded))
-                                    .foregroundColor(.black.opacity(0.5))
-                            }
+                    HStack(spacing: 16) {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(username.isEmpty ? "Hit Trader" : username)
+                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
                             
-                            // Profile image or logo fallback
-                            if let image = profileImage {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                                    .frame(width: 70, height: 70)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(Color.black.opacity(0.15), lineWidth: 2))
-                            } else {
-                                Circle()
-                                    .fill(Color.black.opacity(0.1))
-                                    .frame(width: 70, height: 70)
-                                    .overlay(
-                                        Text(String((username.isEmpty ? "Hit Trader" : username).prefix(1)).uppercased())
-                                            .font(.system(size: 28, weight: .black, design: .rounded))
-                                            .foregroundColor(.black.opacity(0.6))
-                                    )
-                                    .overlay(Circle().stroke(Color.black.opacity(0.15), lineWidth: 2))
-                            }
+                            Text(referralLink.isEmpty ? "hit.one" : referralLink)
+                                .font(.system(size: 18, weight: .medium, design: .rounded))
+                                .foregroundColor(.white.opacity(0.5))
                         }
-                        .opacity(introProgress)
+                        
+                        if let image = profileImage {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 60, height: 60)
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.3), lineWidth: 2))
+                        } else {
+                            Circle()
+                                .fill(Color.white.opacity(0.15))
+                                .frame(width: 60, height: 60)
+                                .overlay(
+                                    Text(String((username.isEmpty ? "Hit Trader" : username).prefix(1)).uppercased())
+                                        .font(.system(size: 24, weight: .black, design: .rounded))
+                                        .foregroundColor(.white)
+                                )
+                        }
                     }
                 }
                 .padding(.horizontal, 48)
                 .padding(.top, 80)
+                .opacity(introProgress)
                 
                 Spacer()
                 
-                // GIANT PNL NUMBER - dominates the screen
+                // PNL Display - upper center
                 pnlDisplay
                     .opacity(numberProgress > 0 ? 1 : 0)
-                    .scaleEffect(0.5 + 0.5 * numberProgress)
+                    .scaleEffect(0.6 + 0.4 * numberProgress)
                 
-                Spacer()
-                
-                // Trade info pills (bigger, single source of truth)
-                if introProgress > 0 {
-                    tradeInfoPills
-                        .opacity(introProgress)
-                        .padding(.horizontal, 40)
+                // Chart - below PNL, no overlap
+                if numberProgress > 0 && tickHistory.count > 1 {
+                    chartSection
+                        .frame(height: 350)
+                        .padding(.horizontal, 32)
+                        .padding(.top, 40)
+                        .opacity(0.7 + 0.3 * numberProgress)
                 }
                 
                 Spacer()
                 
-                // Bottom section with profile
+                // Trade info at bottom - creative design
                 if footerProgress > 0 {
-                    footerSection
-                        .opacity(footerProgress)
-                        .offset(y: 50 * (1 - footerProgress))
+                    tradeInfoFooter
                         .padding(.horizontal, 48)
-                        .padding(.bottom, 80)
+                        .padding(.bottom, 100)
+                        .opacity(footerProgress)
+                        .offset(y: 30 * (1 - footerProgress))
                 }
             }
         }
         .frame(width: 1080, height: 1920)
     }
     
-    // MARK: - Subtle Animated Chart (black line, minimal)
-    private var subtleChart: some View {
+    // MARK: - Chart Section
+    private var chartSection: some View {
         GeometryReader { geo in
-            let width = geo.size.width
-            let height: CGFloat = 600 // Chart height
-            let yOffset = geo.size.height * 0.35 // Position behind PNL area
-            
-            smoothChartLine(width: width, height: height)
-                .offset(y: yOffset)
+            smoothChartLine(width: geo.size.width, height: geo.size.height)
         }
     }
     
     private func smoothChartLine(width: CGFloat, height: CGFloat) -> some View {
-        // Interpolate for ultra-smooth curve
         let smoothTicks = interpolatedTicks(targetCount: 150)
         guard smoothTicks.count > 1 else { return AnyView(EmptyView()) }
         
         let totalPoints = smoothTicks.count
-        let padding: CGFloat = 80
+        let padding: CGFloat = 20
         let chartWidth = width - (padding * 2)
         let stepX = chartWidth / CGFloat(totalPoints - 1)
         
-        // Scale factors
         let minTick = smoothTicks.min() ?? 0
         let maxTick = smoothTicks.max() ?? 0
-        let maxScale = height * 0.6
+        let maxScale = height * 0.7
         let availableHeight = maxScale / 2
         
         let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
-        // Animate based on numberProgress
         let exactPosition = CGFloat(numberProgress) * CGFloat(totalPoints - 1)
         let currentIndex = Int(floor(exactPosition))
         let fraction = exactPosition - CGFloat(currentIndex)
         
-        // Build points
         var points: [CGPoint] = []
         for i in 0...min(currentIndex, totalPoints - 1) {
             let x = padding + CGFloat(i) * stepX
@@ -3120,7 +3109,6 @@ struct TikTokClipView: View {
             points.append(CGPoint(x: x, y: y))
         }
         
-        // Add interpolated end point for smooth animation
         if currentIndex < totalPoints - 1 && fraction > 0 {
             let currentTick = smoothTicks[currentIndex]
             let nextTick = smoothTicks[currentIndex + 1]
@@ -3134,53 +3122,69 @@ struct TikTokClipView: View {
         
         return AnyView(
             ZStack {
-                // Smooth Catmull-Rom spline curve
+                // Strong white glow
                 Path { path in
                     path.move(to: points[0])
-                    
                     if points.count == 2 {
                         path.addLine(to: points[1])
                     } else {
-                        // Catmull-Rom spline for buttery smooth curve
                         for i in 0..<points.count {
                             let p0 = points[max(0, i - 1)]
                             let p1 = points[i]
                             let p2 = points[min(points.count - 1, i + 1)]
                             let p3 = points[min(points.count - 1, i + 2)]
-                            
-                            if i == 0 {
-                                path.move(to: p1)
-                            }
-                            
+                            if i == 0 { path.move(to: p1) }
                             if i < points.count - 1 {
                                 let tension: CGFloat = 0.3
-                                let cp1x = p1.x + (p2.x - p0.x) * tension
-                                let cp1y = p1.y + (p2.y - p0.y) * tension
-                                let cp2x = p2.x - (p3.x - p1.x) * tension
-                                let cp2y = p2.y - (p3.y - p1.y) * tension
-                                
                                 path.addCurve(
                                     to: p2,
-                                    control1: CGPoint(x: cp1x, y: cp1y),
-                                    control2: CGPoint(x: cp2x, y: cp2y)
+                                    control1: CGPoint(x: p1.x + (p2.x - p0.x) * tension, y: p1.y + (p2.y - p0.y) * tension),
+                                    control2: CGPoint(x: p2.x - (p3.x - p1.x) * tension, y: p2.y - (p3.y - p1.y) * tension)
                                 )
                             }
                         }
                     }
                 }
-                .stroke(
-                    Color.black,
-                    style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round)
-                )
-                .frame(width: width, height: height)
+                .stroke(Color.white.opacity(0.5), style: StrokeStyle(lineWidth: 20, lineCap: .round, lineJoin: .round))
+                .blur(radius: 15)
                 
-                // Glowing end dot
+                // Main thick white line
+                Path { path in
+                    path.move(to: points[0])
+                    if points.count == 2 {
+                        path.addLine(to: points[1])
+                    } else {
+                        for i in 0..<points.count {
+                            let p0 = points[max(0, i - 1)]
+                            let p1 = points[i]
+                            let p2 = points[min(points.count - 1, i + 1)]
+                            let p3 = points[min(points.count - 1, i + 2)]
+                            if i == 0 { path.move(to: p1) }
+                            if i < points.count - 1 {
+                                let tension: CGFloat = 0.3
+                                path.addCurve(
+                                    to: p2,
+                                    control1: CGPoint(x: p1.x + (p2.x - p0.x) * tension, y: p1.y + (p2.y - p0.y) * tension),
+                                    control2: CGPoint(x: p2.x - (p3.x - p1.x) * tension, y: p2.y - (p3.y - p1.y) * tension)
+                                )
+                            }
+                        }
+                    }
+                }
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                
+                // End dot
                 if let lastPoint = points.last {
-                    Circle()
-                        .fill(Color.black)
-                        .frame(width: 24, height: 24)
-                        .position(x: lastPoint.x, y: lastPoint.y)
-                        .frame(width: width, height: height)
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.6))
+                            .frame(width: 32, height: 32)
+                            .blur(radius: 8)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 16, height: 16)
+                    }
+                    .position(x: lastPoint.x, y: lastPoint.y)
                 }
             }
             .drawingGroup()
@@ -3197,7 +3201,6 @@ struct TikTokClipView: View {
             let lowerIndex = Int(floor(sourceIndex))
             let upperIndex = min(lowerIndex + 1, sourceCount - 1)
             let fraction = sourceIndex - CGFloat(lowerIndex)
-            // Smoothstep interpolation
             let smoothFraction = fraction * fraction * (3 - 2 * fraction)
             let value = tickHistory[lowerIndex] + (tickHistory[upperIndex] - tickHistory[lowerIndex]) * smoothFraction
             result.append(value)
@@ -3205,60 +3208,85 @@ struct TikTokClipView: View {
         return result
     }
     
-    // MARK: - Giant PNL Display
+    // MARK: - PNL Display
     private var pnlDisplay: some View {
         VStack(spacing: 16) {
-            // Win/Loss indicator
             Text(isProfit ? "YOU WON" : "YOU LOST")
-                .font(.system(size: 28, weight: .bold, design: .rounded))
-                .tracking(3)
-                .foregroundColor(.black.opacity(0.5))
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .tracking(4)
+                .foregroundColor(.white.opacity(0.7))
             
-            // MASSIVE dollar amount - all same size, baseline aligned
             HStack(alignment: .lastTextBaseline, spacing: 0) {
-                Text(isProfit ? "+$" : "-$")
+                Text(isProfit ? "+" : "-")
                     .font(.system(size: 160, weight: .black, design: .rounded))
-                    .foregroundColor(.black)
+                    .foregroundColor(accentColor)
+                Text("$")
+                    .font(.system(size: 160, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
                 
                 Text(formatPNLAnimated(displayPNL))
                     .font(.system(size: 160, weight: .black, design: .rounded))
-                    .foregroundColor(.black)
-                    .minimumScaleFactor(0.5)
+                    .foregroundColor(.white)
+                    .minimumScaleFactor(0.4)
                     .lineLimit(1)
             }
+            .shadow(color: Color.black.opacity(0.5), radius: 20)
+            .shadow(color: accentColor.opacity(0.3), radius: 30)
             
-            // Percentage
             Text(String(format: "%@%.1f%%", isProfit ? "+" : "", percent * numberProgress))
-                .font(.system(size: 48, weight: .bold, design: .rounded))
-                .foregroundColor(.black.opacity(0.6))
+                .font(.system(size: 52, weight: .bold, design: .rounded))
+                .foregroundColor(accentColor)
+                .shadow(color: accentColor.opacity(0.5), radius: 8)
         }
         .padding(.horizontal, 48)
     }
     
-    // MARK: - Trade Info Pills (bigger, clean)
-    private var tradeInfoPills: some View {
-        HStack(spacing: 20) {
-            infoPill(trade.asset)
-            infoPill(trade.direction.uppercased())
-            infoPill("\(trade.leverage)x")
+    // MARK: - Creative Trade Info Footer
+    private var tradeInfoFooter: some View {
+        HStack(spacing: 0) {
+            // Asset - Large and prominent
+            VStack(alignment: .leading, spacing: 8) {
+                Text(trade.asset)
+                    .font(.system(size: 56, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                
+                // Direction badge
+                Text(trade.direction.uppercased())
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .foregroundColor(trade.direction.lowercased() == "long" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule()
+                            .fill((trade.direction.lowercased() == "long" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)).opacity(0.15))
+                    )
+            }
+            
+            Spacer()
+            
+            // Right side - leverage and duration stacked
+            VStack(alignment: .trailing, spacing: 12) {
+                // Leverage
+                HStack(spacing: 8) {
+                    Text("LEVERAGE")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.4))
+                    Text("\(trade.leverage)x")
+                        .font(.system(size: 36, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                
+                // Duration
+                HStack(spacing: 8) {
+                    Text("DURATION")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.4))
+                    Text(formatDuration(tradeDuration))
+                        .font(.system(size: 36, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                }
+            }
         }
-    }
-    
-    private func infoPill(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 32, weight: .bold, design: .rounded))
-            .foregroundColor(.black)
-            .padding(.horizontal, 32)
-            .padding(.vertical, 18)
-            .background(
-                Capsule()
-                    .fill(Color.black.opacity(0.12))
-            )
-    }
-    
-    // MARK: - Footer Section (empty now, user info moved to header)
-    private var footerSection: some View {
-        EmptyView()
     }
     
     // MARK: - Helpers
@@ -3268,12 +3296,19 @@ struct TikTokClipView: View {
     
     private func formatPNLAnimated(_ value: Double) -> String {
         let absValue = abs(value)
-        if absValue >= 1000 {
-            return String(format: "%.0f", absValue)
-        } else if absValue >= 100 {
-            return String(format: "%.0f", absValue)
+        if absValue >= 1000 { return String(format: "%.0f", absValue) }
+        else if absValue >= 100 { return String(format: "%.0f", absValue) }
+        else { return String(format: "%.2f", absValue) }
+    }
+    
+    private func formatDuration(_ duration: TimeInterval) -> String {
+        let totalSeconds = Int(duration)
+        let minutes = totalSeconds / 60
+        let seconds = totalSeconds % 60
+        if minutes > 0 {
+            return "\(minutes)m \(seconds)s"
         } else {
-            return String(format: "%.2f", absValue)
+            return "\(seconds)s"
         }
     }
 }
