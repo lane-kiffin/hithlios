@@ -65,6 +65,8 @@ struct SlotMachineView: View {
     @State private var showLeaderboard = false
     @State private var showHistory = false
     @State private var showHowItWorks = false
+    @State private var showTradeCard = false
+    @State private var showPnLCard = false
 
     // Chart overlay animation states
     @State private var chartOverlayText: String? = nil
@@ -116,7 +118,9 @@ struct SlotMachineView: View {
                 onDeposit: { showDeposit = true },
                 onWithdraw: { showWithdraw = true },
                 onLeaderboard: { showLeaderboard = true },
-                onHistory: { showHistory = true }
+                onHistory: { showHistory = true },
+                onTradeCard: { showTradeCard = true },
+                onPnLCard: { showPnLCard = true }
             )
         )
         // How it works popup overlay
@@ -138,6 +142,12 @@ struct SlotMachineView: View {
         }
         .fullScreenCover(isPresented: $showHistory) {
             HistoryView(privyManager: privyManager)
+        }
+        .fullScreenCover(isPresented: $showTradeCard) {
+            TradePnLCardView()
+        }
+        .fullScreenCover(isPresented: $showPnLCard) {
+            ProfileV2View(privyManager: privyManager)
         }
         // Share card modal
         .fullScreenCover(isPresented: $showShareCard) {
@@ -1103,6 +1113,8 @@ struct SidebarMenu: View {
     var onWithdraw: () -> Void
     var onLeaderboard: () -> Void
     var onHistory: () -> Void
+    var onTradeCard: () -> Void
+    var onPnLCard: () -> Void
     
     var body: some View {
         ZStack {
@@ -1181,6 +1193,20 @@ struct SidebarMenu: View {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                     onHistory()
+                                }
+                            }
+
+                            MenuItemButton(icon: "square.and.arrow.up.on.square", title: "PnL Card") {
+                                closeMenu()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    onTradeCard()
+                                }
+                            }
+
+                            MenuItemButton(icon: "chart.line.uptrend.xyaxis", title: "Profile V2") {
+                                closeMenu()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    onPnLCard()
                                 }
                             }
                         }

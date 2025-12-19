@@ -99,6 +99,7 @@
 				NotificationManager.swift,
 				PriceFeedManager.swift,
 				PrivyManager.swift,
+				ProfileV2View.swift,
 				ProfileView.swift,
 				SlotMachine.swift,
 				StatsView.swift,
