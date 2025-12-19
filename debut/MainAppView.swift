@@ -1196,7 +1196,7 @@ struct SidebarMenu: View {
                                 }
                             }
 
-                            MenuItemButton(icon: "square.and.arrow.up.on.square", title: "Trade Card") {
+                            MenuItemButton(icon: "square.and.arrow.up.on.square", title: "PnL Card") {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                     onTradeCard()

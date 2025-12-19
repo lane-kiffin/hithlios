@@ -32,6 +32,10 @@ struct TradePnLCardView: View {
     @State private var exportedImage: UIImage?
     @State private var cardScale: CGFloat = 0.95
     @State private var cardOpacity: Double = 0
+    @State private var selectedBackdropIndex: Int = 0
+
+    // Available backdrop images
+    private let backdropOptions = ["test-backdrop", "pnl-backdrop-1", "pnl-backdrop-2", "pnl-backdrop-3", "pnl-backdrop-4", "pnl-backdrop-5", "pnl-backdrop-6", "pnl-backdrop-7"]
 
     // MARK: - Computed
     private var isProfitable: Bool { pnlAmount >= 0 }
@@ -50,7 +54,7 @@ struct TradePnLCardView: View {
         pnlAmount: Double = 157.35,
         pnlPercent: Double = 31.47,
         duration: TimeInterval = 245,
-        username: String = "@TRADER",
+        username: String = "@Comfortloot",
         initialBackground: UIImage? = nil
     ) {
         self.asset = asset
@@ -89,6 +93,10 @@ struct TradePnLCardView: View {
                     .scaleEffect(cardScale)
                     .opacity(cardOpacity)
                     .padding(.horizontal, 20)
+
+                // Backdrop selector
+                backdropSelector
+                    .padding(.top, 16)
 
                 Spacer()
 
@@ -151,7 +159,7 @@ struct TradePnLCardView: View {
 
             Spacer()
 
-            Text("Trade Card")
+            Text("PnL Card")
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
 
@@ -361,6 +369,46 @@ struct TradePnLCardView: View {
             }
             .disabled(isExporting)
             .padding(.horizontal, 40)
+        }
+    }
+
+    // MARK: - Backdrop Selector
+    private var backdropSelector: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(0..<backdropOptions.count, id: \.self) { index in
+                    Button(action: {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            selectedBackdropIndex = index
+                            if let img = UIImage(named: backdropOptions[index]) {
+                                backgroundImage = img
+                            }
+                        }
+                    }) {
+                        ZStack {
+                            if let img = UIImage(named: backdropOptions[index]) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 60, height: 80)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                            } else {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(Color.gray.opacity(0.3))
+                                    .frame(width: 60, height: 80)
+                            }
+
+                            if selectedBackdropIndex == index {
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(accentColor, lineWidth: 3)
+                                    .frame(width: 60, height: 80)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
         }
     }
 
