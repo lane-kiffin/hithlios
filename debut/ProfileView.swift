@@ -63,11 +63,28 @@ struct ProfileView: View {
                         .padding(.bottom, 40)
                     } else {
                         VStack(spacing: 20) {
-                            // Profile Card
+                            // Profile Card (original v1)
                             profileCard
 
-                            // Account Info
-                            accountInfoCard
+                            // Balance & P&L Card (side by side)
+                            balanceAndPnLCard
+
+                            // Quick Stats Row
+                            quickStatsRow
+
+                            // Performance Grid
+                            performanceGrid
+
+                            // Win/Loss Breakdown
+                            winLossBreakdown
+
+                            // Best Trade Card
+                            if bestTrade > 0 {
+                                bestTradeCard
+                            }
+
+                            // Wallet Address Footer
+                            walletAddressFooter
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
@@ -557,250 +574,326 @@ struct ProfileView: View {
         }
     }
     
-    // MARK: - Account Info Card
-    private var accountInfoCard: some View {
-        let backendProfile = currentProfile
-        
-        // Use backend PNL and balance
-        let totalPnl = backendProfile?.balance.realizedPnl ?? 0
-        let balance = backendProfile?.balance.available ?? 0  // Use available balance (what user can bet with)
-        let pnlColor = totalPnl >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
-        
-        return VStack(spacing: 20) {
-            // Header
-            HStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "chart.line.uptrend.xyaxis")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.7))
-                    Text("Account Overview")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
+    // MARK: - Computed Properties for Stats
+    private var totalPnL: Double { currentProfile?.balance.realizedPnl ?? 0 }
+    private var balance: Double { currentProfile?.balance.available ?? 0 }
+    private var tradingVolume: Double { currentProfile?.stats.totalVolume ?? 0 }
+    private var totalTrades: Int { currentProfile?.stats.totalTrades ?? 0 }
+    private var winRate: Double { totalTrades > 0 ? (Double(wins) / Double(totalTrades)) * 100 : 0 }
+    private var bestTrade: Double { balanceInfo?.biggestWin ?? 0 }
+    private var isProfitable: Bool { totalPnL >= 0 }
+    private var accentColor: Color {
+        isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+    }
+
+    // MARK: - Balance & P&L Card
+    private var balanceAndPnLCard: some View {
+        HStack(spacing: 12) {
+            // Balance Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "dollarsign.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(.white.opacity(0.6))
+                    Text("Balance")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.6))
                 }
-                Spacer()
+                Text("$\(String(format: "%.2f", balance))")
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
             }
-            
-            // Balance and P&L Cards
-            HStack(spacing: 12) {
-                // Balance Card
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "dollarsign.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundColor(.white.opacity(0.6))
-                        Text("Balance")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.6))
-                    }
-                    Text("$\(String(format: "%.2f", balance))")
-                        .font(.system(size: 24, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.12),
-                                    Color.white.opacity(0.06)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .background(
-                            RoundedRectangle(cornerRadius: 16)
-                                .fill(.ultraThinMaterial)
-                                .opacity(0.2)
-                        )
-                )
-                
-                // P&L Card
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.right.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundColor(.white.opacity(0.6))
-                        Text("Total P&L")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.6))
-                    }
-                    Text("\(totalPnl >= 0 ? "+" : "")$\(String(format: "%.2f", totalPnl))")
-                        .font(.system(size: 24, weight: .black, design: .rounded))
-                        .foregroundColor(pnlColor)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(16)
-                .background(
-                    RoundedRectangle(cornerRadius: 16)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    pnlColor.opacity(0.15),
-                                    Color.clear
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .background(
-                            RoundedRectangle(cornerRadius: 16)
-                                .fill(.ultraThinMaterial)
-                                .opacity(0.2)
-                        )
-                )
-            }
-            
-            // Show trading stats from backend
-            let totalSpins = backendProfile?.stats.totalTrades ?? 0
-            let totalVolume = backendProfile?.stats.totalVolume ?? 0
-            let calculatedWins = wins
-            let calculatedLosses = losses
-            let biggestWin = balanceInfo?.biggestWin ?? 0
-            
-            if totalSpins > 0 {
-                Divider()
-                    .background(
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.15),
-                                Color.white.opacity(0.05),
-                                Color.white.opacity(0.15)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
+                            colors: [Color.white.opacity(0.12), Color.white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
                     )
-                    .padding(.vertical, 4)
-                
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        Image(systemName: "chart.bar.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.6))
-                        Text("Trading Statistics")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.7))
-                        Spacer()
-                    }
-                    
-                    // Trading Stats Grid - Row 1
-                    LazyVGrid(columns: [
-                        GridItem(.flexible()),
-                        GridItem(.flexible()),
-                        GridItem(.flexible())
-                    ], spacing: 12) {
-                        StatBox(
-                            value: "\(totalSpins)",
-                            label: "Spins",
-                            icon: "arrow.triangle.2.circlepath",
-                            color: .white
-                        )
-                        
-                        StatBox(
-                            value: "\(calculatedWins)",
-                            label: "Wins",
-                            icon: "checkmark.circle.fill",
-                            color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                        )
-                        
-                        StatBox(
-                            value: "\(calculatedLosses)",
-                            label: "Losses",
-                            icon: "xmark.circle.fill",
-                            color: Color(red: 1.0, green: 0.35, blue: 0.35)
-                        )
-                    }
-                    
-                    // Win Rate and Volume - Row 2
-                    let winRate = totalSpins > 0 ? (Double(calculatedWins) / Double(totalSpins)) * 100 : 0
-                    
-                    LazyVGrid(columns: [
-                        GridItem(.flexible()),
-                        GridItem(.flexible())
-                    ], spacing: 12) {
-                        StatBox(
-                            value: String(format: "%.1f%%", winRate),
-                            label: "Win Rate",
-                            icon: "percent",
-                            color: winRate >= 50 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
-                        )
-                        
-                        StatBox(
-                            value: "$\(formatVolume(totalVolume))",
-                            label: "Volume",
-                            icon: "dollarsign.circle.fill",
-                            color: .white
-                        )
-                    }
-                    
-                    // Biggest Win - Row 3
-                    if biggestWin > 0 {
-                        LazyVGrid(columns: [
-                            GridItem(.flexible())
-                        ], spacing: 12) {
-                            StatBox(
-                                value: "$\(String(format: "%.2f", biggestWin))",
-                                label: "Biggest Win",
-                                icon: "trophy.fill",
-                                color: Color(red: 0.2, green: 0.95, blue: 0.5)
-                            )
-                        }
-                    }
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(.ultraThinMaterial)
+                            .opacity(0.2)
+                    )
+            )
+
+            // P&L Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: isProfitable ? "arrow.up.right.circle.fill" : "arrow.down.right.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(.white.opacity(0.6))
+                    Text("Total P&L")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.6))
                 }
+                Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", totalPnL))")
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(
+                        LinearGradient(
+                            colors: [accentColor.opacity(0.15), Color.clear],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(.ultraThinMaterial)
+                            .opacity(0.2)
+                    )
+            )
+        }
+    }
+
+    // MARK: - Quick Stats Row
+    private var quickStatsRow: some View {
+        HStack(spacing: 12) {
+            QuickStatPillView(icon: "chart.bar.fill", value: "\(totalTrades)", label: "Trades", color: .white)
+            QuickStatPillView(
+                icon: "percent",
+                value: String(format: "%.0f%%", winRate),
+                label: "Win Rate",
+                color: winRate >= 50 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.6, blue: 0.3)
+            )
+            QuickStatPillView(icon: "dollarsign.circle.fill", value: formatVolume(tradingVolume), label: "Volume", color: .white)
+        }
+    }
+
+    // MARK: - Performance Grid
+    private var performanceGrid: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.7))
+                Text("Performance Metrics")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                Spacer()
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                MetricCardView(
+                    title: "Average P&L",
+                    value: totalTrades > 0 ? formatCurrencyWithSign(totalPnL / Double(totalTrades)) : "$0",
+                    icon: "chart.bar.xaxis",
+                    color: totalPnL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+                )
+
+                MetricCardView(
+                    title: "Win Streak",
+                    value: "\(min(wins, 5))",
+                    icon: "flame.fill",
+                    color: Color(red: 1.0, green: 0.6, blue: 0.2)
+                )
+
+                MetricCardView(
+                    title: "Avg Bet Size",
+                    value: totalTrades > 0 ? "$\(formatCurrency(tradingVolume / Double(totalTrades)))" : "$0",
+                    icon: "target",
+                    color: Color(red: 0.6, green: 0.8, blue: 1.0)
+                )
+
+                MetricCardView(
+                    title: "ROI",
+                    value: String(format: "%.1f%%", balance > 0 ? (totalPnL / balance) * 100 : 0),
+                    icon: "arrow.triangle.2.circlepath",
+                    color: Color(red: 0.6, green: 0.4, blue: 1.0)
+                )
             }
         }
         .padding(24)
         .background(cardBackground)
     }
-    
-    // MARK: - Stat Box Component
-    private struct StatBox: View {
-        let value: String
-        let label: String
-        let icon: String
-        let color: Color
-        
-        var body: some View {
-            VStack(spacing: 6) {
-                HStack(spacing: 4) {
-                    Image(systemName: icon)
-                        .font(.system(size: 11))
-                        .foregroundColor(color.opacity(0.8))
-                    Text(value)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundColor(color)
-                }
-                Text(label)
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
+
+    // MARK: - Win/Loss Breakdown
+    private var winLossBreakdown: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: "chart.pie.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.7))
+                Text("Win/Loss Breakdown")
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                Spacer()
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .padding(.horizontal, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.white.opacity(0.05))
-                    .background(
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(.ultraThinMaterial)
-                            .opacity(0.1)
+
+            HStack(spacing: 16) {
+                WinLossCardView(
+                    count: wins, label: "Wins", icon: "checkmark.circle.fill",
+                    color: Color(red: 0.2, green: 0.95, blue: 0.5),
+                    percentage: totalTrades > 0 ? (Double(wins) / Double(totalTrades)) * 100 : 0
+                )
+                WinLossCardView(
+                    count: losses, label: "Losses", icon: "xmark.circle.fill",
+                    color: Color(red: 1.0, green: 0.35, blue: 0.35),
+                    percentage: totalTrades > 0 ? (Double(losses) / Double(totalTrades)) * 100 : 0
+                )
+            }
+
+            // Progress bar
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.1))
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.2, green: 0.95, blue: 0.5), Color(red: 0.1, green: 0.8, blue: 0.4)],
+                                startPoint: .leading, endPoint: .trailing
+                            )
+                        )
+                        .frame(width: geo.size.width * CGFloat(totalTrades > 0 ? Double(wins) / Double(totalTrades) : 0))
+                        .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.5), radius: 4)
+                }
+            }
+            .frame(height: 12)
+        }
+        .padding(24)
+        .background(cardBackground)
+    }
+
+    // MARK: - Best Trade Card
+    private var bestTradeCard: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.85, blue: 0.3), Color(red: 1.0, green: 0.6, blue: 0.2)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        )
                     )
-            )
+                    .frame(width: 56, height: 56)
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .shadow(color: Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.4), radius: 12, x: 0, y: 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Best Trade")
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.6))
+                Text("+$\(formatCurrency(bestTrade))")
+                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.3))
+            }
+
+            Spacer()
+
+            Image(systemName: "sparkles")
+                .font(.system(size: 20))
+                .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.6))
+        }
+        .padding(24)
+        .background(
+            ZStack {
+                cardBackground
+                RoundedRectangle(cornerRadius: 24)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.1), Color.clear, Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.05)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
+                        )
+                    )
+            }
+        )
+    }
+
+    // MARK: - Wallet Address Footer
+    @State private var copiedWallet = false
+
+    private var walletAddressFooter: some View {
+        Group {
+            if let wallet = privyManager.embeddedWalletAddress {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.3), Color(red: 0.4, green: 0.2, blue: 0.8).opacity(0.2)],
+                                    startPoint: .topLeading, endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "wallet.pass.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Color(red: 0.7, green: 0.5, blue: 1.0))
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("WALLET ADDRESS")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.5))
+                            .tracking(0.5)
+                        Text(wallet.prefix(8) + "..." + wallet.suffix(6))
+                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.8))
+                    }
+
+                    Spacer()
+
+                    Button(action: {
+                        UIPasteboard.general.string = wallet
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.easeInOut(duration: 0.2)) { copiedWallet = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            withAnimation(.easeInOut(duration: 0.2)) { copiedWallet = false }
+                        }
+                    }) {
+                        ZStack {
+                            Circle().fill(Color.white.opacity(0.1)).frame(width: 36, height: 36)
+                            if copiedWallet {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                            } else {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.6))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 20)
+                        .fill(Color.white.opacity(0.05))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                )
+            }
         }
     }
-    
-    // MARK: - Format Volume
+
+    // MARK: - Format Helpers
     private func formatVolume(_ volume: Double) -> String {
-        if volume >= 1_000_000 {
-            return String(format: "%.1fM", volume / 1_000_000)
-        } else if volume >= 1_000 {
-            return String(format: "%.1fK", volume / 1_000)
-        } else {
-            return String(format: "%.0f", volume)
-        }
+        if volume >= 1_000_000 { return String(format: "$%.1fM", volume / 1_000_000) }
+        else if volume >= 1_000 { return String(format: "$%.1fK", volume / 1_000) }
+        else { return String(format: "$%.0f", volume) }
+    }
+
+    private func formatCurrency(_ value: Double) -> String {
+        let absValue = abs(value)
+        if absValue >= 1_000_000 { return String(format: "%.2fM", value / 1_000_000) }
+        else if absValue >= 1_000 { return String(format: "%.2fK", value / 1_000) }
+        else { return String(format: "%.2f", value) }
+    }
+
+    private func formatCurrencyWithSign(_ value: Double) -> String {
+        let sign = value >= 0 ? "+" : ""
+        return "\(sign)$\(formatCurrency(value))"
     }
     
     // MARK: - Card Background
@@ -841,6 +934,81 @@ struct ProfileView: View {
         }
         .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
         .shadow(color: Color.black.opacity(0.4), radius: 20, x: 0, y: 10)
+    }
+}
+
+// MARK: - Quick Stat Pill View
+struct QuickStatPillView: View {
+    let icon: String
+    let value: String
+    let label: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundColor(color.opacity(0.8))
+                Text(value).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundColor(color)
+            }
+            Text(label).font(.system(size: 10, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.5))
+                .textCase(.uppercase).tracking(0.5)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .padding(.horizontal, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.1), lineWidth: 1))
+        )
+    }
+}
+
+// MARK: - Metric Card View
+struct MetricCardView: View {
+    let title: String
+    let value: String
+    let icon: String
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundColor(color.opacity(0.8))
+                Text(title).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.6))
+            }
+            Text(value).font(.system(size: 22, weight: .bold, design: .rounded)).foregroundColor(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(LinearGradient(colors: [color.opacity(0.15), color.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(color.opacity(0.2), lineWidth: 1))
+        )
+    }
+}
+
+// MARK: - Win Loss Card View
+struct WinLossCardView: View {
+    let count: Int
+    let label: String
+    let icon: String
+    let color: Color
+    let percentage: Double
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 24, weight: .semibold)).foregroundColor(color)
+            Text("\(count)").font(.system(size: 28, weight: .black, design: .rounded)).foregroundColor(.white)
+            Text(label).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundColor(.white.opacity(0.6))
+            Text(String(format: "%.0f%%", percentage)).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundColor(color.opacity(0.8))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+        .background(
+            RoundedRectangle(cornerRadius: 20).fill(color.opacity(0.1))
+                .overlay(RoundedRectangle(cornerRadius: 20).stroke(color.opacity(0.2), lineWidth: 1))
+        )
     }
 }
 

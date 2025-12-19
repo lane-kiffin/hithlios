@@ -18,7 +18,7 @@ struct TradePnLCardView: View {
     let pnlAmount: Double
     let pnlPercent: Double
     let duration: TimeInterval
-    let timestamp: Date
+    let username: String
 
     // MARK: - Initial background (for testing)
     private var initialBackground: UIImage?
@@ -50,7 +50,7 @@ struct TradePnLCardView: View {
         pnlAmount: Double = 157.35,
         pnlPercent: Double = 31.47,
         duration: TimeInterval = 245,
-        timestamp: Date = Date(),
+        username: String = "@TRADER",
         initialBackground: UIImage? = nil
     ) {
         self.asset = asset
@@ -62,7 +62,7 @@ struct TradePnLCardView: View {
         self.pnlAmount = pnlAmount
         self.pnlPercent = pnlPercent
         self.duration = duration
-        self.timestamp = timestamp
+        self.username = username
         self.initialBackground = initialBackground
         // Set initial background state - use provided or default to test-backdrop
         if let bg = initialBackground {
@@ -204,16 +204,17 @@ struct TradePnLCardView: View {
             VStack(spacing: 0) {
                 // Top: Logo & branding
                 HStack {
-                    Image("logo1")
+                    Image("HitOne-Logo-White")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(height: 24)
 
                     Spacer()
 
-                    Text(formatDate(timestamp))
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.5))
+                    Text(username)
+                        .font(.custom("SFCompactDisplay-Semibold", size: 13))
+                        .foregroundColor(.white.opacity(0.7))
+                        .tracking(0.5)
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 24)
@@ -465,16 +466,17 @@ struct TradePnLCardView: View {
             // Content (same as shareableCard but without animations)
             VStack(spacing: 0) {
                 HStack {
-                    Image("logo1")
+                    Image("HitOne-Logo-White")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(height: 24)
 
                     Spacer()
 
-                    Text(formatDate(timestamp))
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.5))
+                    Text(username)
+                        .font(.custom("SFCompactDisplay-Semibold", size: 13))
+                        .foregroundColor(.white.opacity(0.7))
+                        .tracking(0.5)
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 24)
@@ -577,11 +579,6 @@ struct TradePnLCardView: View {
         return "\(secs)s"
     }
 
-    private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d, yyyy • h:mm a"
-        return formatter.string(from: date)
-    }
 }
 
 // MARK: - Share Sheet Presenter (SwiftUI wrapper)
@@ -655,7 +652,7 @@ struct TradeDetailItem: View {
         pnlAmount: 157.35,
         pnlPercent: 31.47,
         duration: 245,
-        timestamp: Date()
+        username: "@COMFORTLOOT"
     )
 }
 
@@ -670,7 +667,7 @@ struct TradeDetailItem: View {
         pnlAmount: -142.50,
         pnlPercent: -14.25,
         duration: 180,
-        timestamp: Date()
+        username: "@TRADER123"
     )
 }
 
@@ -685,7 +682,7 @@ struct TradeDetailItem: View {
         pnlAmount: 260.15,
         pnlPercent: 104.06,
         duration: 892,
-        timestamp: Date()
+        username: "@SOLWHALE"
     )
 }
 
@@ -696,6 +693,7 @@ struct TradeDetailItem: View {
         leverage: "50x",
         pnlAmount: 425.80,
         pnlPercent: 85.16,
+        username: "@COMFORTLOOT",
         initialBackground: UIImage(named: "test-backdrop")
     )
 }
