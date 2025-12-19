@@ -1421,11 +1421,12 @@ class SlotGameState: ObservableObject {
         let betAmount: Double
         let timestamp = Date()
         let asset: String
-        let leverage: String  // Leverage stored (e.g., "20x" from backend)
+        let leverage: String  // Display leverage (e.g., "20x")
+        let actualLeverage: Double  // Actual leverage from backend (e.g., 19.962...)
         let direction: String
         var backendPositionId: String? // Store backend position ID
         
-        // Display leverage - shows actual leverage from backend
+        // Display leverage - shows rounded value for UI
         var displayLeverage: String {
             leverage
         }
@@ -1514,11 +1515,13 @@ class SlotGameState: ObservableObject {
                 self.backendPositionId = response.position?.positionId ?? asset
                 
                 // Create trade with backend values
+                // Store both display leverage (rounded for UI) and actual leverage (for PnL calculation)
                 let leverageInt = Int(trade.userLeverage.rounded())
                 var mysteryTrade = MysteryTrade(
                     betAmount: self.betAmount,
                     asset: asset,
                     leverage: "\(leverageInt)x",
+                    actualLeverage: trade.userLeverage,  // Store actual leverage for accurate PnL
                     direction: trade.direction
                 )
                 mysteryTrade.backendPositionId = response.position?.positionId ?? asset
@@ -1652,10 +1655,10 @@ class SlotGameState: ObservableObject {
         backendPNLTask?.cancel()
         balanceUpdateTask?.cancel()
         
-        // Backend sync task - syncs every 30 seconds just to reconcile
-        // PNL is now calculated locally using WebSocket prices for smoother updates
+        // Backend sync task - syncs every 3 seconds for accurate PNL
+        // Backend's unrealizedPnl is the source of truth - keeps live PNL aligned with what will be realized
         backendPNLTask = Task {
-            var retryDelay: TimeInterval = 30.0  // Reconcile with backend every 30 seconds
+            var retryDelay: TimeInterval = 3.0  // Sync every 3 seconds for accurate live PNL
             while hasActiveTrade && !isClosing {
                 try? await Task.sleep(for: .seconds(retryDelay))
                 await MainActor.run {
@@ -1670,17 +1673,17 @@ class SlotGameState: ObservableObject {
                             self.backendCircuitBreakerOpen = false
                             self.backendCircuitBreakerOpenTime = nil
                             self.consecutiveBackendErrors = 0
-                            retryDelay = 30.0
+                            retryDelay = 3.0
                         }
                     }
                     
                     Task {
                         let success = await self.syncPositionFromBackend(trade: trade)
                         if success {
-                            retryDelay = 30.0  // Reset to 30 seconds on success
+                            retryDelay = 3.0  // Reset to 3 seconds on success
                         } else {
-                            // Exponential backoff: 30s, 60s, max 60s
-                            retryDelay = min(retryDelay * 2, 60.0)
+                            // Exponential backoff: 3s, 6s, 12s, max 15s
+                            retryDelay = min(retryDelay * 2, 15.0)
                         }
                     }
                 }
@@ -1757,14 +1760,15 @@ class SlotGameState: ObservableObject {
     }
     
     // MARK: - Calculate PNL from WebSocket Price
-    // Uses WebSocket prices for instant PNL updates (no REST polling!)
-    // Backend reconciles every 30 seconds to ensure accuracy
+    // Uses WebSocket prices for instant PNL updates between backend syncs
+    // Backend syncs every 3 seconds to ensure accuracy - this is just for smooth UI interpolation
     @MainActor
     private func calculatePNLFromPrice(currentPrice: Double, trade: MysteryTrade) {
         guard !subPositions.isEmpty, currentPrice > 0 else { return }
         
-        // Use leverage from backend
-        let realLeverage = Double(trade.leverage.replacingOccurrences(of: "x", with: "")) ?? 20.0
+        // Use ACTUAL leverage from backend (not parsed from display string)
+        // This ensures PnL calculation matches backend exactly
+        let realLeverage = trade.actualLeverage
         
         // CRITICAL: Use currentPrincipal directly (synced from backend) - this is the collateral
         // NEVER use notional - if currentPrincipal seems wrong (too high), something is broken
