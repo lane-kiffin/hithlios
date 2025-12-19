@@ -1659,6 +1659,13 @@ class SlotGameState: ObservableObject {
         // Backend's unrealizedPnl is the source of truth - keeps live PNL aligned with what will be realized
         backendPNLTask = Task {
             var retryDelay: TimeInterval = 3.0  // Sync every 3 seconds for accurate live PNL
+            
+            // IMMEDIATE first sync - don't wait 3 seconds
+            if let trade = await MainActor.run(body: { self.currentTrade }) {
+                let _ = await self.syncPositionFromBackend(trade: trade)
+                print("🔄 Initial PNL sync completed")
+            }
+            
             while hasActiveTrade && !isClosing {
                 try? await Task.sleep(for: .seconds(retryDelay))
                 await MainActor.run {
@@ -1722,29 +1729,27 @@ class SlotGameState: ObservableObject {
             }
         }
         
-        // Real-time PNL calculation using WebSocket prices (every 200ms for smooth UI)
-        // PNL is calculated locally for instant updates, backend reconciles every 30s
+        // UI update task - updates chart/live activity every 200ms using backend-synced PNL
+        // NO local PNL calculation - backend sync (every 3s) is the only source of truth
+        // This prevents local calculation from overwriting accurate backend values
         pnlUpdateTask = Task {
             while hasActiveTrade && !isClosing {
-                try? await Task.sleep(for: .milliseconds(200)) // Update 5x per second for smooth UI
+                try? await Task.sleep(for: .milliseconds(200)) // Update UI 5x per second
                 await MainActor.run {
                     guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { return }
                     
-                    // Get LIVE price from WebSocket (backend or Binance)
+                    // Get LIVE price from WebSocket (for chart display only, NOT for PNL calculation)
                     let currentPrice = self.getLivePrice(for: trade.asset)
                     
-                    // Calculate PNL locally using WebSocket price (instant updates!)
-                    if currentPrice > 0 {
-                        self.calculatePNLFromPrice(currentPrice: currentPrice, trade: trade)
-                    }
-                    
                     // Track price history for live activity widget (keep last 50 points)
-                    self.priceHistory.append(currentPrice)
-                    if self.priceHistory.count > 50 {
-                        self.priceHistory.removeFirst()
+                    if currentPrice > 0 {
+                        self.priceHistory.append(currentPrice)
+                        if self.priceHistory.count > 50 {
+                            self.priceHistory.removeFirst()
+                        }
                     }
                     
-                    // Update Live Activity (uses currentPNL from local calculation)
+                    // Update Live Activity (uses currentPNL from backend sync - NOT local calculation)
                     self.updateLiveActivity(
                         currentPrice: currentPrice,
                         elapsedTime: Date().timeIntervalSince(trade.timestamp)
