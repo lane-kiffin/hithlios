@@ -301,6 +301,28 @@ class BackendAPIManager: ObservableObject {
         )
         print("✅ Live Activity token removed from backend")
     }
+    
+    // MARK: - Notification Analytics
+    
+    /// POST /api/user/device-token/notification-opened - Track notification open for analytics
+    func trackNotificationOpen(type: String, positionId: String?, market: String?) async {
+        var body: [String: Any] = ["type": type]
+        if let positionId = positionId { body["positionId"] = positionId }
+        if let market = market { body["market"] = market }
+        
+        do {
+            _ = try await makeRequest(
+                endpoint: "/api/user/device-token/notification-opened",
+                method: "POST",
+                body: body,
+                requiresAuth: true
+            )
+            print("📊 Notification open tracked: \(type)")
+        } catch {
+            // Non-critical - just log and continue
+            print("⚠️ Failed to track notification open: \(error.localizedDescription)")
+        }
+    }
 }
 
 // MARK: - Error Types

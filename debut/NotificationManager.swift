@@ -9,6 +9,9 @@ class NotificationManager: NSObject, ObservableObject {
     @Published var deviceToken: String?
     @Published var isAuthorized = false
     
+    // Track notification that opened the app (for deep linking)
+    @Published var pendingNotification: [String: Any]?
+    
     private override init() {
         super.init()
         UNUserNotificationCenter.current().delegate = self
@@ -80,18 +83,73 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
         completionHandler([.banner, .sound, .badge])
     }
     
-    // Handle notification tap
+    // Handle notification tap (tracks opens natively)
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        let notificationType = userInfo["type"] as? String ?? "unknown"
         
-        // Handle notification tap - you can navigate to specific screen based on tradeId
-        if let tradeId = userInfo["tradeId"] as? String {
-            // Note: Navigation to trade details can be implemented here
-            // The app will open to the active trade view automatically
+        print("📲 Notification opened: \(notificationType)")
+        
+        // Track the open event
+        trackNotificationOpen(userInfo: userInfo)
+        
+        // Store pending notification for deep linking
+        DispatchQueue.main.async {
+            self.pendingNotification = userInfo as? [String: Any]
         }
+        
+        // Post notification for app to handle navigation
+        NotificationCenter.default.post(
+            name: .notificationOpened,
+            object: nil,
+            userInfo: userInfo as? [AnyHashable: Any]
+        )
         
         completionHandler()
     }
+    
+    // MARK: - Notification Open Tracking
+    
+    /// Track notification open event - sends to backend for analytics
+    private func trackNotificationOpen(userInfo: [AnyHashable: Any]) {
+        let notificationType = userInfo["type"] as? String ?? "unknown"
+        let positionId = userInfo["positionId"] as? String
+        let market = userInfo["market"] as? String
+        
+        // Log locally
+        print("📊 Tracking notification open:")
+        print("   Type: \(notificationType)")
+        if let positionId = positionId { print("   Position: \(positionId)") }
+        if let market = market { print("   Market: \(market)") }
+        
+        // Send to backend for analytics (fire and forget)
+        Task {
+            await sendNotificationOpenToBackend(
+                type: notificationType,
+                positionId: positionId,
+                market: market
+            )
+        }
+    }
+    
+    /// Send notification open event to backend
+    private func sendNotificationOpenToBackend(type: String, positionId: String?, market: String?) async {
+        await BackendAPIManager.shared.trackNotificationOpen(
+            type: type,
+            positionId: positionId,
+            market: market
+        )
+    }
+    
+    /// Clear pending notification after it's been handled
+    func clearPendingNotification() {
+        pendingNotification = nil
+    }
+}
+
+// MARK: - Notification Names
+extension Notification.Name {
+    static let notificationOpened = Notification.Name("notificationOpened")
 }
