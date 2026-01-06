@@ -15,6 +15,9 @@ struct ProfileSetupView: View {
     
     var onComplete: () -> Void
     
+    // Track if we've loaded Twitter data
+    @State private var hasLoadedTwitterData = false
+    
     var body: some View {
         ZStack {
             // Background - use static glass background like rest of app
@@ -209,6 +212,9 @@ struct ProfileSetupView: View {
             withAnimation(.easeOut(duration: 0.4).delay(0.1)) {
                 contentOpacity = 1.0
             }
+            
+            // Pre-populate with Twitter data if available
+            loadTwitterDataIfAvailable()
         }
     }
     
@@ -250,7 +256,7 @@ struct ProfileSetupView: View {
         
         Task {
             do {
-                // Upload profile image if selected
+                // Upload profile image if selected (either from picker or Twitter)
                 if let image = selectedImage,
                    let walletAddress = privyManager.embeddedWalletAddress {
                     // Compress image
@@ -258,6 +264,11 @@ struct ProfileSetupView: View {
                         _ = try await SupabaseManager.shared.uploadProfileImage(imageData, for: walletAddress)
                         print("✅ Profile image uploaded")
                     }
+                } else if let twitterImageUrl = privyManager.twitterProfileImageUrl,
+                          let walletAddress = privyManager.embeddedWalletAddress {
+                    // If no selected image but we have Twitter profile URL, save that URL directly
+                    try await SupabaseManager.shared.updateProfileImage(url: twitterImageUrl, for: walletAddress)
+                    print("✅ Twitter profile image URL saved")
                 }
                 
                 // Update username if provided
@@ -281,6 +292,52 @@ struct ProfileSetupView: View {
                         errorMessage = "Failed to save profile. Please try again."
                     }
                     print("❌ Profile save error: \(error)")
+                }
+            }
+        }
+    }
+    
+    /// Load Twitter profile data if the user signed in with Twitter
+    private func loadTwitterDataIfAvailable() {
+        guard !hasLoadedTwitterData else { return }
+        hasLoadedTwitterData = true
+        
+        // Pre-fill username from Twitter (without @ symbol)
+        if let twitterUsername = privyManager.twitterUsername, username.isEmpty {
+            username = twitterUsername
+            print("🐦 Pre-filled username from Twitter: @\(twitterUsername)")
+        }
+        
+        // Load Twitter profile image
+        if let twitterImageUrl = privyManager.twitterProfileImageUrl, selectedImage == nil {
+            loadTwitterProfileImage(from: twitterImageUrl)
+        }
+    }
+    
+    /// Download Twitter profile image and display it
+    private func loadTwitterProfileImage(from urlString: String) {
+        guard let url = URL(string: urlString) else { return }
+        
+        isUploading = true
+        
+        Task {
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                if let image = UIImage(data: data) {
+                    await MainActor.run {
+                        selectedImage = image
+                        isUploading = false
+                        print("🐦 Loaded Twitter profile image")
+                    }
+                } else {
+                    await MainActor.run {
+                        isUploading = false
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    isUploading = false
+                    print("⚠️ Could not load Twitter profile image: \(error)")
                 }
             }
         }

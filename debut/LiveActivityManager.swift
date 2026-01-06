@@ -8,10 +8,17 @@ class LiveActivityManager {
     
     private var currentActivity: Activity<TradeActivityAttributes>?
     
+    // MARK: - Enabled state from Settings
+    // Controlled by user toggle in Settings
+    private var isEnabled: Bool {
+        return SettingsManager.shared.liveActivitiesEnabled
+    }
+    
     private init() {}
     
     // Check if Live Activities are available
     var isAvailable: Bool {
+        guard isEnabled else { return false }
         return ActivityAuthorizationInfo().areActivitiesEnabled
     }
     
@@ -24,6 +31,12 @@ class LiveActivityManager {
         betAmount: Double,
         entryPrice: Double
     ) {
+        // Skip if Live Activities are disabled
+        guard isEnabled else {
+            print("⏸️ Live Activities disabled - skipping start")
+            return
+        }
+        
         // End any existing activity first
         endLiveActivity()
         
@@ -88,6 +101,7 @@ class LiveActivityManager {
         tickHistory: [Double] = [],
         markers: [ChartMarker] = []
     ) {
+        guard isEnabled else { return }
         guard let activity = currentActivity else { return }
         
         let isProfitable = pnl >= 0
@@ -146,6 +160,7 @@ class LiveActivityManager {
     
     // End Live Activity when trade closes
     func endLiveActivity(finalPNL: Double? = nil) {
+        guard isEnabled else { return }
         guard let activity = currentActivity else { return }
         
         // If final PNL provided, show final state before ending

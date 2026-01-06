@@ -13,11 +13,15 @@ struct BetControls: View {
     // Presets
     private let betPresets = [10.0, 50.0, 100.0]
     private let minBet: Double = 1.0
-    private let maxBet: Double = 500.0
     private let hapticStep: Double = 10.0 // Haptic every $10
+    
+    // Dynamic max bet based on user's balance
+    private var maxBet: Double {
+        max(minBet, gameState.balance)
+    }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: AdaptiveLayout.sectionSpacing) {
             // Bet amount slider
             betSlider
             
@@ -44,30 +48,41 @@ struct BetControls: View {
             }
         }
         .onAppear {
-            sliderValue = gameState.betAmount
-            displayValue = gameState.betAmount
-            lastHapticValue = gameState.betAmount
+            sliderValue = min(gameState.betAmount, maxBet)
+            displayValue = sliderValue
+            lastHapticValue = sliderValue
+        }
+        .onChange(of: gameState.balance) { _, newBalance in
+            // Clamp slider value when balance changes
+            let clampedMax = max(minBet, newBalance)
+            if sliderValue > clampedMax {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    sliderValue = clampedMax
+                    displayValue = clampedMax
+                    gameState.betAmount = clampedMax
+                }
+            }
         }
     }
     
     // MARK: - Bet Slider
     private var betSlider: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: AdaptiveLayout.standardSpacing) {
             // Balance display on left, bet amount on right
             HStack {
                 // Balance on left
                 VStack(alignment: .leading, spacing: 2) {
                     Text("BALANCE")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .bold, design: .rounded))
                         .tracking(1)
                         .foregroundColor(.white.opacity(0.4))
                     
                     HStack(spacing: 4) {
                         Circle()
                             .fill(Color(red: 0.3, green: 0.95, blue: 0.5))
-                            .frame(width: 6, height: 6)
+                            .frame(width: AdaptiveLayout.fineScaled(6), height: AdaptiveLayout.fineScaled(6))
                         Text("$\(String(format: "%.0f", gameState.balance))")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .font(.system(size: AdaptiveLayout.sectionTitleSize, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                     }
                 }
@@ -77,7 +92,7 @@ struct BetControls: View {
                 // Bet amount on right
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("BET AMOUNT")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .bold, design: .rounded))
                         .tracking(1)
                         .foregroundColor(.white.opacity(0.4))
                     
@@ -87,11 +102,14 @@ struct BetControls: View {
             
             // Custom slider
             GeometryReader { geo in
+                let thumbSize: CGFloat = AdaptiveLayout.scaled(24)
+                let trackHeight: CGFloat = AdaptiveLayout.fineScaled(8)
+                
                 ZStack(alignment: .leading) {
                     // Track background
                     Capsule()
                         .fill(Color.white.opacity(0.1))
-                        .frame(height: 8)
+                        .frame(height: trackHeight)
                     
                     // Filled track
                     Capsule()
@@ -105,14 +123,14 @@ struct BetControls: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: max(0, geo.size.width * sliderProgress), height: 8)
+                        .frame(width: max(0, geo.size.width * sliderProgress), height: trackHeight)
                     
                     // Thumb
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 24, height: 24)
+                        .frame(width: thumbSize, height: thumbSize)
                         .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
-                        .offset(x: max(0, min(geo.size.width - 24, (geo.size.width - 24) * sliderProgress)))
+                        .offset(x: max(0, min(geo.size.width - thumbSize, (geo.size.width - thumbSize) * sliderProgress)))
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { value in
@@ -133,9 +151,10 @@ struct BetControls: View {
                         )
                 }
             }
-            .frame(height: 24)
+            .frame(height: AdaptiveLayout.scaled(24))
         }
-        .padding(.horizontal, 24)
+        .adaptivePadding()
+        .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
     }
     
     private var sliderProgress: CGFloat {
@@ -144,7 +163,7 @@ struct BetControls: View {
     
     // MARK: - Preset Buttons
     private var presetButtons: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AdaptiveLayout.standardSpacing) {
             ForEach(betPresets, id: \.self) { amount in
                 PresetButton(
                     amount: amount,
@@ -159,12 +178,17 @@ struct BetControls: View {
                 }
             }
         }
-        .padding(.horizontal, 24)
+        .adaptivePadding()
+        .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
     }
     
     // MARK: - Spin Button
     private var spinButton: some View {
-        VStack(spacing: 8) {
+        let buttonSize = AdaptiveLayout.mainButtonSize
+        let logoSize = buttonSize * 0.55
+        let glowSize = buttonSize * 1.2
+        
+        return VStack(spacing: AdaptiveLayout.fineScaled(8)) {
             Button(action: {
                 guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
                 HapticManager.shared.buttonPress()
@@ -179,7 +203,7 @@ struct BetControls: View {
                             .fill(Color.white)
                             .blur(radius: 35)
                             .opacity(glowPulse * 0.5)
-                            .frame(width: 120, height: 120)
+                            .frame(width: glowSize, height: glowSize)
                     }
                     
                     // Dark glass circle
@@ -205,7 +229,7 @@ struct BetControls: View {
                                 )
                             )
                     }
-                    .frame(width: 100, height: 100)
+                    .frame(width: buttonSize, height: buttonSize)
                     .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
                     .shadow(color: Color.black.opacity(0.4), radius: 16, x: 0, y: 8)
                     .shadow(color: Color.white.opacity(gameState.isSpinning ? 0 : 0.15), radius: 20, x: 0, y: -2)
@@ -214,15 +238,15 @@ struct BetControls: View {
                     if gameState.isSpinning {
                         ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(1.5)
+                            .scaleEffect(DeviceIdiom.isIPad ? 2.0 : 1.5)
                     } else {
                         Image("HitOne-Logo-White 1")
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(width: 55, height: 55)
+                            .frame(width: logoSize, height: logoSize)
                     }
                 }
-                .frame(width: 100, height: 100)
+                .frame(width: buttonSize, height: buttonSize)
                 .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
                 .scaleEffect(buttonScale)
             }
@@ -242,7 +266,7 @@ struct BetControls: View {
             // "Press ✜ to spin" text
             if !gameState.isSpinning && !gameState.hasActiveTrade {
                 Text("Press ✜ to spin")
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .font(.system(size: AdaptiveLayout.captionTextSize + 2, weight: .medium, design: .rounded))
                     .foregroundColor(.white.opacity(0.6))
                     .tracking(0.5)
             }
@@ -267,13 +291,13 @@ struct PresetButton: View {
     var body: some View {
         Button(action: action) {
             Text("$\(Int(amount))")
-                .font(.system(size: 14, weight: isSelected ? .black : .bold, design: .rounded))
+                .font(.system(size: AdaptiveLayout.bodyTextSize, weight: isSelected ? .black : .bold, design: .rounded))
                 .foregroundColor(
                     isDisabled ? .white.opacity(0.3) :
                     isSelected ? .white : .white.opacity(0.7)
                 )
                 .frame(maxWidth: .infinity)
-                .frame(height: 40)
+                .frame(height: AdaptiveLayout.buttonHeight)
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12)
@@ -321,10 +345,12 @@ struct PresetButton: View {
 struct RollingNumberView: View {
     let value: Double
     
+    private var fontSize: CGFloat { AdaptiveLayout.headerTitleSize }
+    
     var body: some View {
         HStack(spacing: 0) {
             Text("$")
-                .font(.system(size: 18, weight: .black, design: .rounded))
+                .font(.system(size: fontSize, weight: .black, design: .rounded))
                 .foregroundColor(.white)
             
             // Animate each digit
@@ -332,7 +358,7 @@ struct RollingNumberView: View {
             let digits = String(intValue)
             
             ForEach(Array(digits.enumerated()), id: \.offset) { index, digit in
-                RollingDigit(digit: Int(String(digit)) ?? 0)
+                RollingDigit(digit: Int(String(digit)) ?? 0, fontSize: fontSize)
             }
         }
     }
@@ -341,13 +367,17 @@ struct RollingNumberView: View {
 // MARK: - Rolling Digit
 struct RollingDigit: View {
     let digit: Int
+    var fontSize: CGFloat = 18
+    
+    private var digitWidth: CGFloat { fontSize * 0.78 }
+    private var digitHeight: CGFloat { fontSize * 1.22 }
     
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 ForEach(0..<10, id: \.self) { num in
                     Text("\(num)")
-                        .font(.system(size: 18, weight: .black, design: .rounded))
+                        .font(.system(size: fontSize, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
@@ -355,7 +385,7 @@ struct RollingDigit: View {
             .offset(y: -CGFloat(digit) * geo.size.height)
             .animation(.interpolatingSpring(stiffness: 200, damping: 20), value: digit)
             }
-        .frame(width: 14, height: 22)
+        .frame(width: digitWidth, height: digitHeight)
         .clipped()
     }
 }

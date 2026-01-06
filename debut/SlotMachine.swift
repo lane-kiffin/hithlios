@@ -4,7 +4,7 @@ struct SlotMachine: View {
     @ObservedObject var gameState: SlotGameState
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AdaptiveLayout.standardSpacing) {
             ModernSlotContainer(
                     title: "ASSET",
                     value: gameState.currentTrade?.asset,
@@ -52,7 +52,8 @@ struct SlotMachine: View {
                 accentColor: Color(red: 0.4, green: 0.85, blue: 1.0)
                 )
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, AdaptiveLayout.standardSpacing)
+        .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
     }
 }
 
@@ -87,10 +88,10 @@ struct ModernSlotContainer: View {
     }
     
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: AdaptiveLayout.fineScaled(6)) {
             // Title
             Text(title)
-                .font(.system(size: 10, weight: .black, design: .rounded))
+                .font(.system(size: AdaptiveLayout.slotTitleFontSize, weight: .black, design: .rounded))
                 .tracking(1.5)
                 .foregroundColor(.white.opacity(0.7))
             
@@ -147,11 +148,11 @@ struct ModernSlotContainer: View {
                 .shadow(color: (isLocked || isRevealed) ? accentColor.opacity(0.25) : Color.clear, radius: 16, x: 0, y: 4)
                 
                 // Content
-                VStack(spacing: 4) {
+                VStack(spacing: AdaptiveLayout.fineScaled(4)) {
                     // Lock icon at top when locked
                     if isLocked && !isRevealed {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: AdaptiveLayout.fineScaled(10), weight: .bold))
                             .foregroundColor(accentColor)
                             .scaleEffect(lockScale)
                             .transition(.scale.combined(with: .opacity))
@@ -164,7 +165,7 @@ struct ModernSlotContainer: View {
                         if isRevealed, let displayValue = value {
                             // Revealed value
                             Text(displayValue)
-                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
                                 .foregroundColor(.white)
                                 .shadow(color: accentColor, radius: 10)
                                 .scaleEffect(revealScale)
@@ -175,14 +176,14 @@ struct ModernSlotContainer: View {
                         } else {
                             // Static "???"
                             Text("???")
-                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .font(.system(size: AdaptiveLayout.slotValueFontSize + 2, weight: .black, design: .rounded))
                                 .foregroundColor(.white.opacity(0.9))
                         }
                     }
                     
                     Spacer()
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, AdaptiveLayout.fineScaled(8))
                 
                 // Shimmer effect when spinning
                 if isSpinning {
@@ -202,7 +203,7 @@ struct ModernSlotContainer: View {
                         .mask(RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .frame(width: 100, height: 75)
+            .frame(width: AdaptiveLayout.slotWidth, height: AdaptiveLayout.slotHeight)
         }
         .onChange(of: isSpinning) { oldValue, spinning in
             if spinning {
@@ -254,32 +255,34 @@ struct SpinningText: View {
     @State private var offset: CGFloat = 0
     @State private var timer: Timer?
     
+    private var lineHeight: CGFloat { AdaptiveLayout.fineScaled(24) }
+    
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 // Previous symbol (scrolling out)
                 Text(symbols[(currentIndex - 1 + symbols.count) % symbols.count])
-                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .font(.system(size: AdaptiveLayout.slotValueFontSize - 2, weight: .black, design: .rounded))
                     .foregroundColor(.white.opacity(0.3))
-                    .frame(height: 24)
+                    .frame(height: lineHeight)
                 
                 // Current symbol
                 Text(symbols[currentIndex])
-                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
                     .foregroundColor(.white.opacity(0.8))
-                    .frame(height: 24)
+                    .frame(height: lineHeight)
                 
                 // Next symbol (scrolling in)
                 Text(symbols[(currentIndex + 1) % symbols.count])
-                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .font(.system(size: AdaptiveLayout.slotValueFontSize - 2, weight: .black, design: .rounded))
                     .foregroundColor(.white.opacity(0.3))
-                    .frame(height: 24)
+                    .frame(height: lineHeight)
             }
             .offset(y: offset)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
             .clipped()
         }
-        .frame(height: 30)
+        .frame(height: AdaptiveLayout.fineScaled(30))
         .onAppear {
             startSpinning()
         }
@@ -299,7 +302,7 @@ struct SpinningText: View {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { _ in
             withAnimation(.linear(duration: 0.08)) {
-                offset = -24
+                offset = -lineHeight
             }
             
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -682,7 +685,6 @@ struct ClosePositionButton: View {
                 .foregroundColor(.white.opacity(0.4))
             }
         }
-        .padding(.horizontal, 24)
     }
 }
 

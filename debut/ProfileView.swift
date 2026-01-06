@@ -24,11 +24,12 @@ struct ProfileView: View {
             
             VStack(spacing: 0) {
                 header
-                    .padding(.top, 10)
+                    .padding(.top, AdaptiveLayout.fineScaled(10))
+                    .adaptiveModalFrame()
                 
                 ScrollView(showsIndicators: false) {
                     if isLoading {
-                        VStack(spacing: 20) {
+                        VStack(spacing: AdaptiveLayout.sectionSpacing) {
                             // Profile Card Skeleton
                             VStack(spacing: 20) {
                                 SkeletonCircle(size: 100)
@@ -62,7 +63,7 @@ struct ProfileView: View {
                         .padding(.top, 16)
                         .padding(.bottom, 40)
                     } else {
-                        VStack(spacing: 20) {
+                        VStack(spacing: AdaptiveLayout.sectionSpacing) {
                             // Profile Card (original v1)
                             profileCard
 
@@ -86,9 +87,10 @@ struct ProfileView: View {
                             // Wallet Address Footer
                             walletAddressFooter
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 16)
-                        .padding(.bottom, 40)
+                        .adaptivePadding()
+                        .padding(.top, AdaptiveLayout.sectionSpacing)
+                        .padding(.bottom, AdaptiveLayout.scaled(40))
+                        .adaptiveModalFrame()
                     }
                 }
             }

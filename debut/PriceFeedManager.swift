@@ -18,8 +18,8 @@ class PriceFeedManager: ObservableObject {
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
     
-    // Backend WebSocket - hitone-server (Railway deployment)
-    private let backendWsURL = "ws://localhost:3001"
+    // Backend WebSocket - loaded from centralized config
+    private var backendWsURL: String { AppConfig.websocketURL }
     
     private init() {
         // Prices are populated dynamically from backend WebSocket

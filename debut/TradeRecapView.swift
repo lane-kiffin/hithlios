@@ -70,7 +70,7 @@ struct TradeRecapData: Codable {
 }
 
 struct TradeRecapView: View {
-    let trade: SlotGameState.MysteryTrade
+    let trade: MysteryTrade
     let finalPNL: Double
     let realizedPNL: Double
     let entryPrice: Double
@@ -1514,68 +1514,73 @@ struct TradeRecapView: View {
         .padding(.top, 4)
     }
     
-    // MARK: - Download Recap Clip (Video)
+    // MARK: - Download Recap Clip (Video) - Uses GameViewClipGenerator for actual game view
     private func downloadRecapClip() {
         isDownloading = true
         
         Task { @MainActor in
-            do {
-                // Generate the clip video
-                guard let videoURL = await generateClipVideo() else {
-                    print("❌ Failed to generate clip video")
-                    isDownloading = false
-                    return
-                }
-                
-                print("✅ Clip video generated successfully")
-                
-                // Request photo library authorization
-                let authStatus = await withCheckedContinuation { continuation in
-                    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                        continuation.resume(returning: status)
-                    }
-                }
-                
-                guard authStatus == .authorized || authStatus == .limited else {
-                    print("❌ Photo library authorization denied: \(authStatus.rawValue)")
-                    isDownloading = false
-                    return
-                }
-                
-                // Save video to Photos
-                do {
-                    try await PHPhotoLibrary.shared().performChanges {
-                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: videoURL)
-                    }
-                    
-                    // Clean up temp file
-                    try? FileManager.default.removeItem(at: videoURL)
-                    
-                    print("✅ Video saved to photo library successfully")
-                    HapticManager.shared.tradeComplete()
-                    
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
-                        showDownloadSuccess = true
-                    }
-                    
-                    // Hide success message after delay
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(2))
-                        withAnimation(.easeOut(duration: 0.3)) {
-                            showDownloadSuccess = false
-                        }
-                    }
-                } catch {
-                    print("❌ Failed to save video to photo library: \(error.localizedDescription)")
-                    // Clean up temp file on error
-                    try? FileManager.default.removeItem(at: videoURL)
-                }
-                
+            // Use GameViewClipGenerator for actual game view recreation
+            guard let videoURL = await GameViewClipGenerator.generateClip(
+                trade: trade,
+                tickHistory: tickHistory,
+                chartMarkers: chartMarkers,
+                entryPrice: entryPrice,
+                exitPrice: closePrice,
+                tradeDuration: closeTime.timeIntervalSince(trade.timestamp),
+                totalBuyAmount: totalBuyAmount,
+                username: username.isEmpty ? "Trader" : username,
+                profileImage: profileImage
+            ) else {
+                print("❌ Failed to generate game view clip")
                 isDownloading = false
-            } catch {
-                print("❌ Error in downloadRecapClip: \(error.localizedDescription)")
-                isDownloading = false
+                return
             }
+            
+            print("✅ Game view clip generated successfully")
+            
+            // Request photo library authorization
+            let authStatus = await withCheckedContinuation { continuation in
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                    continuation.resume(returning: status)
+                }
+            }
+            
+            guard authStatus == .authorized || authStatus == .limited else {
+                print("❌ Photo library authorization denied: \(authStatus.rawValue)")
+                isDownloading = false
+                return
+            }
+            
+            // Save video to Photos
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: videoURL)
+                }
+                
+                // Clean up temp file
+                try? FileManager.default.removeItem(at: videoURL)
+                
+                print("✅ Video saved to photo library successfully")
+                HapticManager.shared.tradeComplete()
+                
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+                    showDownloadSuccess = true
+                }
+                
+                // Hide success message after delay
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    withAnimation(.easeOut(duration: 0.3)) {
+                        showDownloadSuccess = false
+                    }
+                }
+            } catch {
+                print("❌ Failed to save video to photo library: \(error.localizedDescription)")
+                // Clean up temp file on error
+                try? FileManager.default.removeItem(at: videoURL)
+            }
+            
+            isDownloading = false
         }
     }
     
@@ -1835,7 +1840,7 @@ struct TradeRecapView: View {
 
 // MARK: - Animated Clip View (for video generation)
 struct AnimatedClipViewWithProgress: View {
-    let trade: SlotGameState.MysteryTrade
+    let trade: MysteryTrade
     let totalPNL: Double
     let finalPNL: Double
     let realizedPNL: Double
@@ -2416,7 +2421,7 @@ struct AnimatedClipViewWithProgress: View {
 
 // MARK: - Trade Recap Clip View (for download)
 struct TradeRecapClipView: View {
-    let trade: SlotGameState.MysteryTrade
+    let trade: MysteryTrade
     let totalPNL: Double
     let finalPNL: Double
     let realizedPNL: Double
@@ -2925,7 +2930,7 @@ private struct ClipChip: View {
 
 // MARK: - TikTok Native Vertical Clip View (9:16 format) - Clean Gradient Style
 struct TikTokClipView: View {
-    let trade: SlotGameState.MysteryTrade
+    let trade: MysteryTrade
     let totalPNL: Double
     let finalPNL: Double
     let realizedPNL: Double

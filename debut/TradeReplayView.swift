@@ -520,14 +520,18 @@ struct TradeReplayView: View {
         }
     }
     
-    // MARK: - Generate Replay Clip
+    // MARK: - Generate Replay Clip (Uses GameViewClipGenerator for actual game view)
     private func generateReplayClip() {
         isGeneratingClip = true
         stopPlayback()
         
         Task { @MainActor in
-            guard let videoURL = await generateClipVideo() else {
-                print("❌ Failed to generate replay clip")
+            // Use new GameViewClipGenerator for actual game view recreation
+            guard let videoURL = await GameViewClipGenerator.generateClip(
+                trade: trade,
+                profileImage: profileImage
+            ) else {
+                print("❌ Failed to generate game view clip")
                 isGeneratingClip = false
                 return
             }

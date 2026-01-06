@@ -13,12 +13,13 @@ struct TradePnLCardView: View {
     let direction: String
     let leverage: String
     let entryPrice: Double
-    let exitPrice: Double
+    let exitPrice: Double?  // Optional for live trades
     let positionSize: Double
     let pnlAmount: Double
     let pnlPercent: Double
     let duration: TimeInterval
     let username: String
+    let isLive: Bool  // True when sharing an active trade
 
     private var initialBackground: UIImage?
 
@@ -47,13 +48,14 @@ struct TradePnLCardView: View {
         direction: String = "LONG",
         leverage: String = "20x",
         entryPrice: Double = 104250.50,
-        exitPrice: Double = 105890.25,
+        exitPrice: Double? = 105890.25,
         positionSize: Double = 50.00,
         pnlAmount: Double = 157.35,
         pnlPercent: Double = 31.47,
         duration: TimeInterval = 245,
         username: String = "@Comfortloot",
-        initialBackground: UIImage? = nil
+        initialBackground: UIImage? = nil,
+        isLive: Bool = false
     ) {
         self.asset = asset
         self.direction = direction
@@ -65,6 +67,7 @@ struct TradePnLCardView: View {
         self.pnlPercent = pnlPercent
         self.duration = duration
         self.username = username
+        self.isLive = isLive
         self.initialBackground = initialBackground
         // Set initial background state - default to test-backdrop if not provided
         if let bg = initialBackground {
@@ -228,21 +231,42 @@ struct TradePnLCardView: View {
 
                 Spacer().frame(height: 24)
 
-                // Trade badges
+                // Trade badges (show ??? for live trades since user doesn't know yet)
                 HStack(spacing: 8) {
-                    TradeBadge(text: asset, color: Color(red: 1.0, green: 0.6, blue: 0.2))
-                    TradeBadge(text: direction, color: direction == "LONG" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
-                    TradeBadge(text: leverage, color: Color(red: 1.0, green: 0.85, blue: 0.3))
+                    TradeBadge(text: isLive ? "???" : asset, color: Color(red: 1.0, green: 0.6, blue: 0.2))
+                    TradeBadge(text: isLive ? "???" : direction, color: isLive ? Color.white.opacity(0.5) : (direction == "LONG" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)))
+                    TradeBadge(text: isLive ? "???" : leverage, color: Color(red: 1.0, green: 0.85, blue: 0.3))
                 }
 
                 Spacer().frame(height: 28)
 
                 // Hero P&L
                 VStack(spacing: 12) {
-                    Text(isProfitable ? "PROFIT" : "LOSS")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .tracking(3)
-                        .foregroundColor(accentColor.opacity(0.8))
+                    HStack(spacing: 8) {
+                        if isLive {
+                            // Live indicator
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                Text("LIVE")
+                                    .font(.system(size: 11, weight: .black, design: .rounded))
+                                    .tracking(1)
+                            }
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(Color.red.opacity(0.2))
+                            )
+                        }
+                        
+                        Text(isLive ? (isProfitable ? "WINNING" : "LOSING") : (isProfitable ? "PROFIT" : "LOSS"))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .tracking(3)
+                            .foregroundColor(accentColor.opacity(0.8))
+                    }
 
                     Text("\(isProfitable ? "+" : "")$\(formatCurrency(pnlAmount))")
                         .font(.system(size: 56, weight: .black, design: .rounded))
@@ -275,7 +299,11 @@ struct TradePnLCardView: View {
                         .fill(Color.white.opacity(0.1))
                         .frame(width: 1, height: 40)
 
-                    TradeDetailItem(label: "Exit", value: "$\(formatPrice(exitPrice))")
+                    if let price = exitPrice {
+                        TradeDetailItem(label: isLive ? "Current" : "Exit", value: "$\(formatPrice(price))")
+                    } else {
+                        TradeDetailItem(label: "Current", value: "—")
+                    }
 
                     Rectangle()
                         .fill(Color.white.opacity(0.1))
@@ -564,18 +592,35 @@ struct TradePnLCardView: View {
                 Spacer().frame(height: 24)
 
                 HStack(spacing: 8) {
-                    TradeBadge(text: asset, color: Color(red: 1.0, green: 0.6, blue: 0.2))
-                    TradeBadge(text: direction, color: direction == "LONG" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
-                    TradeBadge(text: leverage, color: Color(red: 1.0, green: 0.85, blue: 0.3))
+                    TradeBadge(text: isLive ? "???" : asset, color: Color(red: 1.0, green: 0.6, blue: 0.2))
+                    TradeBadge(text: isLive ? "???" : direction, color: isLive ? Color.white.opacity(0.5) : (direction == "LONG" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)))
+                    TradeBadge(text: isLive ? "???" : leverage, color: Color(red: 1.0, green: 0.85, blue: 0.3))
                 }
 
                 Spacer().frame(height: 28)
 
                 VStack(spacing: 12) {
-                    Text(isProfitable ? "PROFIT" : "LOSS")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .tracking(3)
-                        .foregroundColor(accentColor.opacity(0.8))
+                    HStack(spacing: 8) {
+                        if isLive {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                Text("LIVE")
+                                    .font(.system(size: 11, weight: .black, design: .rounded))
+                                    .tracking(1)
+                            }
+                            .foregroundColor(.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.red.opacity(0.2)))
+                        }
+                        
+                        Text(isLive ? (isProfitable ? "WINNING" : "LOSING") : (isProfitable ? "PROFIT" : "LOSS"))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .tracking(3)
+                            .foregroundColor(accentColor.opacity(0.8))
+                    }
 
                     Text("\(isProfitable ? "+" : "")$\(formatCurrency(pnlAmount))")
                         .font(.system(size: 56, weight: .black, design: .rounded))
@@ -598,7 +643,11 @@ struct TradePnLCardView: View {
                 HStack(spacing: 16) {
                     TradeDetailItem(label: "Entry", value: "$\(formatPrice(entryPrice))")
                     Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 40)
-                    TradeDetailItem(label: "Exit", value: "$\(formatPrice(exitPrice))")
+                    if let price = exitPrice {
+                        TradeDetailItem(label: isLive ? "Current" : "Exit", value: "$\(formatPrice(price))")
+                    } else {
+                        TradeDetailItem(label: "Current", value: "—")
+                    }
                     Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 40)
                     TradeDetailItem(label: "Size", value: "$\(formatCurrency(positionSize))")
                 }

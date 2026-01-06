@@ -1,0 +1,2 @@
+export { ShareCard } from './ShareCard';
+

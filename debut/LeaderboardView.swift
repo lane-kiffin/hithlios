@@ -31,9 +31,11 @@ struct LeaderboardView: View {
             
             VStack(spacing: 0) {
                 header
+                    .adaptiveModalFrame()
                 
                 if isLoading && !isRefreshing {
                     loadingView
+                        .adaptiveModalFrame()
                 } else if let error = errorMessage {
                     Spacer()
                     errorView(message: error)
@@ -44,17 +46,17 @@ struct LeaderboardView: View {
                     Spacer()
                 } else {
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 20) {
+                        VStack(spacing: AdaptiveLayout.sectionSpacing) {
                             // Your Rank Card
                             yourRankCard
-                                .padding(.horizontal, 20)
-                                .padding(.top, 8)
+                                .adaptivePadding()
+                                .padding(.top, AdaptiveLayout.fineScaled(8))
                             
                             // Top Traders Section
-                            VStack(spacing: 16) {
+                            VStack(spacing: AdaptiveLayout.sectionSpacing) {
                                 // Section header
                                 sectionHeader
-                                    .padding(.horizontal, 20)
+                                    .adaptivePadding()
                                 
                                 // Traders list in glass container
                                 VStack(spacing: 0) {
@@ -65,15 +67,16 @@ struct LeaderboardView: View {
                                             Rectangle()
                                                 .fill(Color.white.opacity(0.08))
                                                 .frame(height: 1)
-                                                .padding(.horizontal, 20)
+                                                .adaptivePadding()
                                         }
                                     }
                                 }
                                 .background(glassCardBackground)
-                                .padding(.horizontal, 20)
+                                .adaptivePadding()
                             }
                         }
-                        .padding(.bottom, 40)
+                        .padding(.bottom, AdaptiveLayout.scaled(40))
+                        .adaptiveModalFrame()
                     }
                     .refreshable {
                         await refreshLeaderboard()
@@ -103,7 +106,7 @@ struct LeaderboardView: View {
             Spacer()
             
             HStack(spacing: 8) {
-                Image("HitOne-Logo-White")
+                Image("HitOne-Logo-White 1")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(height: 22)

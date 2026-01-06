@@ -57,6 +57,12 @@ class NotificationManager: NSObject, ObservableObject {
     
     /// Send device token to backend for push notifications
     private func sendDeviceTokenToBackend(_ token: String) {
+        // Check if push notifications are enabled in settings
+        guard SettingsManager.shared.pushNotificationsEnabled else {
+            print("⏸️ Push notifications disabled in settings - skipping token registration")
+            return
+        }
+        
         Task {
             do {
                 try await BackendAPIManager.shared.registerDeviceToken(token)
@@ -69,8 +75,21 @@ class NotificationManager: NSObject, ObservableObject {
     
     /// Re-send stored device token to backend (call after login)
     func resendDeviceTokenIfNeeded() {
+        guard SettingsManager.shared.pushNotificationsEnabled else { return }
         guard let token = getStoredDeviceToken() else { return }
         sendDeviceTokenToBackend(token)
+    }
+    
+    /// Remove device token from backend (when user disables notifications)
+    func removeDeviceTokenFromBackend() {
+        Task {
+            do {
+                try await BackendAPIManager.shared.removeDeviceToken()
+                print("✅ Device token removed from backend")
+            } catch {
+                print("⚠️ Failed to remove device token: \(error.localizedDescription)")
+            }
+        }
     }
 }
 

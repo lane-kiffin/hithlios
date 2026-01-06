@@ -9,14 +9,21 @@ import SwiftUI
 import Combine
 import UserNotifications
 import ActivityKit
+import AVKit
 
+/// AppState - Manages app-level state that's NOT related to authentication
+/// Authentication state is managed by PrivyManager (single source of truth)
 class AppState: ObservableObject {
-    @Published var isAuthenticated = false
-    @Published var userId: String?
-    @Published var embeddedWalletAddress: String?
+    // Profile setup flow state
     @Published var needsProfileSetup = false
     @Published var hasCheckedNewUser = false
     @Published var isCheckingProfile = false
+    
+    // Convenience accessors that delegate to PrivyManager (read-only)
+    // These are deprecated - prefer using PrivyManager directly
+    var isAuthenticated: Bool { PrivyManager.shared.isAuthenticated }
+    var userId: String? { PrivyManager.shared.userId }
+    var embeddedWalletAddress: String? { PrivyManager.shared.embeddedWalletAddress }
 }
 
 @main
@@ -25,6 +32,9 @@ struct debutApp: App {
     @StateObject private var privyManager = PrivyManager.shared
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var showSplash = true
+    @State private var minimumSplashTimeElapsed = false
+    @State private var checksComplete = false
+    @State private var speedrunMode = false
 
     var body: some Scene {
         WindowGroup {
@@ -33,14 +43,10 @@ struct debutApp: App {
                 Color.black
                     .ignoresSafeArea(.all)
                 
-                // Main app content
+                // Main app content (splash handles all loading states)
                 Group {
                     if privyManager.isAuthenticated {
-                        // Show loading or profile setup while checking, prevent flash of main app
-                        if appState.isCheckingProfile || (!appState.hasCheckedNewUser && !appState.needsProfileSetup) {
-                            // Show smooth pulsing logo while checking profile
-                            ProfileCheckLoadingView()
-                        } else if appState.needsProfileSetup {
+                        if appState.needsProfileSetup {
                             ProfileSetupView {
                                 withAnimation(.easeInOut(duration: 0.3)) {
                                     appState.needsProfileSetup = false
@@ -51,23 +57,19 @@ struct debutApp: App {
                             MainAppView(appState: appState)
                                 .environmentObject(privyManager)
                         }
-                    } else if privyManager.isReady {
-                        LoginView { userId, walletAddress in
-                            appState.isAuthenticated = true
-                            appState.userId = userId
-                            appState.embeddedWalletAddress = walletAddress
+                    } else {
+                        LoginView {
+                            // Login complete - PrivyManager handles auth state
+                            // The onChange(of: privyManager.isAuthenticated) will handle the rest
                         }
                         .environmentObject(privyManager)
-                    } else {
-                        // Show splash while Privy initializes
-                        SplashScreenView()
                     }
                 }
                 .opacity(showSplash ? 0 : 1)
                 
-                // Splash screen - always visible initially, matches launch screen
-                if showSplash || !privyManager.isReady {
-                    SplashScreenView()
+                // Video splash screen - visible until ready and minimum time elapsed
+                if showSplash {
+                    SplashScreenView(speedrunMode: $speedrunMode)
                         .transition(.opacity)
                 }
             }
@@ -78,17 +80,26 @@ struct debutApp: App {
                 _ = privyManager.handleOAuthURL(url)
             }
             .onChange(of: privyManager.isReady) { oldValue, newValue in
-                // When Privy is ready, wait a bit then fade out splash smoothly
-                if newValue {
-                    // Minimum display time to ensure smooth transition from launch screen
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                        withAnimation(.easeOut(duration: 0.6)) {
-                            showSplash = false
-                        }
-                    }
-                }
+                // Check if we can dismiss splash
+                checkSplashDismissal()
+            }
+            .onChange(of: appState.hasCheckedNewUser) { oldValue, newValue in
+                // Check if we can dismiss splash after profile check completes
+                checkSplashDismissal()
+            }
+            .onChange(of: minimumSplashTimeElapsed) { oldValue, newValue in
+                // Check if we can dismiss splash after minimum time
+                checkSplashDismissal()
             }
             .task {
+                // Start minimum splash timer (3 seconds)
+                Task {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    await MainActor.run {
+                        minimumSplashTimeElapsed = true
+                    }
+                }
+
                 // Initialize Privy AFTER first frame renders (non-blocking)
                 // This prevents blocking the launch screen
                 privyManager.ensureInitialized()
@@ -109,14 +120,32 @@ struct debutApp: App {
         }
         .onChange(of: privyManager.isAuthenticated) { oldValue, newValue in
             if newValue {
-                appState.isAuthenticated = true
-                appState.userId = privyManager.userId
-                appState.embeddedWalletAddress = privyManager.embeddedWalletAddress
+                // PrivyManager is the source of truth for auth state
+                // AppState now uses computed properties that delegate to PrivyManager
                 
                 // Reset profile setup check flag for new session
                 appState.hasCheckedNewUser = false
                 appState.needsProfileSetup = false
                 appState.isCheckingProfile = true
+                
+                // Show splash again during profile check (post-login)
+                if !showSplash {
+                    checksComplete = false
+                    speedrunMode = false
+                    minimumSplashTimeElapsed = false
+                    // Smooth transition: fade to black first, then show splash
+                    withAnimation(.easeInOut(duration: 0.6)) {
+                        showSplash = true
+                    }
+                    // Start new minimum timer for post-login splash
+                    Task {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        await MainActor.run {
+                            minimumSplashTimeElapsed = true
+                            checkSplashDismissal()
+                        }
+                    }
+                }
                 
                 // Connect WebSocket for real-time prices from backend
                 PriceFeedManager.shared.connect()
@@ -184,9 +213,8 @@ struct debutApp: App {
                     }
                 }
             } else {
-                appState.isAuthenticated = false
-                appState.userId = nil
-                appState.embeddedWalletAddress = nil
+                // PrivyManager handles clearing auth state
+                // Just reset AppState's profile flow state
                 appState.needsProfileSetup = false
                 appState.hasCheckedNewUser = false
                 appState.isCheckingProfile = false
@@ -194,6 +222,37 @@ struct debutApp: App {
                 // Disconnect WebSocket when logged out
                 PriceFeedManager.shared.disconnect()
             }
+        }
+    }
+    
+    /// Checks if all conditions are met to dismiss the splash screen
+    private func checkSplashDismissal() {
+        // Determine if all checks are complete
+        let privyReady = privyManager.isReady
+        let profileCheckDone = !privyManager.isAuthenticated || appState.hasCheckedNewUser
+
+        if privyReady && profileCheckDone && !checksComplete {
+            checksComplete = true
+
+            // If minimum time hasn't elapsed, enter speedrun mode
+            if !minimumSplashTimeElapsed {
+                speedrunMode = true
+                // Wait 0.8s at fast speed, then dismiss
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    withAnimation(.easeOut(duration: 0.4)) {
+                        showSplash = false
+                    }
+                }
+                return
+            }
+        }
+
+        // Normal dismissal: both minimum time and checks complete
+        guard minimumSplashTimeElapsed && checksComplete else { return }
+
+        // All conditions met - dismiss splash
+        withAnimation(.easeOut(duration: 0.5)) {
+            showSplash = false
         }
     }
 }
@@ -220,51 +279,124 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-// MARK: - Splash Screen View (matches launch screen exactly)
+// MARK: - Splash Screen View (video on black)
 struct SplashScreenView: View {
+    @Binding var speedrunMode: Bool
+    @State private var videoOpacity = 0.0
+
     var body: some View {
         ZStack {
             // Solid black background
             Color.black
                 .ignoresSafeArea(.all)
-            
-            // Logo centered on black background - matches launch screen
-            Image("ferfrf")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: UIScreen.main.bounds.width * 0.9, maxHeight: UIScreen.main.bounds.height * 0.9)
+
+            // Looping spinning logo video with gentle fade-in
+            LoopingVideoPlayer(videoName: "spinningLogo", speedrunMode: $speedrunMode)
+                .frame(width: min(UIScreen.main.bounds.width * 0.6, 280),
+                       height: min(UIScreen.main.bounds.width * 0.6, 280))
+                .opacity(videoOpacity)
         }
         .transition(.opacity)
+        .onAppear {
+            // Gentle fade-in for the video
+            withAnimation(.easeInOut(duration: 0.8)) {
+                videoOpacity = 1.0
+            }
+        }
+        .onDisappear {
+            videoOpacity = 0.0
+        }
     }
 }
 
-// MARK: - Profile Check Loading View
-struct ProfileCheckLoadingView: View {
-    @State private var pulseScale: CGFloat = 1.0
-    @State private var pulseOpacity: CGFloat = 0.6
-    
-    var body: some View {
-        ZStack {
-            // Background - use static glass background like rest of app
-            PremiumBackground()
-            
-            // Pulsing logo
-            Image("HitOne-Logo-White 1")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(height: 120)
-                .scaleEffect(pulseScale)
-                .opacity(pulseOpacity)
+// MARK: - Looping Video Player
+struct LoopingVideoPlayer: UIViewRepresentable {
+    let videoName: String
+    @Binding var speedrunMode: Bool
+
+    func makeUIView(context: Context) -> LoopingVideoView {
+        let view = LoopingVideoView()
+        view.configure(videoName: videoName)
+        return view
+    }
+
+    func updateUIView(_ uiView: LoopingVideoView, context: Context) {
+        // Update playback speed when speedrun mode changes
+        if speedrunMode {
+            uiView.setSpeedrunMode()
         }
-        .onAppear {
-            // Smooth, continuous pulse animation
-            withAnimation(
-                .easeInOut(duration: 1.2)
-                .repeatForever(autoreverses: true)
-            ) {
-                pulseScale = 1.15
-                pulseOpacity = 1.0
-            }
+    }
+}
+
+class LoopingVideoView: UIView {
+    private var player: AVQueuePlayer?
+    private var playerLayer: AVPlayerLayer?
+    private var playerLooper: AVPlayerLooper?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+    }
+
+    func configure(videoName: String) {
+        // Try to find the video in the asset catalog data set
+        guard let asset = NSDataAsset(name: videoName) else {
+            print("❌ Could not find video asset: \(videoName)")
+            return
         }
+
+        // Write to temp file since AVPlayer needs a URL
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(videoName).mp4")
+
+        do {
+            // Remove existing temp file if any
+            try? FileManager.default.removeItem(at: tempURL)
+            try asset.data.write(to: tempURL)
+        } catch {
+            print("❌ Failed to write video to temp: \(error)")
+            return
+        }
+
+        let playerItem = AVPlayerItem(url: tempURL)
+        let queuePlayer = AVQueuePlayer(playerItem: playerItem)
+
+        // Create looper for seamless looping
+        playerLooper = AVPlayerLooper(player: queuePlayer, templateItem: playerItem)
+
+        // Configure player
+        queuePlayer.isMuted = true
+        queuePlayer.actionAtItemEnd = .none
+
+        let layer = AVPlayerLayer(player: queuePlayer)
+        layer.videoGravity = .resizeAspect
+        layer.backgroundColor = UIColor.clear.cgColor
+        self.layer.addSublayer(layer)
+
+        self.player = queuePlayer
+        self.playerLayer = layer
+
+        // Accelerate playback slightly for more energy (1.25x speed)
+        queuePlayer.rate = 1.25
+        queuePlayer.play()
+    }
+
+    func setSpeedrunMode() {
+        // Speed up to 4x for fast-forward effect
+        player?.rate = 4.0
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        playerLayer?.frame = bounds
+    }
+
+    deinit {
+        player?.pause()
+        playerLooper?.disableLooping()
     }
 }

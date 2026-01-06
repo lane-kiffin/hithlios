@@ -11,9 +11,14 @@ class PrivyManager: ObservableObject {
     @Published var currentUser: (any PrivyUser)?
     @Published var authState: AuthState = .notReady
     @Published var isReady = false
+    
+    // Twitter profile data (populated after Twitter OAuth)
+    @Published var twitterUsername: String?
+    @Published var twitterProfileImageUrl: String?
 
-    private let appId = "cmi3gjb0r005zjo0c6yrhhimz"
-    private let clientId = "client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+    // Privy credentials - loaded from centralized config
+    private var appId: String { AppConfig.privyAppId }
+    private var clientId: String { AppConfig.privyClientId }
     
     private var privy: Privy?
     private var authStateTask: Task<Void, Never>?
@@ -156,6 +161,27 @@ class PrivyManager: ObservableObject {
         }
     }
     
+    /// Extract Twitter profile data from linked accounts
+    private func extractTwitterProfile(from user: any PrivyUser) {
+        // Look through linked accounts for Twitter
+        for account in user.linkedAccounts {
+            if case .twitter(let twitterAccount) = account {
+                self.twitterUsername = twitterAccount.username
+                self.twitterProfileImageUrl = twitterAccount.profilePictureUrl
+                print("🐦 Twitter profile extracted:")
+                print("   Username: @\(twitterAccount.username ?? "unknown")")
+                print("   Profile Image: \(twitterAccount.profilePictureUrl ?? "none")")
+                return
+            }
+        }
+    }
+    
+    /// Clear Twitter profile data (on logout)
+    func clearTwitterProfile() {
+        twitterUsername = nil
+        twitterProfileImageUrl = nil
+    }
+    
     func sendEmailCode(to email: String, completion: @escaping (Bool, String?) -> Void) {
         guard let privy = privy else {
             completion(false, "Privy SDK not initialized")
@@ -192,6 +218,101 @@ class PrivyManager: ObservableObject {
             } catch {
                 await MainActor.run {
                     completion(false, error.localizedDescription)
+                }
+            }
+        }
+    }
+    
+    // MARK: - Twitter OAuth
+    func loginWithTwitter(completion: @escaping (Bool, String?) -> Void) {
+        guard let privy = privy else {
+            completion(false, "Privy SDK not initialized")
+            return
+        }
+        
+        Task {
+            do {
+                let appUrlScheme = getAppURLScheme()
+                print("🔐 Starting Twitter OAuth")
+                print("   App ID: \(appId)")
+                print("   Client ID: \(clientId)")
+                print("   URL Scheme: \(appUrlScheme)")
+                
+                let privyUser = try await privy.oAuth.login(with: .twitter, appUrlScheme: appUrlScheme)
+                
+                await MainActor.run {
+                    self.currentUser = privyUser
+                    self.userId = privyUser.id
+                    self.updateWalletAddress(from: privyUser)
+                    self.extractTwitterProfile(from: privyUser)
+                    self.isAuthenticated = true
+                    print("✅ Twitter OAuth login successful - User ID: \(privyUser.id)")
+                }
+                
+                await MainActor.run {
+                    completion(true, nil)
+                }
+            } catch {
+                let errorDescription = error.localizedDescription
+                print("❌ Twitter OAuth login error: \(error)")
+                print("   Error type: \(type(of: error))")
+                print("   Error description: \(errorDescription)")
+                
+                if let nsError = error as NSError? {
+                    print("   Error domain: \(nsError.domain)")
+                    print("   Error code: \(nsError.code)")
+                    print("   User info: \(nsError.userInfo)")
+                }
+                
+                await MainActor.run {
+                    completion(false, errorDescription)
+                }
+            }
+        }
+    }
+    
+    // MARK: - Apple OAuth
+    func loginWithApple(completion: @escaping (Bool, String?) -> Void) {
+        guard let privy = privy else {
+            completion(false, "Privy SDK not initialized")
+            return
+        }
+        
+        Task {
+            do {
+                let appUrlScheme = getAppURLScheme()
+                print("🔐 Starting Apple OAuth")
+                print("   App ID: \(appId)")
+                print("   Client ID: \(clientId)")
+                print("   URL Scheme: \(appUrlScheme)")
+                
+                let privyUser = try await privy.oAuth.login(with: .apple, appUrlScheme: appUrlScheme)
+                
+                await MainActor.run {
+                    self.currentUser = privyUser
+                    self.userId = privyUser.id
+                    self.updateWalletAddress(from: privyUser)
+                    self.isAuthenticated = true
+                    print("✅ Apple OAuth login successful - User ID: \(privyUser.id)")
+                }
+                
+                await MainActor.run {
+                    completion(true, nil)
+                }
+            } catch {
+                let errorDescription = error.localizedDescription
+                print("❌ Apple OAuth login error: \(error)")
+                print("   Error type: \(type(of: error))")
+                print("   Error description: \(errorDescription)")
+                
+                if let nsError = error as NSError? {
+                    print("   Error domain: \(nsError.domain)")
+                    print("   Error code: \(nsError.code)")
+                    print("   User info: \(nsError.userInfo)")
+                }
+                
+                await MainActor.run {
+                    completion(false, errorDescription)
                 }
             }
         }
@@ -274,8 +395,8 @@ class PrivyManager: ObservableObject {
               let urlType = urlTypes.first,
               let urlSchemes = urlType["CFBundleURLSchemes"] as? [String],
               let scheme = urlSchemes.first else {
-            // Fallback to the hardcoded scheme if Info.plist lookup fails
-            return "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+            // Fallback to centralized config if Info.plist lookup fails
+            return AppConfig.privyOAuthScheme
         }
         return scheme
     }
@@ -285,7 +406,7 @@ class PrivyManager: ObservableObject {
     /// This should be called when the app receives a URL with the OAuth scheme
     func handleOAuthURL(_ url: URL) -> Bool {
         // Check if this is an OAuth redirect URL
-        let oAuthScheme = "privy-client-WY6TAw319qojtwjm2xrq1K8KqzuVC5Xkf9UT7exgjKeDv"
+        let oAuthScheme = AppConfig.privyOAuthScheme
         
         guard url.scheme == oAuthScheme else {
             return false

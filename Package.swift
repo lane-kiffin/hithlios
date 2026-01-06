@@ -13,7 +13,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/privy-io/privy-ios", from: "1.0.0"),
+        .package(url: "https://github.com/privy-io/privy-ios", from: "2.7.0"),
     ],
     targets: [
         .target(

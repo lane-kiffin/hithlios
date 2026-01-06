@@ -35,6 +35,11 @@ struct SimpleChartView: View {
     var positionSize: Double = 0
     var realizedPNL: Double = 0
     
+    // Adaptive sizing helpers
+    private var pnlFontSize: CGFloat { AdaptiveLayout.pnlFontSize }
+    private var percentFontSize: CGFloat { AdaptiveLayout.pnlPercentFontSize }
+    private var cornerRadius: CGFloat { AdaptiveLayout.cardCornerRadius }
+    
     @State private var glowIntensity: CGFloat = 0.5
     @State private var tickHistory: [CGFloat] = []
     @State private var opacity: Double = 0
@@ -96,7 +101,7 @@ struct SimpleChartView: View {
         TimelineView(.animation(minimumInterval: 1/60)) { timeline in
             ZStack {
                 // Ambient glow (behind container)
-                RoundedRectangle(cornerRadius: 24)
+                RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(accentColor)
                     .blur(radius: 30)
                     .opacity(glowIntensity * 0.25)
@@ -105,16 +110,16 @@ struct SimpleChartView: View {
                 // Dark glass background with premium shadows
                 ZStack {
                     // Base dark fill
-                    RoundedRectangle(cornerRadius: 24)
+                    RoundedRectangle(cornerRadius: cornerRadius)
                         .fill(Color.black.opacity(0.5))
                     
                     // Frosted glass layer
-                    RoundedRectangle(cornerRadius: 24)
+                    RoundedRectangle(cornerRadius: cornerRadius)
                         .fill(.ultraThinMaterial)
                         .opacity(0.25)
                     
                     // Inner top highlight (light catch)
-                    RoundedRectangle(cornerRadius: 24)
+                    RoundedRectangle(cornerRadius: cornerRadius)
                         .fill(
                             LinearGradient(
                                 stops: [
@@ -127,7 +132,7 @@ struct SimpleChartView: View {
                         )
                     
                     // Inner accent glow
-                    RoundedRectangle(cornerRadius: 24)
+                    RoundedRectangle(cornerRadius: cornerRadius)
                         .fill(
                             RadialGradient(
                                 colors: [
@@ -410,18 +415,18 @@ struct SimpleChartView: View {
     
     // MARK: - PNL Section (Unrealized/Live PNL) - DOMINANT DESIGN
     private var pnlSection: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: AdaptiveLayout.standardSpacing) {
             // Top row: Status and Timer
             HStack {
                 // Left: Status
-                HStack(spacing: 6) {
+                HStack(spacing: AdaptiveLayout.fineScaled(6)) {
                     Circle()
                         .fill(liveAccentColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: AdaptiveLayout.fineScaled(8), height: AdaptiveLayout.fineScaled(8))
                         .shadow(color: liveAccentColor, radius: 4)
                     
                     Text(displayedPNL >= 0 ? "WINNING" : "LOSING")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .black, design: .rounded))
                         .tracking(1)
                         .foregroundColor(liveAccentColor)
                 }
@@ -429,25 +434,25 @@ struct SimpleChartView: View {
                 Spacer()
                 
                 // Right: "LIVE" badge and Timer
-                HStack(spacing: 8) {
+                HStack(spacing: AdaptiveLayout.fineScaled(8)) {
                     Text("LIVE")
-                        .font(.system(size: 8, weight: .black, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .black, design: .rounded))
                         .tracking(1)
                         .foregroundColor(.white.opacity(0.5))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, AdaptiveLayout.fineScaled(6))
+                        .padding(.vertical, AdaptiveLayout.fineScaled(3))
                         .background(
                             Capsule()
                                 .fill(Color.white.opacity(0.1))
                         )
                     
-                    HStack(spacing: 4) {
+                    HStack(spacing: AdaptiveLayout.fineScaled(4)) {
                         Image(systemName: "clock")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .semibold))
                             .foregroundColor(.white.opacity(0.4))
                         
                         Text(formattedTime)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.system(size: AdaptiveLayout.captionTextSize, weight: .bold, design: .monospaced))
                             .foregroundColor(.white.opacity(0.6))
                     }
                 }
@@ -460,13 +465,13 @@ struct SimpleChartView: View {
                 // Main PNL (MASSIVE)
                 HStack(spacing: 0) {
                     Text(displayedPNL >= 0 ? "+" : "-")
-                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     Text("$")
-                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     Text(String(format: "%.2f", abs(displayedPNL)))
-                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                         .contentTransition(.numericText())
                 }
@@ -477,17 +482,17 @@ struct SimpleChartView: View {
             }
             
             // Percentage below (prominent but secondary)
-            HStack(spacing: 6) {
+            HStack(spacing: AdaptiveLayout.fineScaled(6)) {
                 Image(systemName: displayedPNL >= 0 ? "arrow.up.right" : "arrow.down.right")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: percentFontSize - 4, weight: .bold))
                 Text(String(format: "%.1f%%", abs((displayedPNL / betAmount) * 100)))
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.system(size: percentFontSize, weight: .bold, design: .rounded))
                     .contentTransition(.numericText())
             }
             .foregroundColor(liveAccentColor)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .adaptivePadding()
+        .padding(.vertical, AdaptiveLayout.sectionSpacing)
     }
     
     // MARK: - Chart Section
@@ -527,18 +532,18 @@ struct SimpleChartView: View {
     private var balancePositionFooter: some View {
         HStack(spacing: 0) {
             // Balance
-            HStack(spacing: 6) {
+            HStack(spacing: AdaptiveLayout.fineScaled(6)) {
                 Image(systemName: "dollarsign.circle.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: AdaptiveLayout.captionTextSize, weight: .semibold))
                     .foregroundColor(.white.opacity(0.5))
                 
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Balance")
-                        .font(.system(size: 8, weight: .medium, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .medium, design: .rounded))
                         .foregroundColor(.white.opacity(0.4))
                     
                     Text("$\(String(format: "%.2f", balance))")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(.system(size: AdaptiveLayout.captionTextSize + 2, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                 }
             }
@@ -548,30 +553,30 @@ struct SimpleChartView: View {
             if positionSize > 0 {
                 Rectangle()
                     .fill(Color.white.opacity(0.12))
-                    .frame(width: 1, height: 24)
-                    .padding(.horizontal, 8)
+                    .frame(width: 1, height: AdaptiveLayout.scaled(24))
+                    .padding(.horizontal, AdaptiveLayout.fineScaled(8))
                 
                 // Position
-                HStack(spacing: 6) {
+                HStack(spacing: AdaptiveLayout.fineScaled(6)) {
                     Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: AdaptiveLayout.captionTextSize, weight: .semibold))
                         .foregroundColor(accentColor.opacity(0.7))
                     
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Position")
-                            .font(.system(size: 8, weight: .medium, design: .rounded))
+                            .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .medium, design: .rounded))
                             .foregroundColor(.white.opacity(0.4))
                         
-                        HStack(spacing: 4) {
+                        HStack(spacing: AdaptiveLayout.fineScaled(4)) {
                             Text("$\(String(format: "%.2f", positionSize))")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .font(.system(size: AdaptiveLayout.captionTextSize + 2, weight: .bold, design: .rounded))
                                 .foregroundColor(accentColor)
                             
                             // Realized PNL if any
                             if realizedPNL != 0 {
                                 let isProfit = realizedPNL >= 0
                                 Text("• \(isProfit ? "+" : "")$\(String(format: "%.2f", realizedPNL))")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .font(.system(size: AdaptiveLayout.captionTextSize - 1, weight: .semibold, design: .rounded))
                                     .foregroundColor(isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.7) : Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.7))
                             }
                         }
@@ -580,8 +585,8 @@ struct SimpleChartView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AdaptiveLayout.sectionSpacing)
+        .padding(.vertical, AdaptiveLayout.fineScaled(10))
     }
     
     // MARK: - Buy/Sell Markers

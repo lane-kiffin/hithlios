@@ -13,7 +13,9 @@ struct LoginView: View {
     @State private var confettiParticles: [ConfettiParticle] = []
     @State private var showEmailForm = false
 
-    var onAuthenticated: ((String?, String?) -> Void)?
+    /// Callback when authentication completes successfully
+    /// PrivyManager is the source of truth for userId and walletAddress
+    var onAuthenticated: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -27,21 +29,21 @@ struct LoginView: View {
                 Image("logo2")
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(height: 100)
+                    .frame(height: AdaptiveLayout.prominentScaled(100))
                     .scaleEffect(logoScale)
                     .opacity(contentOpacity)
 
                 Spacer()
 
                 // Bottom section with tagline above buttons
-                VStack(spacing: 20) {
+                VStack(spacing: AdaptiveLayout.sectionSpacing) {
                     // Tagline - small, elegant, just above CTAs
                     if !showEmailForm {
                         Text("one hit can change your life")
-                            .font(.system(size: 17, weight: .medium))
+                            .font(.system(size: AdaptiveLayout.sectionTitleSize + 1, weight: .medium))
                             .foregroundColor(.white.opacity(0.9))
                             .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
-                            .padding(.bottom, 8)
+                            .padding(.bottom, AdaptiveLayout.fineScaled(8))
                             .transition(.opacity.combined(with: .scale(scale: 0.95)))
                     }
 
@@ -61,26 +63,27 @@ struct LoginView: View {
                     if !showEmailForm {
                         VStack(spacing: 2) {
                             Text("By signing up, you agree to our")
-                                .font(.system(size: 12, weight: .regular))
+                                .font(.system(size: AdaptiveLayout.captionTextSize + 1, weight: .regular))
                                 .foregroundColor(.white.opacity(0.5))
-                            HStack(spacing: 4) {
+                            HStack(spacing: AdaptiveLayout.fineScaled(4)) {
                                 Text("Terms of Service")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: AdaptiveLayout.captionTextSize + 1, weight: .medium))
                                     .foregroundColor(.white.opacity(0.7))
                                 Text("and")
-                                    .font(.system(size: 12, weight: .regular))
+                                    .font(.system(size: AdaptiveLayout.captionTextSize + 1, weight: .regular))
                                     .foregroundColor(.white.opacity(0.5))
                                 Text("Privacy Policy.")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: AdaptiveLayout.captionTextSize + 1, weight: .medium))
                                     .foregroundColor(.white.opacity(0.7))
                             }
                         }
                         .multilineTextAlignment(.center)
-                        .padding(.top, 4)
+                        .padding(.top, AdaptiveLayout.fineScaled(4))
                     }
                 }
-                .padding(.horizontal, 50)
-                .padding(.bottom, 50)
+                .frame(maxWidth: AdaptiveLayout.maxContentWidth)
+                .padding(.horizontal, AdaptiveLayout.scaled(50))
+                .padding(.bottom, AdaptiveLayout.scaled(50))
                 .opacity(contentOpacity)
             }
             
@@ -92,7 +95,8 @@ struct LoginView: View {
         .onChange(of: privyManager.isAuthenticated) { oldValue, newValue in
             if newValue {
                 isLoading = false
-                onAuthenticated?(privyManager.userId, privyManager.embeddedWalletAddress)
+                // PrivyManager is the source of truth - just notify completion
+                onAuthenticated?()
             }
         }
         .onAppear {
@@ -106,14 +110,14 @@ struct LoginView: View {
     }
     
     private var authMethodSelection: some View {
-        VStack(spacing: 14) {
-            // Google OAuth button (white style)
+        VStack(spacing: AdaptiveLayout.standardSpacing + 2) {
+            // Twitter/X OAuth button (white style - stands out)
             SignInButton(
-                iconType: .google,
-                title: "Sign in with Google",
+                iconType: .twitter,
+                title: "Sign in with X",
                 style: .light
             ) {
-                loginWithGoogle()
+                loginWithTwitter()
             }
             
             // Email button (dark style)
@@ -234,6 +238,44 @@ struct LoginView: View {
                     spawnConfetti()
                 } else {
                     withAnimation { errorMessage = error ?? "Failed to sign in with Google." }
+                }
+            }
+        }
+    }
+    
+    private func loginWithTwitter() {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+
+        privyManager.loginWithTwitter { success, error in
+            Task { @MainActor in
+                isLoading = false
+                if success {
+                    // Trigger confetti celebration
+                    HapticManager.shared.tradeComplete()
+                    spawnConfetti()
+                } else {
+                    withAnimation { errorMessage = error ?? "Failed to sign in with X." }
+                }
+            }
+        }
+    }
+    
+    private func loginWithApple() {
+        guard !isLoading else { return }
+        isLoading = true
+        errorMessage = nil
+
+        privyManager.loginWithApple { success, error in
+            Task { @MainActor in
+                isLoading = false
+                if success {
+                    // Trigger confetti celebration
+                    HapticManager.shared.tradeComplete()
+                    spawnConfetti()
+                } else {
+                    withAnimation { errorMessage = error ?? "Failed to sign in with Apple." }
                 }
             }
         }
@@ -390,6 +432,7 @@ struct SignInButton: View {
     
     enum IconType {
         case system(String)
+        case apple
         case twitter
         case google
     }
@@ -430,17 +473,23 @@ struct SignInButton: View {
             HapticManager.shared.buttonPress()
             action()
         }) {
-            HStack(spacing: 12) {
+            HStack(spacing: 0) {
+                // Fixed-width icon area for alignment
                 iconView
+                    .frame(width: AdaptiveLayout.scaled(56))
                 
+                // Left-aligned text
                 Text(title)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: AdaptiveLayout.headerTitleSize, weight: .semibold))
                     .foregroundColor(textColor)
+                
+                Spacer()
             }
+            .padding(.horizontal, AdaptiveLayout.sectionSpacing)
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: AdaptiveLayout.scaled(54))
             .background(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: AdaptiveLayout.buttonCornerRadius)
                     .fill(backgroundColor)
             )
             .scaleEffect(isPressed ? 0.97 : 1.0)
@@ -466,18 +515,28 @@ struct SignInButton: View {
     
     @ViewBuilder
     private var iconView: some View {
-        switch iconType {
-        case .system(let name):
-            if !name.isEmpty {
-                Image(systemName: name)
-                    .font(.system(size: 18, weight: .semibold))
+        // Fixed width container for consistent alignment across buttons
+        Group {
+            switch iconType {
+            case .system(let name):
+                if !name.isEmpty {
+                    Image(systemName: name)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(textColor)
+                } else {
+                    Color.clear
+                }
+            case .apple:
+                Image(systemName: "apple.logo")
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundColor(textColor)
+            case .twitter:
+                XIcon(color: textColor)
+            case .google:
+                GoogleIcon(color: textColor)
             }
-        case .twitter:
-            XIcon(color: textColor)
-        case .google:
-            GoogleIcon(color: textColor)
         }
+        .frame(width: 24, height: 24)
     }
 }
 

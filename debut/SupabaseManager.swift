@@ -10,9 +10,9 @@ import Supabase
 class SupabaseManager: ObservableObject {
     static let shared = SupabaseManager()
     
-    // Supabase credentials - hitone-server project (clcqfsnycwpuvibzakgl)
-    private let supabaseURLString = "https://clcqfsnycwpuvibzakgl.supabase.co"
-    private let supabaseKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNsY3Fmc255Y3dwdXZpYnpha2dsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjU4OTMzNTYsImV4cCI6MjA4MTQ2OTM1Nn0.qim8tik6ikH2FcJ4cfAex8k7nSdsIU8Hexx0K_5VsYU"
+    // Supabase credentials - loaded from centralized config
+    private var supabaseURLString: String { AppConfig.supabaseURL }
+    private var supabaseKey: String { AppConfig.supabaseAnonKey }
     
     private(set) var client: SupabaseClient?
     
