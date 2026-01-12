@@ -138,15 +138,38 @@ class PrivyManager: ObservableObject {
         }
         
         guard let authenticatedUser = user else {
-            print("No authenticated user found")
+            print("❌ No authenticated user found for token")
             return nil
         }
         
         do {
             let token = try await authenticatedUser.getAccessToken()
+            
+            // Debug: Log token info (first/last 10 chars for security)
+            if token.count > 20 {
+                let prefix = String(token.prefix(10))
+                let suffix = String(token.suffix(10))
+                print("🔑 Got access token: \(prefix)...\(suffix) (length: \(token.count))")
+                
+                // Check if it looks like a valid JWT (3 parts separated by dots)
+                let parts = token.split(separator: ".")
+                if parts.count == 3 {
+                    print("   ✅ Token format: Valid JWT (3 parts)")
+                } else {
+                    print("   ⚠️ Token format: Not a standard JWT (\(parts.count) parts)")
+                }
+            } else {
+                print("⚠️ Got empty or short token")
+            }
+            
             return token
         } catch {
-            print("Failed to get access token: \(error)")
+            print("❌ Failed to get access token: \(error)")
+            if let nsError = error as NSError? {
+                print("   Domain: \(nsError.domain)")
+                print("   Code: \(nsError.code)")
+                print("   UserInfo: \(nsError.userInfo)")
+            }
             return nil
         }
     }

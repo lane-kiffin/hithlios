@@ -46,7 +46,10 @@ class BackendAPIManager: ObservableObject {
                 let token = await provider()
                 if let token = token {
                     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                    print("🔐 Added auth token")
+                    // Debug: show token info
+                    let prefix = String(token.prefix(10))
+                    let suffix = String(token.suffix(10))
+                    print("🔐 Added auth token: \(prefix)...\(suffix)")
                 } else {
                     print("⚠️ No auth token available for authenticated endpoint")
                 }
@@ -82,6 +85,22 @@ class BackendAPIManager: ObservableObject {
                 throw BackendError.validationError(errorMessage)
             }
             throw BackendError.badRequest
+        case 401:
+            // Authentication failed - log detailed error for debugging
+            print("❌ 401 Unauthorized - Token verification failed")
+            if let responseString = String(data: data, encoding: .utf8) {
+                print("   Response body: \(responseString)")
+            }
+            if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                print("   Error JSON: \(errorJson)")
+                if let errorMessage = errorJson["error"] as? String {
+                    throw BackendError.serverError(401, "Auth failed: \(errorMessage)")
+                }
+                if let message = errorJson["message"] as? String {
+                    throw BackendError.serverError(401, "Auth failed: \(message)")
+                }
+            }
+            throw BackendError.serverError(401, "Authentication failed - check Privy token")
         case 404:
             throw BackendError.notFound
         case 502, 503, 504:
@@ -92,12 +111,20 @@ class BackendAPIManager: ObservableObject {
             }
             throw BackendError.serverError(httpResponse.statusCode, "Server unavailable (502)")
         case 500:
+            print("❌ 500 Server Error")
+            if let responseString = String(data: data, encoding: .utf8) {
+                print("   Response body: \(responseString)")
+            }
             if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errorMessage = errorJson["error"] as? String {
                 throw BackendError.serverError(500, errorMessage)
             }
             throw BackendError.serverError(httpResponse.statusCode, nil)
         default:
+            print("❌ HTTP \(httpResponse.statusCode) Error")
+            if let responseString = String(data: data, encoding: .utf8) {
+                print("   Response body: \(responseString)")
+            }
             throw BackendError.serverError(httpResponse.statusCode, nil)
         }
     }

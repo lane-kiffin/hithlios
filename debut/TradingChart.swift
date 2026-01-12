@@ -19,38 +19,34 @@ struct ChartMarker: Identifiable {
     let pnlValue: CGFloat       // PNL value at time of marker (for Y position)
 }
 
-// Combined PNL + Chart view - single container
-struct SimpleChartView: View {
+
+// MARK: - Comet Trail Particle Model (for fullscreen chart)
+struct CometTrailParticle: Identifiable {
+    let id: Int
+    var x: CGFloat
+    var y: CGFloat
+    var size: CGFloat
+    var opacity: Double
+}
+
+// MARK: - Fullscreen Chart Background (Focus Mode - no container)
+struct FullscreenChartBackground: View {
     let pnl: Double
     let betAmount: Double
     let tradeStartTime: Date
-    var overlayText: String? = nil
-    var overlayType: ChartOverlayType = .buy
-    var markers: [ChartMarker] = []  // Buy/Sell markers to display
-    var onTickUpdate: ((Int) -> Void)? = nil  // Callback with current tick count
-    var onHistoryUpdate: (([CGFloat]) -> Void)? = nil  // Callback with tick history for share card
+    var markers: [ChartMarker] = []
+    var onTickUpdate: ((Int) -> Void)? = nil
+    var onHistoryUpdate: (([CGFloat]) -> Void)? = nil
     
-    // Balance & Position info (integrated into chart card)
-    var balance: Double = 0
-    var positionSize: Double = 0
-    var realizedPNL: Double = 0
+    // Control the chart area (avoid overlapping bottom UI)
+    var bottomInset: CGFloat = 200  // Space for buttons at bottom
+    var topInset: CGFloat = 120     // Space for header at top
     
-    // Adaptive sizing helpers
-    private var pnlFontSize: CGFloat { AdaptiveLayout.pnlFontSize }
-    private var percentFontSize: CGFloat { AdaptiveLayout.pnlPercentFontSize }
-    private var cornerRadius: CGFloat { AdaptiveLayout.cardCornerRadius }
-    
-    @State private var glowIntensity: CGFloat = 0.5
     @State private var tickHistory: [CGFloat] = []
-    @State private var opacity: Double = 0
     @State private var lastPNL: CGFloat = 0
     @State private var microNoise: CGFloat = 0
     @State private var noiseVelocity: CGFloat = 0
-    @State private var elapsedTime: TimeInterval = 0
-    @State private var displayPNL: Double = 0
-    @State private var overlayScale: CGFloat = 0.5
-    @State private var overlayOpacity: Double = 0
-    @State private var previousTick: CGFloat = 0
+    @State private var glowIntensity: CGFloat = 0.5
     
     // Micro PNL fluctuation between price updates
     @State private var displayedPNL: Double = 0
@@ -58,680 +54,414 @@ struct SimpleChartView: View {
     @State private var pnlNoiseVelocity: Double = 0
     @State private var lastRealPNL: Double = 0
     
-    // Milestone celebration
-    @State private var milestoneText: String? = nil
-    @State private var milestoneEmoji: String = "🔥"
-    @State private var milestoneScale: CGFloat = 0.5
-    @State private var milestoneOpacity: Double = 0
-    @State private var milestoneYOffset: CGFloat = 0
-    @State private var crossedMilestones: Set<Int> = []
-    @State private var showConfetti: Bool = false
-    @State private var confettiParticles: [ConfettiParticle] = []
+    // Scrollable/Pannable chart with pinch-to-zoom
     
-    // Show entire trade history (no limit)
-    private let minTicksForDisplay = 30 // Minimum points before we start compressing
+    // Particle trail for focused dot
+    @State private var cometTrailParticles: [CometTrailParticle] = []
+    @State private var lastCometY: CGFloat = 0
+    @State private var cometParticleId: Int = 0
+    
+    // Scroll/Zoom state
+    @State private var scrollOffset: CGFloat = 0  // How far scrolled back (0 = latest)
+    @State private var zoomLevel: CGFloat = 1.0   // 1.0 = default, 0.5 = zoomed out 2x, 2.0 = zoomed in 2x
+    @State private var lastScrollOffset: CGFloat = 0
+    @State private var lastZoomLevel: CGFloat = 1.0
+    @State private var isUserInteracting: Bool = false
+    @State private var autoScrollTimer: Timer? = nil
+    
+    // Visible window config
+    private let baseVisibleTicks: Int = 180  // ~3 seconds at 60fps (default view)
+    private let minVisibleTicks: Int = 60    // Most zoomed in
+    private let maxVisibleTicks: Int = 600   // Most zoomed out
+    
+    private var visibleTickCount: Int {
+        Int(CGFloat(baseVisibleTicks) / zoomLevel)
+    }
+    
+    private let minTicksForDisplay = 30
     private var isProfitable: Bool { pnl >= 0 }
-    private var accentColor: Color { isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) }
-    
-    // Milestones to celebrate
-    private let milestones: [(percent: Int, emoji: String, text: String)] = [
-        (25, "💫", "+25%"),
-        (50, "🔥", "+50%"),
-        (75, "⚡️", "+75%"),
-        (100, "💰", "2X!"),
-        (150, "🚀", "+150%"),
-        (200, "💎", "3X!"),
-        (300, "👑", "4X!")
-    ]
-    
-    private var pnlPercent: Double { (pnl / betAmount) * 100 }
-    
-    private var formattedTime: String {
-        let minutes = Int(elapsedTime) / 60
-        let seconds = Int(elapsedTime) % 60
-        let tenths = Int((elapsedTime.truncatingRemainder(dividingBy: 1)) * 10)
-        if minutes > 0 {
-            return String(format: "%d:%02d.%d", minutes, seconds, tenths)
-        } else {
-            return String(format: "%d.%ds", seconds, tenths)
-        }
+    private var accentColor: Color { 
+        isProfitable ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35) 
     }
     
     var body: some View {
+        // Full 60fps for smooth animation
         TimelineView(.animation(minimumInterval: 1/60)) { timeline in
-            ZStack {
-                // Ambient glow (behind container)
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(accentColor)
-                    .blur(radius: 30)
-                    .opacity(glowIntensity * 0.25)
-                    .scaleEffect(1.03)
+            GeometryReader { geo in
+                let width = geo.size.width
+                // Chart only renders in the middle zone, avoiding top and bottom UI
+                let chartHeight = geo.size.height - topInset - bottomInset
+                let chartTop = topInset
                 
-                // Dark glass background with premium shadows
+                // Chart container with scroll/zoom gestures
                 ZStack {
-                    // Base dark fill
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(Color.black.opacity(0.5))
+                    // Grid (subtle)
+                    fullscreenGrid(width: width, height: chartHeight)
                     
-                    // Frosted glass layer
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(.ultraThinMaterial)
-                        .opacity(0.25)
+                    // Entry line
+                    fullscreenEntryLine(width: width, height: chartHeight)
                     
-                    // Inner top highlight (light catch)
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.white.opacity(0.06), location: 0),
-                                    .init(color: Color.clear, location: 0.3)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
+                    // Chart line
+                    if tickHistory.count > 1 {
+                        fullscreenChartLine(width: width, height: chartHeight)
+                    }
                     
-                    // Inner accent glow
-                    RoundedRectangle(cornerRadius: cornerRadius)
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    accentColor.opacity(glowIntensity * 0.1),
-                                    Color.clear
-                                ],
-                                center: .top,
-                                startRadius: 0,
-                                endRadius: 200
-                            )
-                        )
-                }
-                .shadow(color: Color.black.opacity(0.15), radius: 2, x: 0, y: 1)
-                .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: 8)
-                .shadow(color: accentColor.opacity(glowIntensity * 0.2), radius: 20, x: 0, y: 4)
-                
-                VStack(spacing: 0) {
-                    // Top section: PNL Display (shows UNREALIZED PNL)
-                    pnlSection
+                    // Buy/Sell markers
+                    fullscreenMarkers(width: width, height: chartHeight)
                     
-                    // Divider
-                    Rectangle()
-                        .fill(Color.white.opacity(0.1))
-                        .frame(height: 1)
-                        .padding(.horizontal, 16)
+                    // Focused dot at current price (only if viewing latest)
+                    if tickHistory.count > 0 && scrollOffset < 10 {
+                        fullscreenFocusedDot(width: width, height: chartHeight)
+                    }
                     
-                    // Middle section: Chart
-                    chartSection
-                        .onChange(of: timeline.date) {
-                            updateTick()
-                        }
+                    // Scroll indicator (when scrolled back)
+                    if scrollOffset > 10 {
+                        scrollBackIndicator
+                    }
                     
-                    // Bottom section: Balance & Position (if provided)
-                    if balance > 0 || positionSize > 0 {
-                        Rectangle()
-                            .fill(Color.white.opacity(0.08))
-                            .frame(height: 1)
-                            .padding(.horizontal, 16)
-                        
-                        balancePositionFooter
+                    // Zoom level indicator
+                    if isUserInteracting || zoomLevel != 1.0 {
+                        zoomIndicator
+                    }
+                    
+                    // Time position indicator (when scrolled back)
+                    if scrollOffset > 10 {
+                        timePositionIndicator
                     }
                 }
-                
-                // Buy/Sell Overlay Animation
-                if overlayText != nil {
-                    tradeOverlay
+                .frame(width: width, height: chartHeight)
+                .contentShape(Rectangle())  // Make entire area tappable
+                            .offset(y: chartTop)
+                .gesture(
+                    // Simultaneous pan and pinch gestures
+                    SimultaneousGesture(
+                        // Pan gesture (scroll through time)
+                        DragGesture()
+                            .onChanged { value in
+                                isUserInteracting = true
+                                let delta = value.translation.width - lastScrollOffset
+                                lastScrollOffset = value.translation.width
+                                
+                                // Convert pixels to tick offset
+                                // Dragging right = scroll back in time (increase offset)
+                                let ticksPerPixel = CGFloat(visibleTickCount) / width
+                                scrollOffset = max(0, scrollOffset + delta * ticksPerPixel)
+                                
+                                // Clamp to available history
+                                let maxScroll = CGFloat(max(0, tickHistory.count - visibleTickCount))
+                                scrollOffset = min(scrollOffset, maxScroll)
+                            }
+                            .onEnded { _ in
+                                lastScrollOffset = 0
+                                
+                                // Auto-return to latest after delay if near edge
+                                if scrollOffset < 20 {
+                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                        scrollOffset = 0
+                                    }
+                                }
+                                
+                                // Start auto-scroll timer
+                                startAutoScrollTimer()
+                            },
+                        
+                        // Pinch gesture (zoom time range)
+                        MagnificationGesture()
+                            .onChanged { value in
+                                isUserInteracting = true
+                                let delta = value / lastZoomLevel
+                                lastZoomLevel = value
+                                
+                                // Apply zoom with limits
+                                zoomLevel = max(0.3, min(3.0, zoomLevel * delta))
+                            }
+                            .onEnded { _ in
+                                lastZoomLevel = 1.0
+                                startAutoScrollTimer()
+                            }
+                    )
+                )
+                // Double tap to reset view
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                        scrollOffset = 0
+                        zoomLevel = 1.0
+                    }
+                    HapticManager.shared.impact(style: .light, intensity: 0.5)
                 }
-                
-                // Milestone Celebration Overlay
-                if milestoneText != nil {
-                    milestoneOverlay
-                }
-                
-                // Confetti Particles
-                if showConfetti {
-                    confettiView
+                .onChange(of: timeline.date) {
+                    updateTick()
+                    
+                    // Auto-scroll to latest if not user interacting
+                    if !isUserInteracting && scrollOffset == 0 {
+                        // Already at latest, nothing to do
+                    }
                 }
             }
         }
-        .opacity(opacity)
         .onAppear {
             startAnimations()
-            displayPNL = pnl
-            withAnimation(.easeIn(duration: 0.3)) {
-                opacity = 1
-            }
         }
         .onChange(of: pnl) { oldValue, newValue in
-            withAnimation(.interpolatingSpring(stiffness: 80, damping: 12)) {
-                displayPNL = newValue
-            }
-            checkMilestones(newPNLPercent: (newValue / betAmount) * 100)
+            lastRealPNL = newValue
         }
-        .onChange(of: overlayText) { oldValue, newValue in
-            if newValue != nil {
-                // Animate overlay in
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                    overlayScale = 1.0
-                    overlayOpacity = 1.0
+    }
+    
+    // MARK: - Scroll Back Indicator
+    private var scrollBackIndicator: some View {
+        VStack {
+            Spacer()
+            
+            Button(action: {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                    scrollOffset = 0
                 }
-                // Animate overlay out after delay
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        overlayScale = 1.2
-                        overlayOpacity = 0
-                    }
-                }
-            } else {
-                overlayScale = 0.5
-                overlayOpacity = 0
-            }
-        }
-    }
-    
-    // MARK: - Trade Overlay (Buy/Sell animation)
-    private var tradeOverlay: some View {
-        ZStack {
-            // Blur backdrop
-            RoundedRectangle(cornerRadius: 24)
-                .fill(Color.black.opacity(0.4))
-                .blur(radius: 10)
-            
-            // Overlay content
-            VStack(spacing: 8) {
-                // Icon
-                Image(systemName: overlayType == .buy ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
-                    .font(.system(size: 32, weight: .bold))
-                    .foregroundColor(overlayType.color)
-                
-                // Action text
-                Text(overlayType == .buy ? "BUYING" : "SOLD")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .tracking(2)
-                    .foregroundColor(.white.opacity(0.7))
-                
-                // Amount
-                if let text = overlayText {
-                    Text(text)
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .foregroundColor(overlayType.color)
-                }
-            }
-            .scaleEffect(overlayScale)
-            .opacity(overlayOpacity)
-        }
-    }
-    
-    // MARK: - Milestone Celebration Overlay
-    private var milestoneOverlay: some View {
-        VStack(spacing: 4) {
-            Text(milestoneEmoji)
-                .font(.system(size: 48))
-            
-            if let text = milestoneText {
-                Text(text)
-                    .font(.system(size: 32, weight: .black, design: .rounded))
-                    .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.3))
-                    .shadow(color: Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.8), radius: 12)
-            }
-        }
-        .scaleEffect(milestoneScale)
-        .opacity(milestoneOpacity)
-        .offset(y: milestoneYOffset)
-    }
-    
-    // MARK: - Confetti View
-    private var confettiView: some View {
-        GeometryReader { geo in
-            ForEach(confettiParticles) { particle in
-                Circle()
-                    .fill(particle.color)
-                    .frame(width: particle.size, height: particle.size)
-                    .position(x: particle.x, y: particle.y)
-                    .opacity(particle.opacity)
-                    .blur(radius: particle.size > 6 ? 0 : 0.5)
-            }
-        }
-        .allowsHitTesting(false)
-    }
-    
-    // MARK: - Milestone Checking
-    private func checkMilestones(newPNLPercent: Double) {
-        guard newPNLPercent > 0 else { return }
-        
-        for milestone in milestones {
-            let milestonePercent = milestone.percent
-            
-            // Check if we crossed this milestone and haven't celebrated it yet
-            if Int(newPNLPercent) >= milestonePercent && !crossedMilestones.contains(milestonePercent) {
-                crossedMilestones.insert(milestonePercent)
-                triggerMilestoneCelebration(emoji: milestone.emoji, text: milestone.text)
-                break // Only trigger one milestone at a time
-            }
-        }
-    }
-    
-    // MARK: - Trigger Milestone Celebration
-    private func triggerMilestoneCelebration(emoji: String, text: String) {
-        milestoneEmoji = emoji
-        milestoneText = text
-        milestoneYOffset = 0
-        
-        // Haptic feedback
-        HapticManager.shared.tradeComplete()
-        
-        // Spawn confetti
-        spawnConfetti()
-        
-        // Animate in with bounce
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.5)) {
-            milestoneScale = 1.2
-            milestoneOpacity = 1.0
-        }
-        
-        // Settle to normal size
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                milestoneScale = 1.0
-            }
-        }
-        
-        // Float up and fade out
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            withAnimation(.easeOut(duration: 0.8)) {
-                milestoneOpacity = 0
-                milestoneYOffset = -50
-                milestoneScale = 0.8
-            }
-        }
-        
-        // Clear milestone text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-            milestoneText = nil
-            showConfetti = false
-            confettiParticles.removeAll()
-        }
-    }
-    
-    // MARK: - Confetti Spawning
-    private func spawnConfetti() {
-        showConfetti = true
-        confettiParticles.removeAll()
-        
-        let colors: [Color] = [
-            Color(red: 1.0, green: 0.85, blue: 0.3), // Gold
-            Color(red: 0.2, green: 0.95, blue: 0.5), // Green
-            Color(red: 1.0, green: 0.4, blue: 0.4),  // Red
-            Color(red: 0.4, green: 0.8, blue: 1.0),  // Blue
-            Color.white
-        ]
-        
-        // Create initial particles at center
-        for i in 0..<20 {
-            let particle = ConfettiParticle(
-                id: i,
-                x: 180 + CGFloat.random(in: -20...20),
-                y: 120,
-                size: CGFloat.random(in: 4...10),
-                color: colors.randomElement() ?? .white,
-                opacity: 1.0,
-                velocityX: CGFloat.random(in: -8...8),
-                velocityY: CGFloat.random(in: (-12)...(-4))
-            )
-            confettiParticles.append(particle)
-        }
-        
-        // Animate particles outward
-        animateConfetti()
-    }
-    
-    // MARK: - Confetti Animation Loop
-    private func animateConfetti() {
-        // Run animation for ~1.5 seconds
-        var frameCount = 0
-        let maxFrames = 90 // ~1.5s at 60fps
-        
-        Timer.scheduledTimer(withTimeInterval: 1/60, repeats: true) { timer in
-            frameCount += 1
-            
-            if frameCount >= maxFrames || confettiParticles.isEmpty {
-                timer.invalidate()
-                return
-            }
-            
-            for i in 0..<confettiParticles.count {
-                // Apply physics
-                confettiParticles[i].x += confettiParticles[i].velocityX
-                confettiParticles[i].y += confettiParticles[i].velocityY
-                confettiParticles[i].velocityY += 0.3 // Gravity
-                confettiParticles[i].velocityX *= 0.98 // Air resistance
-                confettiParticles[i].opacity -= 0.015 // Fade out
-            }
-        }
-    }
-    
-    // Dynamic color based on displayed PNL (with fluctuation)
-    private var liveAccentColor: Color {
-        displayedPNL >= 0 ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
-    }
-    
-    // MARK: - PNL Section (Unrealized/Live PNL) - DOMINANT DESIGN
-    private var pnlSection: some View {
-        VStack(spacing: AdaptiveLayout.standardSpacing) {
-            // Top row: Status and Timer
-            HStack {
-                // Left: Status
-                HStack(spacing: AdaptiveLayout.fineScaled(6)) {
-                    Circle()
-                        .fill(liveAccentColor)
-                        .frame(width: AdaptiveLayout.fineScaled(8), height: AdaptiveLayout.fineScaled(8))
-                        .shadow(color: liveAccentColor, radius: 4)
-                    
-                    Text(displayedPNL >= 0 ? "WINNING" : "LOSING")
-                        .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .black, design: .rounded))
-                        .tracking(1)
-                        .foregroundColor(liveAccentColor)
-                }
-                
-                Spacer()
-                
-                // Right: "LIVE" badge and Timer
-                HStack(spacing: AdaptiveLayout.fineScaled(8)) {
+                HapticManager.shared.impact(style: .light, intensity: 0.5)
+            }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.right.to.line")
+                        .font(.system(size: 12, weight: .semibold))
                     Text("LIVE")
-                        .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .black, design: .rounded))
-                        .tracking(1)
-                        .foregroundColor(.white.opacity(0.5))
-                        .padding(.horizontal, AdaptiveLayout.fineScaled(6))
-                        .padding(.vertical, AdaptiveLayout.fineScaled(3))
-                        .background(
-                            Capsule()
-                                .fill(Color.white.opacity(0.1))
-                        )
-                    
-                    HStack(spacing: AdaptiveLayout.fineScaled(4)) {
-                        Image(systemName: "clock")
-                            .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.4))
-                        
-                        Text(formattedTime)
-                            .font(.system(size: AdaptiveLayout.captionTextSize, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.6))
-                    }
+                        .font(.system(size: 10, weight: .black, design: .rounded))
                 }
+                .foregroundColor(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule()
+                        .fill(accentColor.opacity(0.8))
+                        .shadow(color: accentColor.opacity(0.5), radius: 8)
+                )
             }
-            
-            // DOMINANT PNL - Much larger, centered
-            HStack(spacing: 0) {
+            .padding(.bottom, 16)
+        }
+    }
+    
+    // MARK: - Zoom Indicator
+    private var zoomIndicator: some View {
+        VStack {
+            HStack {
                 Spacer()
                 
-                // Main PNL (MASSIVE)
-                HStack(spacing: 0) {
-                    Text(displayedPNL >= 0 ? "+" : "-")
-                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                    Text("$")
-                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                    Text(String(format: "%.2f", abs(displayedPNL)))
-                        .font(.system(size: pnlFontSize, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                        .contentTransition(.numericText())
+                Text(zoomLevel > 1 ? "\(String(format: "%.1f", zoomLevel))x" : "\(String(format: "%.0f", 100/zoomLevel))%")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(Color.black.opacity(0.5))
+                    )
+                    .padding(.trailing, 12)
+                    .padding(.top, 8)
+            }
+            
+            Spacer()
+        }
+    }
+    
+    // MARK: - Time Position Indicator
+    private var timePositionIndicator: some View {
+        VStack {
+            HStack {
+                // Show how many seconds back we're scrolled
+                let secondsBack = Int(scrollOffset / 60)  // Assuming ~60 ticks per second
+                
+                HStack(spacing: 4) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("-\(secondsBack)s")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                 }
-                .shadow(color: accentColor.opacity(0.6), radius: 15)
-                .shadow(color: accentColor.opacity(0.3), radius: 30)
+                .foregroundColor(.white.opacity(0.6))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(Color.black.opacity(0.5))
+                )
+                .padding(.leading, 12)
+                .padding(.top, 8)
                 
                 Spacer()
             }
             
-            // Percentage below (prominent but secondary)
-            HStack(spacing: AdaptiveLayout.fineScaled(6)) {
-                Image(systemName: displayedPNL >= 0 ? "arrow.up.right" : "arrow.down.right")
-                    .font(.system(size: percentFontSize - 4, weight: .bold))
-                Text(String(format: "%.1f%%", abs((displayedPNL / betAmount) * 100)))
-                    .font(.system(size: percentFontSize, weight: .bold, design: .rounded))
-                    .contentTransition(.numericText())
-            }
-            .foregroundColor(liveAccentColor)
+            Spacer()
         }
-        .adaptivePadding()
-        .padding(.vertical, AdaptiveLayout.sectionSpacing)
     }
     
-    // MARK: - Chart Section
-    private var chartSection: some View {
-        GeometryReader { geo in
-            let width = geo.size.width - 32
-            let height = geo.size.height - 16
+    // MARK: - Auto Scroll Timer
+    private func startAutoScrollTimer() {
+        autoScrollTimer?.invalidate()
+        
+        autoScrollTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { _ in
+            isUserInteracting = false
             
-            ZStack {
-                // Grid
-                gridView(width: width, height: height)
-                    .offset(x: 16, y: 8)
-                
-                // Entry line
-                entryLine(width: width, height: height)
-                    .offset(x: 16, y: 8)
-                
-                // Chart line
-                if tickHistory.count > 1 {
-                    tickChartLine(width: width, height: height)
-                        .offset(x: 16, y: 8)
-                }
-                
-                // Buy/Sell markers
-                markersView(width: width, height: height)
-                    .offset(x: 16, y: 8)
-                
-                // Focused dot
-                focusedDot(width: width, height: height)
-                    .offset(x: 16, y: 8)
+            // Smoothly return to latest
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) {
+                scrollOffset = 0
             }
         }
-        .padding(.bottom, 12)
     }
     
-    // MARK: - Balance & Position Footer
-    private var balancePositionFooter: some View {
-        HStack(spacing: 0) {
-            // Balance
-            HStack(spacing: AdaptiveLayout.fineScaled(6)) {
-                Image(systemName: "dollarsign.circle.fill")
-                    .font(.system(size: AdaptiveLayout.captionTextSize, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.5))
-                
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Balance")
-                        .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
-                    
-                    Text("$\(String(format: "%.2f", balance))")
-                        .font(.system(size: AdaptiveLayout.captionTextSize + 2, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            
-            // Divider
-            if positionSize > 0 {
-                Rectangle()
-                    .fill(Color.white.opacity(0.12))
-                    .frame(width: 1, height: AdaptiveLayout.scaled(24))
-                    .padding(.horizontal, AdaptiveLayout.fineScaled(8))
-                
-                // Position
-                HStack(spacing: AdaptiveLayout.fineScaled(6)) {
-                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
-                        .font(.system(size: AdaptiveLayout.captionTextSize, weight: .semibold))
-                        .foregroundColor(accentColor.opacity(0.7))
-                    
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Position")
-                            .font(.system(size: AdaptiveLayout.tinyTextSize - 1, weight: .medium, design: .rounded))
-                            .foregroundColor(.white.opacity(0.4))
-                        
-                        HStack(spacing: AdaptiveLayout.fineScaled(4)) {
-                            Text("$\(String(format: "%.2f", positionSize))")
-                                .font(.system(size: AdaptiveLayout.captionTextSize + 2, weight: .bold, design: .rounded))
-                                .foregroundColor(accentColor)
-                            
-                            // Realized PNL if any
-                            if realizedPNL != 0 {
-                                let isProfit = realizedPNL >= 0
-                                Text("• \(isProfit ? "+" : "")$\(String(format: "%.2f", realizedPNL))")
-                                    .font(.system(size: AdaptiveLayout.captionTextSize - 1, weight: .semibold, design: .rounded))
-                                    .foregroundColor(isProfit ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.7) : Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.7))
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(.horizontal, AdaptiveLayout.sectionSpacing)
-        .padding(.vertical, AdaptiveLayout.fineScaled(10))
-    }
-    
-    // MARK: - Buy/Sell Markers
-    private func markersView(width: CGFloat, height: CGFloat) -> some View {
-        let pointCount = max(tickHistory.count, minTicksForDisplay)
-        let stepX = width / CGFloat(pointCount - 1)
+    // MARK: - Get Visible Ticks (windowed view)
+    private func getVisibleTicks() -> (ticks: [CGFloat], startIndex: Int) {
+        let totalTicks = tickHistory.count
+        guard totalTicks > 0 else { return ([], 0) }
         
-        // Calculate dynamic scaling to match chart line scaling
-        let ticks = tickHistory
-        let minTick = ticks.min() ?? 0
-        let maxTick = ticks.max() ?? 0
-        let maxScale = height * 0.8 // Increased for more exciting movements
-        let availableHeight = height / 2
+        // Calculate visible window
+        let windowSize = min(visibleTickCount, totalTicks)
+        let endIndex = max(0, totalTicks - Int(scrollOffset))
+        let startIndex = max(0, endIndex - windowSize)
         
-        // Calculate scale factor to ensure both min and max ticks fit within bounds
-        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
-        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
-        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
-        
-        return ZStack {
-            ForEach(markers) { marker in
-                // Only show if marker is within current tick history
-                if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
-                    let x = CGFloat(marker.tickIndex) * stepX
-                    // Scale dynamically to match chart line and fit within container bounds
-                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
-                    
-                    // Marker image
-                    Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 24, height: 24)
-                        .shadow(color: marker.type.color.opacity(0.6), radius: 4)
-                        .position(x: x, y: y - 16) // Position above the chart line
-                }
-            }
-        }
-        .frame(width: width, height: height)
+        let visibleTicks = Array(tickHistory[startIndex..<min(endIndex, totalTicks)])
+        return (visibleTicks, startIndex)
     }
     
     // MARK: - Grid
-    private func gridView(width: CGFloat, height: CGFloat) -> some View {
+    private func fullscreenGrid(width: CGFloat, height: CGFloat) -> some View {
         Canvas { context, size in
-            for i in 0..<5 {
-                let y = height * CGFloat(i) / 4
+            // Horizontal lines
+            for i in 0..<7 {
+                let y = height * CGFloat(i) / 6
                 var path = Path()
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: width, y: y))
-                context.stroke(path, with: .color(.white.opacity(0.04)), lineWidth: 0.5)
+                context.stroke(path, with: .color(.white.opacity(0.03)), lineWidth: 0.5)
             }
             
-            for i in 0..<8 {
-                let x = width * CGFloat(i) / 7
+            // Vertical lines
+            for i in 0..<10 {
+                let x = width * CGFloat(i) / 9
                 var path = Path()
                 path.move(to: CGPoint(x: x, y: 0))
                 path.addLine(to: CGPoint(x: x, y: height))
-                context.stroke(path, with: .color(.white.opacity(0.03)), lineWidth: 0.5)
+                context.stroke(path, with: .color(.white.opacity(0.02)), lineWidth: 0.5)
             }
         }
         .frame(width: width, height: height)
     }
     
     // MARK: - Entry Line
-    private func entryLine(width: CGFloat, height: CGFloat) -> some View {
+    private func fullscreenEntryLine(width: CGFloat, height: CGFloat) -> some View {
         ZStack {
+            // Dashed entry line at center
             Path { path in
-                path.move(to: CGPoint(x: 0, y: height / 2))
-                path.addLine(to: CGPoint(x: width, y: height / 2))
+                path.move(to: CGPoint(x: 0, y: height * 0.5))
+                path.addLine(to: CGPoint(x: width, y: height * 0.5))
             }
-            .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            .frame(width: width, height: height)
+            .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [6, 6]))
             
+            // Entry label
             Text("ENTRY")
-                .font(.system(size: 7, weight: .bold, design: .rounded))
-                .foregroundColor(.white.opacity(0.25))
-                .position(x: 24, y: height / 2 - 8)
-                .frame(width: width, height: height)
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .foregroundColor(.white.opacity(0.2))
+                .position(x: 30, y: height * 0.5 - 10)
         }
+        .frame(width: width, height: height)
     }
     
-    // MARK: - Chart Line (shows entire history)
-    private func tickChartLine(width: CGFloat, height: CGFloat) -> some View {
-        let ticks = tickHistory
-        // Scale to fit all history - use max of actual count or minimum for smooth start
-        let pointCount = max(ticks.count, minTicksForDisplay)
-        let stepX = width / CGFloat(pointCount - 1)
+    // MARK: - Chart Line (Enhanced with downsampling, gradient thickness, opacity fade, volatility glow)
+    private func fullscreenChartLine(width: CGFloat, height: CGFloat) -> some View {
+        // Get visible window of ticks based on scroll/zoom
+        let (visibleTicks, _) = getVisibleTicks()
+        let ticks = visibleTicks
         
-        // Calculate dynamic scaling to ensure chart stays within bounds
-        // Find min/max tick values
+        // Right padding so dot isn't cut off at edge
+        let rightPadding: CGFloat = 25
+        let usableWidth = width - rightPadding
+        
+        // Dynamic spacing based on visible tick count
+        let pointCount = max(ticks.count, minTicksForDisplay)
+        let stepX = usableWidth / CGFloat(pointCount - 1)
+        
+        // Calculate dynamic scaling to fit visible data with padding
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
+        let padding: CGFloat = 0.15
+        let usableHeight = height * (0.5 - padding)
+        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let scaleFactor = usableHeight / maxAbsTick
         
-        // Use 80% of height for scaling (increased for more exciting/exaggerated movements)
-        // Calculate scale factor to ensure both min and max ticks fit within bounds
-        let maxScale = height * 0.8 // Use 80% of height max for more dramatic movements
-        let availableHeight = maxScale / 2 // Half of maxScale above and below center (40% each direction)
+        // Center Y is the entry line (0 point)
+        let centerY = height * 0.5
         
-        // Calculate scale factor based on the maximum deviation from center
-        // Ensure both positive and negative ticks fit within available space
-        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
-        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
-        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        // Calculate volatility for dynamic glow (std dev of visible ticks)
+        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let normalizedVolatility = min(volatility / 0.3, 1.0)
         
         return ZStack {
-            // Fill
+            // Gradient fill under line
             Path { path in
                 guard ticks.count > 1 else { return }
                 
-                path.move(to: CGPoint(x: 0, y: height / 2))
+                path.move(to: CGPoint(x: 0, y: centerY))
                 
                 for (index, tick) in ticks.enumerated() {
                     let x = CGFloat(index) * stepX
-                    // Scale dynamically to fit within container bounds
-                    let y = (height / 2) - (tick * scaleFactor)
+                    let y = centerY - (tick * scaleFactor)
                     path.addLine(to: CGPoint(x: x, y: y))
                 }
                 
-                let lastX = CGFloat(ticks.count - 1) * stepX
-                path.addLine(to: CGPoint(x: lastX, y: height / 2))
-                path.addLine(to: CGPoint(x: 0, y: height / 2))
+                path.addLine(to: CGPoint(x: CGFloat(ticks.count - 1) * stepX, y: centerY))
+                path.addLine(to: CGPoint(x: 0, y: centerY))
                 path.closeSubpath()
             }
             .fill(
                 LinearGradient(
                     colors: [
-                        accentColor.opacity(0.3),
                         accentColor.opacity(0.05),
-                        accentColor.opacity(0)
+                        accentColor.opacity(0.15),
+                        accentColor.opacity(0.35 + normalizedVolatility * 0.15)
                     ],
-                    startPoint: isProfitable ? .top : .bottom,
-                    endPoint: isProfitable ? .bottom : .top
+                    startPoint: .leading,
+                    endPoint: .trailing
                 )
             )
             .frame(width: width, height: height)
             
-            // Line
+            // Main line with gradient thickness
+            Canvas { context, size in
+                guard ticks.count > 1 else { return }
+                
+                for i in 1..<ticks.count {
+                    let progress = CGFloat(i) / CGFloat(ticks.count - 1)
+                    
+                    // Gradient thickness: 1.5pt → 5pt
+                    let lineWidth = 1.5 + progress * 3.5
+                    
+                    // Gradient opacity: 25% → 100%
+                    let opacity = 0.25 + progress * 0.75
+                    
+                    let x1 = CGFloat(i - 1) * stepX
+                    let y1 = centerY - (ticks[i - 1] * scaleFactor)
+                    let x2 = CGFloat(i) * stepX
+                    let y2 = centerY - (ticks[i] * scaleFactor)
+                    
+                    var segment = Path()
+                    segment.move(to: CGPoint(x: x1, y: y1))
+                    segment.addLine(to: CGPoint(x: x2, y: y2))
+                    
+                    context.stroke(
+                        segment,
+                        with: .color(accentColor.opacity(opacity)),
+                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                    )
+                }
+            }
+            .frame(width: width, height: height)
+            
+            // Dynamic volatility glow (stronger when volatile)
+            if normalizedVolatility > 0.2 {
             Path { path in
                 guard ticks.count > 1 else { return }
                 
-                for (index, tick) in ticks.enumerated() {
-                    let x = CGFloat(index) * stepX
-                    // Scale dynamically to fit within container bounds
-                    let y = (height / 2) - (tick * scaleFactor)
+                    let glowStart = max(0, ticks.count - 40)
+                    for i in glowStart..<ticks.count {
+                        let x = CGFloat(i) * stepX
+                        let y = centerY - (ticks[i] * scaleFactor)
                     
-                    if index == 0 {
+                        if i == glowStart {
                         path.move(to: CGPoint(x: x, y: y))
                     } else {
                         path.addLine(to: CGPoint(x: x, y: y))
@@ -739,100 +469,223 @@ struct SimpleChartView: View {
                 }
             }
             .stroke(
-                LinearGradient(
-                    colors: [accentColor.opacity(0.4), accentColor],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                ),
-                style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    accentColor,
+                    style: StrokeStyle(lineWidth: 6 + normalizedVolatility * 4, lineCap: .round)
             )
-            .shadow(color: accentColor.opacity(0.6), radius: 5)
+                .blur(radius: 8 + normalizedVolatility * 8)
+                .opacity(normalizedVolatility * 0.6)
             .frame(width: width, height: height)
+        }
         }
     }
     
-    // MARK: - Focused Price Indicator (Dot Indicator)
-    private func focusedDot(width: CGFloat, height: CGFloat) -> some View {
-        let currentTick = tickHistory.last ?? 0
+    
+    // MARK: - Calculate Volatility (standard deviation)
+    private func calculateVolatility(_ ticks: [CGFloat]) -> CGFloat {
+        guard ticks.count > 1 else { return 0 }
         
-        // Calculate dynamic scaling to match chart line scaling
-        let ticks = tickHistory
+        let mean = ticks.reduce(0, +) / CGFloat(ticks.count)
+        let squaredDiffs = ticks.map { pow($0 - mean, 2) }
+        let variance = squaredDiffs.reduce(0, +) / CGFloat(ticks.count)
+        return sqrt(variance)
+    }
+    
+    // MARK: - Markers (uses downsampled data for positioning)
+    private func fullscreenMarkers(width: CGFloat, height: CGFloat) -> some View {
+        // Use visible window
+        let (visibleTicks, startIndex) = getVisibleTicks()
+        let ticks = visibleTicks
+        let endIndex = startIndex + ticks.count
+        
+        let rightPadding: CGFloat = 25
+        let usableWidth = width - rightPadding
+        let pointCount = max(ticks.count, minTicksForDisplay)
+        let stepX = usableWidth / CGFloat(pointCount - 1)
+        
+        // Same scaling as chart line
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let maxScale = height * 0.8 // Increased for more exciting movements
-        let availableHeight = height / 2
+        let padding: CGFloat = 0.15
+        let usableHeight = height * (0.5 - padding)
+        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let scaleFactor = usableHeight / maxAbsTick
+        let centerY = height * 0.5
         
-        // Calculate scale factor to ensure both min and max ticks fit within bounds
-        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
-        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
-        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
-        
-        // Scale dynamically to match chart line and fit within container bounds
-        let y = (height / 2) - (currentTick * scaleFactor)
-        // Position dot at the end of the chart line
-        let pointCount = max(tickHistory.count, minTicksForDisplay)
-        let stepX = width / CGFloat(pointCount - 1)
-        let x = CGFloat(tickHistory.count - 1) * stepX
+        // Calculate volatility for marker glow
+        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let normalizedVolatility = min(volatility / 0.3, 1.0)
         
         return ZStack {
-            // Outer glow pulse (largest, most diffused)
-            Circle()
-                .fill(accentColor)
-                .frame(width: 20, height: 20)
-                .blur(radius: 10)
-                .opacity(Double(glowIntensity * 0.5))
-                .scaleEffect(1.3 + glowIntensity * 0.2)
-            
-            // Mid glow layer
-            Circle()
-                .fill(accentColor)
-                .frame(width: 14, height: 14)
-                .blur(radius: 6)
-                .opacity(Double(glowIntensity * 0.7))
-            
-            // Main dot with shadow
-            Circle()
-                .fill(accentColor)
-                .frame(width: 10, height: 10)
-                .shadow(color: accentColor.opacity(0.9), radius: 8, x: 0, y: 0)
-                .overlay(
-                    // Border for definition
-                    Circle()
-                        .stroke(Color.white.opacity(0.2), lineWidth: 1)
-                )
-            
-            // Inner highlight (white center)
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.4),
-                            Color.white.opacity(0.1)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: 4, height: 4)
+            ForEach(markers) { marker in
+                // Only show markers within the visible window
+                if marker.tickIndex >= startIndex && marker.tickIndex < endIndex {
+                    let localIndex = marker.tickIndex - startIndex
+                    let x = CGFloat(localIndex) * stepX
+                    let y = centerY - (marker.pnlValue * scaleFactor)
+                    
+                    // Fade based on position in visible window
+                    let markerProgress = CGFloat(localIndex) / CGFloat(max(ticks.count - 1, 1))
+                    let markerOpacity = 0.4 + markerProgress * 0.6
+                    
+                    Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 24 + markerProgress * 6, height: 24 + markerProgress * 6)
+                        .shadow(color: marker.type.color.opacity(0.5 + normalizedVolatility * 0.3), radius: 4 + normalizedVolatility * 4)
+                        .opacity(markerOpacity)
+                        .position(x: x, y: y - 18)
+                }
+            }
         }
-        .position(x: x, y: y)
         .frame(width: width, height: height)
-        .animation(.easeOut(duration: 0.05), value: currentTick)
+    }
+    
+    
+    // MARK: - Focused Dot (at current price) with Particle Trail & Volatility Glow
+    private func fullscreenFocusedDot(width: CGFloat, height: CGFloat) -> some View {
+        // Use visible ticks for consistent scaling
+        let (visibleTicks, _) = getVisibleTicks()
+        let ticks = visibleTicks
+        let currentTick = ticks.last ?? 0  // Last visible tick
+        
+        // Same spacing as chart line (with right padding)
+        let rightPadding: CGFloat = 25
+        let usableWidth = width - rightPadding
+        let pointCount = max(ticks.count, minTicksForDisplay)
+        let stepX = usableWidth / CGFloat(pointCount - 1)
+        
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let padding: CGFloat = 0.15
+        let usableHeight = height * (0.5 - padding)
+        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let scaleFactor = usableHeight / maxAbsTick
+        
+        let centerY = height * 0.5
+        
+        // Calculate volatility for dynamic glow
+        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let normalizedVolatility = min(volatility / 0.3, 1.0)
+        
+        // Dot at end of visible line (current position)
+        let x = CGFloat(ticks.count - 1) * stepX
+        let y = centerY - (currentTick * scaleFactor)
+        
+        // Dynamic glow size based on volatility
+        let baseGlowSize: CGFloat = 16 + normalizedVolatility * 12
+        let glowOpacity = 0.4 + normalizedVolatility * 0.4
+        
+        return ZStack {
+            // Particle trail (more particles when volatile)
+            ForEach(cometTrailParticles) { particle in
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [accentColor, accentColor.opacity(0)],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: particle.size
+                        )
+                    )
+                    .frame(width: particle.size * 2, height: particle.size * 2)
+                    .position(x: particle.x, y: particle.y)
+                    .opacity(particle.opacity)
+                    .blur(radius: particle.size * 0.2)
+            }
+            
+            // Volatility-based outer glow (bigger when volatile)
+            Circle()
+                .fill(accentColor)
+                .frame(width: baseGlowSize * 1.5, height: baseGlowSize * 1.5)
+                .blur(radius: 10 + normalizedVolatility * 6)
+                .opacity(glowOpacity * 0.5)
+                .position(x: x, y: y)
+            
+            // Mid glow
+            Circle()
+                .fill(accentColor)
+                .frame(width: baseGlowSize, height: baseGlowSize)
+                .blur(radius: 6 + normalizedVolatility * 4)
+                .opacity(glowOpacity * 0.7)
+                .position(x: x, y: y)
+            
+            // Main dot (slightly larger when volatile)
+            Circle()
+                .fill(accentColor)
+                .frame(width: 10 + normalizedVolatility * 4, height: 10 + normalizedVolatility * 4)
+                .shadow(color: accentColor, radius: 6 + normalizedVolatility * 6)
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(0.3), lineWidth: 1.5)
+                )
+                .position(x: x, y: y)
+            
+            // Inner highlight
+            Circle()
+                .fill(Color.white.opacity(0.5))
+                .frame(width: 3 + normalizedVolatility * 2, height: 3 + normalizedVolatility * 2)
+        .position(x: x, y: y)
+        }
+        .frame(width: width, height: height)
+        .animation(.easeOut(duration: 0.08), value: currentTick)
+        .onChange(of: y) { oldY, newY in
+            // Spawn more particles when volatile
+            let particleChance = 0.3 + normalizedVolatility * 0.5
+            if Double.random(in: 0...1) < particleChance {
+                spawnCometTrailParticle(x: x - 15, oldY: oldY, newY: newY)
+            }
+        }
+    }
+    
+    // MARK: - Spawn Comet Trail Particle
+    private func spawnCometTrailParticle(x: CGFloat, oldY: CGFloat, newY: CGFloat) {
+        // Only spawn if Y changed significantly
+        let distance = abs(newY - oldY)
+        guard distance > 0.5 else { return }
+        
+        cometParticleId += 1
+        let id = cometParticleId
+        
+        let particle = CometTrailParticle(
+            id: id,
+            x: x + CGFloat.random(in: -3...3),
+            y: oldY + CGFloat.random(in: -2...2),
+            size: CGFloat.random(in: 5...9),
+            opacity: 0.6
+        )
+        
+        cometTrailParticles.append(particle)
+        
+        // Animate fade out
+        withAnimation(.easeOut(duration: 0.4)) {
+            if let index = cometTrailParticles.firstIndex(where: { $0.id == id }) {
+                cometTrailParticles[index].opacity = 0
+                cometTrailParticles[index].size *= 1.4
+                cometTrailParticles[index].x -= 20  // Trail behind
+            }
+        }
+        
+        // Remove after animation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            cometTrailParticles.removeAll { $0.id == id }
+        }
+        
+        // Limit particle count
+        if cometTrailParticles.count > 15 {
+            cometTrailParticles.removeFirst()
+        }
     }
     
     // MARK: - Animations
     private func startAnimations() {
-        // Start with more history points for smoother initial chart
-        tickHistory = Array(repeating: 0, count: 20)
+        // Start with minimal history
+        tickHistory = []
         lastPNL = 0
         microNoise = 0
         noiseVelocity = 0
-        previousTick = 0
-        
-        // Initialize PNL noise state
         displayedPNL = pnl
         lastRealPNL = pnl
-        pnlNoisePhase = Double.random(in: 0...(.pi * 2)) // Random start phase
+        pnlNoisePhase = Double.random(in: 0...(.pi * 2))
         pnlNoiseVelocity = 0
         
         withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
@@ -842,72 +695,57 @@ struct SimpleChartView: View {
     
     // MARK: - Update Tick
     private func updateTick() {
-        elapsedTime = Date().timeIntervalSince(tradeStartTime)
-        
         // Detect if we got a new real price point (PNL changed significantly)
         let pnlChanged = abs(pnl - lastRealPNL) > 0.001
         if pnlChanged {
             lastRealPNL = pnl
         }
         
-        // Fluid PNL micro-fluctuation between price updates (±0.05% of bet)
-        // Use smooth sine-wave based oscillation with random drift
-        let fluctuationAmount = betAmount * 0.0005 // 0.05% of bet
+        // Fluid PNL micro-fluctuation between price updates (±0.12% of bet)
+        // Use smooth sine-wave based oscillation with random drift for dramatic movements
+        let fluctuationAmount = betAmount * 0.0012 // 0.12% of bet - more visible fluctuation
         
         // Add random acceleration to phase velocity for organic movement
-        let phaseAccel = Double.random(in: -0.3...0.3)
-        pnlNoiseVelocity = pnlNoiseVelocity * 0.92 + phaseAccel
-        pnlNoiseVelocity = max(-0.5, min(0.5, pnlNoiseVelocity))
-        pnlNoisePhase += 0.15 + pnlNoiseVelocity * 0.1
+        let phaseAccel = Double.random(in: -0.35...0.35)
+        pnlNoiseVelocity = pnlNoiseVelocity * 0.90 + phaseAccel
+        pnlNoiseVelocity = max(-0.55, min(0.55, pnlNoiseVelocity))
+        pnlNoisePhase += 0.12 + pnlNoiseVelocity * 0.08
         
-        // Combine sine waves for more organic fluctuation
+        // Combine sine waves for more organic fluctuation (enhanced amplitudes)
         let primaryWave = sin(pnlNoisePhase)
-        let secondaryWave = sin(pnlNoisePhase * 1.7 + 0.5) * 0.4
-        let tertiaryWave = sin(pnlNoisePhase * 2.3 + 1.2) * 0.2
-        let combinedNoise = (primaryWave + secondaryWave + tertiaryWave) / 1.6
+        let secondaryWave = sin(pnlNoisePhase * 1.7 + 0.5) * 0.5
+        let tertiaryWave = sin(pnlNoisePhase * 2.3 + 1.2) * 0.25
+        let combinedNoise = (primaryWave + secondaryWave + tertiaryWave) / 1.75
         
         // Apply fluctuation to displayed PNL
         let pnlNoise = combinedNoise * fluctuationAmount
         displayedPNL = pnl + pnlNoise
         
         // Normalize for chart (use displayedPNL with noise)
-        // Reduced divisor (0.2 instead of 0.25) to make smaller movements more visible and exciting
-        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.2))))
-        lastPNL += (normalizedPNL - lastPNL) * 0.12 // Slightly faster tracking
+        // Reduced divisor (0.12 instead of 0.2) to make movements more visible in larger vertical space
+        let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.12))))
+        lastPNL += (normalizedPNL - lastPNL) * 0.14 // Slightly faster tracking for responsiveness
         
-        // Additional chart micro-noise for visual texture
-        let randomAccel = CGFloat.random(in: -0.12...0.12)
-        noiseVelocity = noiseVelocity * 0.88 + randomAccel
-        noiseVelocity = max(-0.15, min(0.15, noiseVelocity))
+        // Additional chart micro-noise for visual texture (enhanced for larger vertical space)
+        let randomAccel = CGFloat.random(in: -0.15...0.15)
+        noiseVelocity = noiseVelocity * 0.86 + randomAccel
+        noiseVelocity = max(-0.18, min(0.18, noiseVelocity))
         microNoise += noiseVelocity
-        microNoise = microNoise * 0.92
+        microNoise = microNoise * 0.90
         
-        let newTick = lastPNL + microNoise * 0.12
+        let newTick = lastPNL + microNoise * 0.18
         tickHistory.append(newTick)
         
-        // Notify parent of current tick count and history
+        // Static camera shows ALL history (no tail limiting)
+        // Scaling is calculated per-frame in chart line to fit all data
         onTickUpdate?(tickHistory.count)
         onHistoryUpdate?(tickHistory)
     }
 }
 
-// MARK: - Confetti Particle Model
-struct ConfettiParticle: Identifiable {
-    let id: Int
-    var x: CGFloat
-    var y: CGFloat
-    var size: CGFloat
-    var color: Color
-    var opacity: Double
-    var velocityX: CGFloat
-    var velocityY: CGFloat
-}
-
 #Preview {
     ZStack {
         Color.black.ignoresSafeArea()
-        SimpleChartView(pnl: -15.5, betAmount: 100, tradeStartTime: Date().addingTimeInterval(-45))
-            .frame(height: 260)
-            .padding()
+        FullscreenChartBackground(pnl: -15.5, betAmount: 100, tradeStartTime: Date().addingTimeInterval(-45))
     }
 }

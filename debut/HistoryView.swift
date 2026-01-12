@@ -312,6 +312,8 @@ struct TradeRecapCard: View {
     let onReplay: () -> Void
     let onShare: () -> Void
     
+    @State private var showCopiedToast = false
+    
     private var isProfitable: Bool {
         trade.totalPnl >= 0
     }
@@ -442,6 +444,83 @@ struct TradeRecapCard: View {
         }
         .padding(16)
         .background(glassBackground)
+        .overlay(
+            // Copied toast
+            Group {
+                if showCopiedToast {
+                    Text("Copied!")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(Color.black.opacity(0.8)))
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+        )
+        // Long-press context menu with haptic feedback
+        .contextMenu {
+            // Replay action
+            if hasReplayData {
+                Button {
+                    HapticManager.shared.buttonPress()
+                    onReplay()
+                } label: {
+                    Label("Replay Trade", systemImage: "play.fill")
+                }
+            }
+            
+            // Share action
+            Button {
+                HapticManager.shared.buttonPress()
+                onShare()
+            } label: {
+                Label("Share PnL Card", systemImage: "square.and.arrow.up")
+            }
+            
+            // Copy details action
+            Button {
+                let details = """
+                \(trade.asset) \(trade.direction.uppercased()) \(trade.leverage)x
+                PnL: \(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(trade.totalPnl))) (\(String(format: "%.1f", abs(pnlPercent)))%)
+                Entry: $\(String(format: "%.2f", trade.entryPrice))
+                Exit: $\(String(format: "%.2f", trade.closePrice))
+                Duration: \(formatDuration(trade.tradeDuration))
+                """
+                UIPasteboard.general.string = details
+                HapticManager.shared.selectionChanged()
+                
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    showCopiedToast = true
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    withAnimation {
+                        showCopiedToast = false
+                    }
+                }
+            } label: {
+                Label("Copy Details", systemImage: "doc.on.doc")
+            }
+            
+            Divider()
+            
+            // Trade ID (for support reference)
+            Button {
+                UIPasteboard.general.string = trade.id
+                HapticManager.shared.selectionChanged()
+                
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    showCopiedToast = true
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    withAnimation {
+                        showCopiedToast = false
+                    }
+                }
+            } label: {
+                Label("Copy Trade ID", systemImage: "number")
+            }
+        }
     }
     
     private var glassBackground: some View {

@@ -520,18 +520,18 @@ struct TradeReplayView: View {
         }
     }
     
-    // MARK: - Generate Replay Clip (Uses GameViewClipGenerator for actual game view)
+    // MARK: - Generate Replay Clip (Uses SlotMachineClipGenerator for Vegas-style reveal)
     private func generateReplayClip() {
         isGeneratingClip = true
         stopPlayback()
         
         Task { @MainActor in
-            // Use new GameViewClipGenerator for actual game view recreation
-            guard let videoURL = await GameViewClipGenerator.generateClip(
+            // Use SlotMachineClipGenerator for Vegas-style slot machine reveal
+            guard let videoURL = await SlotMachineClipGenerator.generateClip(
                 trade: trade,
                 profileImage: profileImage
             ) else {
-                print("❌ Failed to generate game view clip")
+                print("❌ Failed to generate slot machine clip")
                 isGeneratingClip = false
                 return
             }

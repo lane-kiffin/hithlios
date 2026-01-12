@@ -170,9 +170,9 @@ struct AdaptiveLayout {
     
     // MARK: - Chart Sizes
     
-    /// Chart card height
+    /// Chart card height - made larger for better visibility during live trades
     static var chartHeight: CGFloat {
-        DeviceIdiom.isIPad ? 360 : 280
+        DeviceIdiom.isIPad ? 420 : 340
     }
     
     /// PNL display font size (main number)
@@ -307,6 +307,9 @@ extension View {
     }
     .padding()
 }
+
+
+
 
 
 

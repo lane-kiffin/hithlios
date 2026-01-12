@@ -37,6 +37,17 @@ struct SettingsView: View {
                         // Trading Section
                         settingsSection(title: "TRADING") {
                             SettingsToggleRow(
+                                icon: "hand.draw.fill",
+                                iconColor: Color(red: 0.2, green: 0.95, blue: 0.5),
+                                title: "Pull to Spin",
+                                subtitle: "Swipe down to open a trade instead of tapping",
+                                isOn: $settings.pullToSpinEnabled
+                            )
+                            
+                            Divider()
+                                .background(Color.white.opacity(0.1))
+                            
+                            SettingsToggleRow(
                                 icon: "iphone.badge.play",
                                 iconColor: Color(red: 0.4, green: 0.85, blue: 1.0),
                                 title: "Live Activities",

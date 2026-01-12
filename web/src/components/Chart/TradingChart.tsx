@@ -17,6 +17,7 @@ interface TradingChartProps {
   realizedPNL?: number;
   markers?: ChartMarker[];
   onTickUpdate?: (count: number) => void;
+  fullscreen?: boolean;
 }
 
 export function TradingChart({
@@ -28,6 +29,7 @@ export function TradingChart({
   realizedPNL = 0,
   markers = [],
   onTickUpdate,
+  fullscreen = false,
 }: TradingChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -36,6 +38,7 @@ export function TradingChart({
   const pnlRef = useRef(pnl);
   const rafRef = useRef<number | null>(null);
   const tickRafRef = useRef<number | null>(null);
+  const fullscreenRef = useRef(fullscreen);
 
   // iOS-style micro motion refs (see `debut/TradingChart.swift` `updateTick()`)
   const pnlNoisePhaseRef = useRef(Math.random() * Math.PI * 2);
@@ -80,6 +83,10 @@ export function TradingChart({
   useEffect(() => {
     pnlRef.current = pnl;
   }, [pnl]);
+
+  useEffect(() => {
+    fullscreenRef.current = fullscreen;
+  }, [fullscreen]);
 
   // Setup canvas size on mount
   useEffect(() => {
@@ -129,7 +136,11 @@ export function TradingChart({
     const { width, height } = canvasSizeRef.current;
     if (width === 0 || height === 0) return;
     
-    const padding = { left: 10, right: 10, top: 18, bottom: 18 };
+    // In fullscreen mode, chart draws in the lower portion to avoid the center PNL
+    const isFullscreen = fullscreenRef.current;
+    const padding = isFullscreen 
+      ? { left: 50, right: 50, top: height * 0.52, bottom: height * 0.18 }
+      : { left: 10, right: 10, top: 18, bottom: 18 };
     const chartWidth = width - padding.left - padding.right;
     const chartHeight = height - padding.top - padding.bottom;
     const centerY = padding.top + chartHeight / 2;
@@ -266,29 +277,88 @@ export function TradingChart({
       ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
     }
 
-    // Line design (softer + smoother)
-    ctx.shadowBlur = 18;
+    // Line design - bold and glowing in fullscreen mode with ENERGY TRAIL
+    const lineWidth = isFullscreen ? 4 : 3;
+    
+    // Draw multiple glow layers for a stronger effect in fullscreen
+    if (isFullscreen) {
+      // Outer energy glow (widest, most transparent)
+      ctx.shadowBlur = 60;
+      ctx.shadowColor = accentColor;
+      ctx.strokeStyle = `${accentColor}20`;
+      ctx.lineWidth = 20;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      
+      // Middle energy layer
+      ctx.shadowBlur = 40;
+      ctx.strokeStyle = `${accentColor}40`;
+      ctx.lineWidth = 12;
+      ctx.stroke();
+      
+      // Inner energy layer
+      ctx.shadowBlur = 25;
+      ctx.strokeStyle = `${accentColor}70`;
+      ctx.lineWidth = 7;
+      ctx.stroke();
+    }
+    
+    // Main line (crisp)
+    ctx.shadowBlur = isFullscreen ? 20 : 18;
     ctx.shadowColor = accentColor;
     ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.shadowBlur = 0;
     
-    // 5. Active Pulse (a bit tighter + faster like iOS)
-    const pulseRadius = 6.5 + Math.sin(Date.now() / 220) * 3.2;
+    // 5. Active Pulse with energy rings (larger in fullscreen mode)
+    const time = Date.now();
+    const basePulseRadius = isFullscreen ? 16 : 6.5;
+    const pulseAmplitude = isFullscreen ? 8 : 3.2;
+    const pulseRadius = basePulseRadius + Math.sin(time / 220) * pulseAmplitude;
+    
+    // Multiple expanding rings for energy effect
+    if (isFullscreen) {
+      for (let i = 3; i >= 0; i--) {
+        const ringRadius = pulseRadius + i * 8 + Math.sin(time / 300 + i) * 3;
+        const ringOpacity = (4 - i) / 20;
+        ctx.beginPath();
+        ctx.arc(lastX, lastY, ringRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = `${accentColor}${Math.round(ringOpacity * 255).toString(16).padStart(2, '0')}`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+    
+    // Outer pulse glow
     ctx.beginPath();
     ctx.arc(lastX, lastY, pulseRadius, 0, Math.PI * 2);
-    ctx.fillStyle = `${accentColor}22`;
+    ctx.fillStyle = `${accentColor}20`;
     ctx.fill();
     
+    // Inner pulse glow
     ctx.beginPath();
-    ctx.arc(lastX, lastY, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = accentColor;
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 2;
+    ctx.arc(lastX, lastY, pulseRadius * 0.6, 0, Math.PI * 2);
+    ctx.fillStyle = `${accentColor}35`;
     ctx.fill();
+    
+    // Core dot with white ring
+    const dotRadius = isFullscreen ? 9 : 4.5;
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, dotRadius, 0, Math.PI * 2);
+    ctx.fillStyle = accentColor;
+    ctx.shadowBlur = 15;
+    ctx.shadowColor = accentColor;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    
+    ctx.beginPath();
+    ctx.arc(lastX, lastY, dotRadius, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = isFullscreen ? 3 : 2;
     ctx.stroke();
 
     // NOTE: markers can be rendered here later using time->x mapping if desired
@@ -417,6 +487,43 @@ export function TradingChart({
     }
   }, [pendingOverlayText, clearOverlay]);
 
+  // FULLSCREEN MODE - Just the chart canvas filling the screen
+  if (fullscreen) {
+    return (
+      <FullscreenContainer ref={containerRef}>
+        <FullscreenCanvas ref={canvasRef} />
+        
+        {/* Ambient glow effect at edges */}
+        <FullscreenGlow $color={accentColor} $intensity={glowIntensity} />
+        
+        {/* Trade Toast */}
+        <AnimatePresence>
+          {pendingOverlayText && (
+            <ToastWrapper>
+              <TradeToast
+                initial={{ scale: 0.6, opacity: 0, y: 6 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 1.18, opacity: 0, y: -6 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+                $type={pendingOverlayType}
+              >
+                <ToastHitMarker 
+                  src={pendingOverlayType === 'buy' ? '/assets/green-hit-button.png' : '/assets/red-hit-button.png'} 
+                  alt={pendingOverlayType === 'buy' ? 'Buy' : 'Sell'}
+                />
+                <ToastContent>
+                  <ToastLabel>{pendingOverlayType === 'buy' ? 'BUYING' : 'SOLD'}</ToastLabel>
+                  <ToastAmount $type={pendingOverlayType}>{pendingOverlayText}</ToastAmount>
+                </ToastContent>
+              </TradeToast>
+            </ToastWrapper>
+          )}
+        </AnimatePresence>
+      </FullscreenContainer>
+    );
+  }
+
+  // REGULAR MODE - Card with PNL display
   return (
     <Container>
       {/* Ambient glow */}
@@ -520,6 +627,35 @@ export function TradingChart({
 
 // ============ Styled Components ============
 
+// FULLSCREEN MODE STYLES
+const FullscreenContainer = styled.div`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+`;
+
+const FullscreenCanvas = styled.canvas`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+`;
+
+const FullscreenGlow = styled.div<{ $color: string; $intensity: number }>`
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 80% 50% at 50% 60%,
+    ${props => props.$color}${props => Math.round(props.$intensity * 25).toString(16).padStart(2, '0')} 0%,
+    transparent 70%
+  );
+  z-index: 1;
+`;
+
+// REGULAR MODE STYLES
 const Container = styled.div`
   position: relative;
   width: 100%;

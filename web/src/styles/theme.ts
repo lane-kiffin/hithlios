@@ -138,9 +138,9 @@ export const theme = {
     headerHeight: '64px',
     
     // Slot machine
-    slotReelWidth: '180px',
-    slotReelHeight: '130px',
-    slotGap: '20px',
+    slotReelWidth: '160px',
+    slotReelHeight: '110px',
+    slotGap: '16px',
     
     // Cards
     cardPadding: '24px',

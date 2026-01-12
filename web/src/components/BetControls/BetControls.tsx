@@ -1,5 +1,5 @@
-// Desktop BetControls - Horizontal layout optimized for wide screens
-// Matches iOS BetControls visual style
+// Desktop BetControls - Matches iOS BetControls visual style
+// Optimized for wide desktop screens with horizontal layout
 
 import { useState, useCallback, useEffect } from 'react';
 import styled, { keyframes } from 'styled-components';
@@ -80,55 +80,55 @@ export function BetControls() {
 
   return (
     <Container>
-      {/* Bet Amount Section */}
-      <BetSection>
-        <BetHeader>
-          <BetLabel>BET AMOUNT</BetLabel>
-          <BetValue>
-            <span>$</span>
-            <BetNumber>{Math.round(sliderValue)}</BetNumber>
-          </BetValue>
-        </BetHeader>
+      {/* Header with Balance and Bet Amount */}
+      <BetHeader>
+        <BalanceSection>
+          <Label>BALANCE</Label>
+          <BalanceValue>
+            <BalanceDot />
+            <span>${Math.round(balance)}</span>
+          </BalanceValue>
+        </BalanceSection>
         
-        {/* Slider */}
-        <SliderContainer>
-          <SliderTrack>
-            <SliderFill style={{ width: `${sliderProgress * 100}%` }} />
-            <SliderThumb style={{ left: `${sliderProgress * 100}%` }} />
-            <SliderInput
-              type="range"
-              min={MIN_BET}
-              max={maxBet}
-              step={1}
-              value={sliderValue}
-              onChange={handleSliderChange}
-            />
-          </SliderTrack>
-          
-          <SliderMarkers>
-            <MarkerLabel>$1</MarkerLabel>
-            <MarkerLabel>${Math.round(maxBet)}</MarkerLabel>
-          </SliderMarkers>
-        </SliderContainer>
-        
-        {/* Preset buttons */}
-        <PresetRow>
-          {BET_PRESETS.map((amount) => (
-            <PresetButton
-              key={amount}
-              $isSelected={Math.abs(betAmount - amount) < 0.01}
-              $isDisabled={balance < amount}
-              onClick={() => handlePresetClick(amount)}
-              disabled={balance < amount}
-              whileTap={{ scale: 0.95 }}
-            >
-              ${amount}
-            </PresetButton>
-          ))}
-        </PresetRow>
-      </BetSection>
+        <BetAmountSection>
+          <Label>BET AMOUNT</Label>
+          <BetValue>${Math.round(sliderValue)}</BetValue>
+        </BetAmountSection>
+      </BetHeader>
       
-      {/* Spin Button Section */}
+      {/* Slider */}
+      <SliderContainer>
+        <SliderTrack>
+          <SliderFill style={{ width: `${sliderProgress * 100}%` }} />
+          <SliderThumb style={{ left: `${sliderProgress * 100}%` }} />
+          <SliderInput
+            type="range"
+            min={MIN_BET}
+            max={maxBet}
+            step={1}
+            value={sliderValue}
+            onChange={handleSliderChange}
+          />
+        </SliderTrack>
+      </SliderContainer>
+      
+      {/* Preset buttons */}
+      <PresetRow>
+        {BET_PRESETS.map((amount) => (
+          <PresetButton
+            key={amount}
+            $isSelected={Math.abs(betAmount - amount) < 0.01}
+            $isDisabled={balance < amount}
+            onClick={() => handlePresetClick(amount)}
+            disabled={balance < amount}
+            whileTap={{ scale: 0.95 }}
+          >
+            ${amount}
+          </PresetButton>
+        ))}
+      </PresetRow>
+      
+      {/* Spin Button - Centered */}
       <SpinSection>
         <SpinButton
           onClick={handleSpin}
@@ -170,64 +170,79 @@ export function BetControls() {
 
 const Container = styled.div`
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: ${theme.spacing['3xl']};
   width: 100%;
-  max-width: 700px;
+  max-width: 600px;
   margin: 0 auto;
-`;
-
-const BetSection = styled.div`
-  flex: 1;
-  max-width: 400px;
 `;
 
 const BetHeader = styled.div`
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
+  width: 100%;
   margin-bottom: ${theme.spacing.lg};
 `;
 
-const BetLabel = styled.span`
-  font-size: ${theme.fontSizes.xs};
-  font-weight: ${theme.fontWeights.bold};
-  letter-spacing: 1.5px;
+const Label = styled.span`
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 2px;
   color: ${theme.colors.textMuted};
+  text-transform: uppercase;
+`;
+
+const BalanceSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: ${theme.spacing.xs};
+`;
+
+const BalanceValue = styled.div`
+  display: flex;
+  align-items: center;
+  gap: ${theme.spacing.sm};
+  font-family: ${theme.fonts.display};
+  font-size: 28px;
+  font-weight: 900;
+  color: white;
+  letter-spacing: -0.02em;
+`;
+
+const BalanceDot = styled.div`
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: ${theme.colors.accentGreen};
+  box-shadow: 0 0 12px ${theme.colors.accentGreen};
+`;
+
+const BetAmountSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: ${theme.spacing.xs};
 `;
 
 const BetValue = styled.div`
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  color: ${theme.colors.textMuted};
-  
-  span {
-    font-family: ${theme.fonts.display};
-    font-size: ${theme.fontSizes['2xl']};
-    font-weight: ${theme.fontWeights.bold};
-  }
-`;
-
-const BetNumber = styled.span`
   font-family: ${theme.fonts.display};
-  font-size: 56px;
-  font-weight: ${theme.fontWeights.black};
+  font-size: 32px;
+  font-weight: 900;
   color: white;
-  line-height: 1;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
 `;
 
 const SliderContainer = styled.div`
+  width: 100%;
   margin-bottom: ${theme.spacing.lg};
 `;
 
 const SliderTrack = styled.div`
   position: relative;
-  height: 8px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 4px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
 `;
 
 const SliderFill = styled.div`
@@ -235,11 +250,8 @@ const SliderFill = styled.div`
   left: 0;
   top: 0;
   height: 100%;
-  background: linear-gradient(90deg, 
-    rgba(255, 255, 255, 0.4) 0%, 
-    rgba(255, 255, 255, 0.6) 100%
-  );
-  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 3px;
 `;
 
 const SliderThumb = styled.div`
@@ -253,36 +265,23 @@ const SliderThumb = styled.div`
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
   pointer-events: none;
   transition: transform 0.1s ease;
-  
-  &:hover {
-    transform: translate(-50%, -50%) scale(1.1);
-  }
 `;
 
 const SliderInput = styled.input`
   position: absolute;
-  inset: -10px 0;
+  inset: -12px 0;
   width: 100%;
-  height: 28px;
+  height: 30px;
   opacity: 0;
   cursor: pointer;
   margin: 0;
 `;
 
-const SliderMarkers = styled.div`
-  display: flex;
-  justify-content: space-between;
-  margin-top: ${theme.spacing.xs};
-`;
-
-const MarkerLabel = styled.span`
-  font-size: ${theme.fontSizes.xs};
-  color: ${theme.colors.textMuted};
-`;
-
 const PresetRow = styled.div`
   display: flex;
   gap: ${theme.spacing.sm};
+  width: 100%;
+  margin-bottom: ${theme.spacing.xl};
 `;
 
 const PresetButton = styled(motion.button)<{ $isSelected: boolean; $isDisabled: boolean }>`
@@ -290,20 +289,20 @@ const PresetButton = styled(motion.button)<{ $isSelected: boolean; $isDisabled: 
   padding: ${theme.spacing.md} ${theme.spacing.lg};
   font-family: ${theme.fonts.display};
   font-size: ${theme.fontSizes.lg};
-  font-weight: ${props => props.$isSelected ? theme.fontWeights.bold : theme.fontWeights.semibold};
+  font-weight: ${props => props.$isSelected ? 900 : 600};
   letter-spacing: -0.01em;
   color: ${props => props.$isDisabled 
     ? theme.colors.textDisabled 
     : props.$isSelected 
       ? 'white' 
-      : theme.colors.textSecondary
+      : 'rgba(255, 255, 255, 0.6)'
   };
   background: ${props => props.$isSelected 
-    ? 'rgba(255, 255, 255, 0.12)' 
-    : 'rgba(255, 255, 255, 0.04)'
+    ? 'rgba(255, 255, 255, 0.18)' 
+    : 'rgba(255, 255, 255, 0.06)'
   };
   border: 1px solid ${props => props.$isSelected 
-    ? 'rgba(255, 255, 255, 0.15)' 
+    ? 'rgba(255, 255, 255, 0.25)' 
     : 'rgba(255, 255, 255, 0.08)'
   };
   border-radius: ${theme.radii.medium};
@@ -312,8 +311,8 @@ const PresetButton = styled(motion.button)<{ $isSelected: boolean; $isDisabled: 
   transition: all ${theme.transitions.fast};
   
   &:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.15);
   }
 `;
 
@@ -326,8 +325,8 @@ const SpinSection = styled.div`
 
 const SpinButton = styled(motion.button)<{ $canSpin: boolean }>`
   position: relative;
-  width: 140px;
-  height: 140px;
+  width: 100px;
+  height: 100px;
   border-radius: 50%;
   cursor: ${props => props.$canSpin ? 'pointer' : 'not-allowed'};
   opacity: ${props => props.$canSpin ? 1 : 0.5};
@@ -336,21 +335,21 @@ const SpinButton = styled(motion.button)<{ $canSpin: boolean }>`
 const pulseAnimation = keyframes`
   0%, 100% {
     transform: scale(1);
-    opacity: 0.5;
+    opacity: 0.4;
   }
   50% {
-    transform: scale(1.05);
-    opacity: 0.8;
+    transform: scale(1.08);
+    opacity: 0.7;
   }
 `;
 
 const SpinGlow = styled.div<{ $isHovering: boolean }>`
   position: absolute;
-  inset: -4px;
+  inset: -6px;
   border-radius: 50%;
   background: ${theme.colors.accentGreen};
-  opacity: ${props => props.$isHovering ? 0.4 : 0.2};
-  filter: blur(16px);
+  opacity: ${props => props.$isHovering ? 0.5 : 0.25};
+  filter: blur(20px);
   animation: ${pulseAnimation} 2s ease-in-out infinite;
   transition: opacity ${theme.transitions.fast};
 `;
@@ -362,23 +361,26 @@ const SpinButtonInner = styled.div<{ $isSpinning: boolean }>`
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 
+    0 8px 32px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
   
   /* Top shine */
   &::before {
     content: '';
     position: absolute;
     top: 0;
-    left: 10%;
-    right: 10%;
-    height: 40%;
+    left: 15%;
+    right: 15%;
+    height: 35%;
     background: linear-gradient(
       to bottom,
-      rgba(255, 255, 255, 0.15) 0%,
+      rgba(255, 255, 255, 0.12) 0%,
       transparent 100%
     );
     border-radius: 50% 50% 30% 30%;
@@ -415,10 +417,10 @@ const SpinHint = styled.span`
 `;
 
 const KeyboardHint = styled.kbd`
-  padding: 2px 8px;
+  padding: 3px 10px;
   font-size: ${theme.fontSizes.xs};
   font-family: ${theme.fonts.mono};
   background: rgba(255, 255, 255, 0.1);
   border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
+  border-radius: 6px;
 `;

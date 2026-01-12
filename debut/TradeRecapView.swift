@@ -82,8 +82,10 @@ struct TradeRecapView: View {
     let totalSellAmount: Double
     let tickHistory: [CGFloat]
     let chartMarkers: [ChartMarker]
-    let onShare: () -> Void
-    let onSpinAgain: () -> Void
+    let onShare: () -> Void           // Share PNL image
+    let onSpinAgain: () -> Void       // Spin again with same bet
+    let onHome: () -> Void            // Go back to home/idle
+    let canSpinAgain: Bool            // Whether user has enough balance
     
     // User profile info for the clip
     var username: String = ""
@@ -102,6 +104,8 @@ struct TradeRecapView: View {
     @State private var statsOpacity: Double = 0
     @State private var actionsOpacity: Double = 0
     
+    // Share menu state
+    @State private var showShareMenu: Bool = false
     
     // Milestone celebration states
     @State private var currentMilestone: (emoji: String, text: String)? = nil
@@ -633,23 +637,17 @@ struct TradeRecapView: View {
     // MARK: - Story Actions Section
     private var storyActionsSection: some View {
         VStack(spacing: 10) {
-            // Share row
+            // Top row: Home + Share (with popup menu)
             HStack(spacing: 10) {
-                // Clip It
+                // Home button
                 Button(action: {
                     HapticManager.shared.buttonPress()
-                    downloadRecapClip()
+                    onHome()
                 }) {
                     HStack(spacing: 6) {
-                        if isDownloading {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                                .tint(.white)
-                        } else {
-                            Image(systemName: "video.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        Text(isDownloading ? "Creating..." : "Clip It")
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Home")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(.white)
@@ -660,30 +658,35 @@ struct TradeRecapView: View {
                             .fill(Color.white.opacity(0.1))
                     )
                 }
-                .disabled(isDownloading)
                 
-                // Share
+                // Share button with popup menu
                 Button(action: {
                     HapticManager.shared.buttonPress()
-                    onShare()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showShareMenu.toggle()
+                    }
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 13, weight: .semibold))
                         Text("Share")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
+                        
+                        Image(systemName: showShareMenu ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 10, weight: .bold))
+                            .rotationEffect(.degrees(showShareMenu ? 180 : 0))
                     }
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(Color.white.opacity(0.1))
+                            .fill(showShareMenu ? Color.white.opacity(0.2) : Color.white.opacity(0.1))
                     )
                 }
             }
             
-            // Spin Again (full width, prominent)
+            // Spin Again button (full width, prominent)
             Button(action: {
                 HapticManager.shared.buttonPress()
                 onSpinAgain()
@@ -699,12 +702,87 @@ struct TradeRecapView: View {
                 .padding(.vertical, 14)
                 .background(
                     RoundedRectangle(cornerRadius: 14)
-                        .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                        .fill(canSpinAgain ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color.gray.opacity(0.5))
                 )
-                .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
+                .shadow(color: canSpinAgain ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4) : .clear, radius: 12, x: 0, y: 4)
             }
+            .disabled(!canSpinAgain)
+            .opacity(canSpinAgain ? 1.0 : 0.6)
         }
         .padding(.bottom, 8)
+        // Share popup menu overlay (floats above everything)
+        .overlay(alignment: .topTrailing) {
+            if showShareMenu {
+                VStack(spacing: 0) {
+                    // PNL Image option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        onShare()
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                            Text("PNL Image")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    
+                    Divider()
+                        .background(Color.white.opacity(0.1))
+                    
+                    // Clip option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        downloadRecapClip()
+                    }) {
+                        HStack(spacing: 10) {
+                            if isDownloading {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "video.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(Color(red: 1.0, green: 0.6, blue: 0.2))
+                            }
+                            Text(isDownloading ? "Creating..." : "Video Clip")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    .disabled(isDownloading)
+                }
+                .frame(width: 160)
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.black.opacity(0.95))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.6), radius: 20, y: 10)
+                .offset(x: -10, y: -60)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity),
+                    removal: .scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity)
+                ))
+            }
+        }
     }
     
     // MARK: - Short Price Formatter
@@ -1383,71 +1461,17 @@ struct TradeRecapView: View {
     // MARK: - Action Buttons
     private var actionButtons: some View {
         VStack(spacing: 12) {
-            // Top row: Clip It and Share
+            // Top row: Home and Share (with popup menu)
             HStack(spacing: 12) {
-                // Clip It Button
+                // Home Button
                 Button(action: {
                     HapticManager.shared.buttonPress()
-                    downloadRecapClip()
+                    onHome()
                 }) {
                     HStack(spacing: 8) {
-                        if isDownloading {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                                .tint(.white)
-                        } else {
-                            Image(systemName: "video.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        Text(isDownloading ? "Creating..." : "Clip It")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            Color(red: 0.5, green: 0.3, blue: 0.9).opacity(0.4),
-                                            Color(red: 0.4, green: 0.2, blue: 0.7).opacity(0.3)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                            
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: Color.white.opacity(0.1), location: 0),
-                                            .init(color: Color.clear, location: 0.5)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                            
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.3), lineWidth: 1)
-                        }
-                    )
-                    .shadow(color: Color(red: 0.5, green: 0.3, blue: 0.9).opacity(0.3), radius: 8, x: 0, y: 4)
-                }
-                .disabled(isDownloading)
-                
-                // Share Button
-                Button(action: {
-                    HapticManager.shared.buttonPress()
-                    onShare()
-                }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "square.and.arrow.up")
+                        Image(systemName: "house.fill")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("Share")
+                        Text("Home")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(.white)
@@ -1457,6 +1481,47 @@ struct TradeRecapView: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(Color.white.opacity(0.12))
+                            
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.08), location: 0),
+                                            .init(color: Color.clear, location: 0.5)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                        }
+                    )
+                    .shadow(color: Color.black.opacity(0.3), radius: 8, x: 0, y: 4)
+                }
+                
+                // Share Button with popup menu
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showShareMenu.toggle()
+                    }
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Share")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                        
+                        Image(systemName: showShareMenu ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 10, weight: .bold))
+                            .rotationEffect(.degrees(showShareMenu ? 180 : 0))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(showShareMenu ? Color.white.opacity(0.2) : Color.white.opacity(0.12))
                             
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(
@@ -1492,51 +1557,129 @@ struct TradeRecapView: View {
                 .background(
                     ZStack {
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                            .fill(canSpinAgain ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color.gray.opacity(0.5))
                         
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.white.opacity(0.25), location: 0),
-                                        .init(color: Color.clear, location: 0.5)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                        if canSpinAgain {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.white.opacity(0.25), location: 0),
+                                            .init(color: Color.clear, location: 0.5)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
-                            )
+                        }
                     }
                 )
-                .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, x: 0, y: 4)
+                .shadow(color: canSpinAgain ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4) : .clear, radius: 12, x: 0, y: 4)
                 .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
             }
+            .disabled(!canSpinAgain)
+            .opacity(canSpinAgain ? 1.0 : 0.6)
         }
         .padding(.top, 4)
+        // Share popup menu overlay (floats above everything)
+        .overlay(alignment: .topTrailing) {
+            if showShareMenu {
+                VStack(spacing: 0) {
+                    // PNL Image option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        onShare()
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                            Text("PNL Image")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    
+                    Divider()
+                        .background(Color.white.opacity(0.1))
+                    
+                    // Clip option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        downloadRecapClip()
+                    }) {
+                        HStack(spacing: 10) {
+                            if isDownloading {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: "video.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(Color(red: 1.0, green: 0.6, blue: 0.2))
+                            }
+                            Text(isDownloading ? "Creating..." : "Video Clip")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    .disabled(isDownloading)
+                }
+                .frame(width: 160)
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.black.opacity(0.95))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.6), radius: 20, y: 10)
+                .offset(x: -10, y: -60)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity),
+                    removal: .scale(scale: 0.8, anchor: .bottomTrailing).combined(with: .opacity)
+                ))
+            }
+        }
     }
     
-    // MARK: - Download Recap Clip (Video) - Uses GameViewClipGenerator for actual game view
+    // MARK: - Download Recap Clip (Video) - Uses SlotMachineClipGenerator for Vegas-style reveal
     private func downloadRecapClip() {
         isDownloading = true
         
         Task { @MainActor in
-            // Use GameViewClipGenerator for actual game view recreation
-            guard let videoURL = await GameViewClipGenerator.generateClip(
+            // Use SlotMachineClipGenerator for Vegas-style slot machine reveal
+            guard let videoURL = await SlotMachineClipGenerator.generateClip(
                 trade: trade,
                 tickHistory: tickHistory,
                 chartMarkers: chartMarkers,
                 entryPrice: entryPrice,
                 exitPrice: closePrice,
                 tradeDuration: closeTime.timeIntervalSince(trade.timestamp),
+                totalPnl: totalPNL,
                 totalBuyAmount: totalBuyAmount,
                 username: username.isEmpty ? "Trader" : username,
                 profileImage: profileImage
             ) else {
-                print("❌ Failed to generate game view clip")
+                print("❌ Failed to generate slot machine clip")
                 isDownloading = false
                 return
             }
             
-            print("✅ Game view clip generated successfully")
+            print("✅ Slot machine clip generated successfully")
             
             // Request photo library authorization
             let authStatus = await withCheckedContinuation { continuation in

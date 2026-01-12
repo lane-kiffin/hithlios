@@ -70,9 +70,35 @@ class HapticManager {
         softImpact.impactOccurred(intensity: 0.6)
     }
     
+    // MARK: - Light Tap
+    /// Light impact for subtle feedback
+    func lightTap() {
+        lightImpact.impactOccurred(intensity: 0.5)
+    }
+    
     // MARK: - Error
     /// Error notification for failures
     func error() {
         notification.notificationOccurred(.error)
+    }
+    
+    // MARK: - Dynamic Impact
+    /// Dynamic impact with selectable style and intensity
+    func impact(style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: Double = 1.0) {
+        let clampedIntensity = min(1.0, max(0.0, intensity))
+        switch style {
+        case .light:
+            lightImpact.impactOccurred(intensity: clampedIntensity)
+        case .medium:
+            mediumImpact.impactOccurred(intensity: clampedIntensity)
+        case .heavy:
+            heavyImpact.impactOccurred(intensity: clampedIntensity)
+        case .rigid:
+            rigidImpact.impactOccurred(intensity: clampedIntensity)
+        case .soft:
+            softImpact.impactOccurred(intensity: clampedIntensity)
+        @unknown default:
+            mediumImpact.impactOccurred(intensity: clampedIntensity)
+        }
     }
 }

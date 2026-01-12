@@ -24,6 +24,7 @@ class SettingsManager: ObservableObject {
         static let pushNotificationsEnabled = "pushNotificationsEnabled"
         static let liveActivitiesEnabled = "liveActivitiesEnabled"
         static let screenshotToCloseEnabled = "screenshotToCloseEnabled"
+        static let pullToSpinEnabled = "settings.pullToSpinEnabled"
     }
     
     // MARK: - Published Settings (from original SettingsView.swift)
@@ -38,6 +39,10 @@ class SettingsManager: ObservableObject {
     
     @Published var screenshotToCloseEnabled: Bool {
         didSet { defaults.set(screenshotToCloseEnabled, forKey: Keys.screenshotToCloseEnabled) }
+    }
+    
+    @Published var pullToSpinEnabled: Bool {
+        didSet { defaults.set(pullToSpinEnabled, forKey: Keys.pullToSpinEnabled) }
     }
     
     // MARK: - Additional Settings
@@ -109,6 +114,7 @@ class SettingsManager: ObservableObject {
             Keys.pushNotificationsEnabled: true,
             Keys.liveActivitiesEnabled: false,
             Keys.screenshotToCloseEnabled: true,
+            Keys.pullToSpinEnabled: false,
             Keys.lastBetAmount: AppConfig.defaultBetAmount,
             Keys.preferredLeverage: 10,
             Keys.hasSeenOnboarding: false,
@@ -119,6 +125,7 @@ class SettingsManager: ObservableObject {
         self.pushNotificationsEnabled = defaults.object(forKey: Keys.pushNotificationsEnabled) as? Bool ?? true
         self.liveActivitiesEnabled = defaults.object(forKey: Keys.liveActivitiesEnabled) as? Bool ?? false
         self.screenshotToCloseEnabled = defaults.object(forKey: Keys.screenshotToCloseEnabled) as? Bool ?? true
+        self.pullToSpinEnabled = defaults.object(forKey: Keys.pullToSpinEnabled) as? Bool ?? false
         
         // Load additional values
         self.hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
@@ -154,6 +161,7 @@ class SettingsManager: ObservableObject {
         pushNotificationsEnabled = true
         liveActivitiesEnabled = false
         screenshotToCloseEnabled = true
+        pullToSpinEnabled = false
         lastBetAmount = AppConfig.defaultBetAmount
         preferredLeverage = 10
         autoCloseEnabled = false
@@ -170,6 +178,7 @@ class SettingsManager: ObservableObject {
             Keys.pushNotificationsEnabled,
             Keys.liveActivitiesEnabled,
             Keys.screenshotToCloseEnabled,
+            Keys.pullToSpinEnabled,
             Keys.lastBetAmount,
             Keys.preferredLeverage,
             Keys.theme,

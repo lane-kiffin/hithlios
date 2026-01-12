@@ -108,7 +108,13 @@
 				ProfileV2View.swift,
 				ProfileView.swift,
 				Protocols/TradingAPI.swift,
+				Services/AdvancedHaptics.swift,
 				Services/GameViewClipGenerator.swift,
+				Services/MotionManager.swift,
+				Services/SlotMachineClipGenerator.swift,
+				Services/SpatialAudioManager.swift,
+				Services/StreakManager.swift,
+				Services/TimerManager.swift,
 				SettingsView.swift,
 				SkeletonView.swift,
 				SlotMachine.swift,
@@ -118,7 +124,10 @@
 				TradeRecapView.swift,
 				TradeReplayView.swift,
 				TradingChart.swift,
+				Views/Components/LiquidMetalNumbers.swift,
+				Views/Components/PremiumEffects.swift,
 				Views/ShareCard/ShareCardViews.swift,
+				Views/StreakPunchCardView.swift,
 			);
 			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
 		};

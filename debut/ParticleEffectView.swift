@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Particle Effect View
+// MARK: - Particle Effect View (with Gravity Response)
 struct ParticleEffectView: View {
     let isWin: Bool
     let intensity: Double // 0.0 to 1.0, scales with PNL percentage
@@ -8,6 +8,7 @@ struct ParticleEffectView: View {
     
     @State private var particles: [Particle] = []
     @State private var isAnimating = false
+    @ObservedObject private var motion = MotionManager.shared
     
     private var colors: [Color] {
         if isWin {
@@ -100,6 +101,9 @@ struct ParticleEffectView: View {
         var frameCount = 0
         let maxFrames = Int(duration * 60) // Duration in frames
         
+        // Start motion tracking for gravity response
+        motion.start()
+        
         Timer.scheduledTimer(withTimeInterval: frameRate, repeats: true) { timer in
             frameCount += 1
             
@@ -115,23 +119,31 @@ struct ParticleEffectView: View {
                 particles[i].x += particles[i].velocityX
                 particles[i].y += particles[i].velocityY
                 
-                // Gravity (stronger for losses, lighter for wins)
-                let gravity = isWin ? 0.15 : 0.25
-                particles[i].velocityY += gravity
+                // Gravity from device tilt (responds to how user holds device)
+                // Base gravity (stronger for losses, lighter for wins)
+                let baseGravity = isWin ? 0.12 : 0.22
+                
+                // Add device tilt influence (particles roll based on phone angle)
+                let tiltInfluenceX = CGFloat(motion.gravityX) * 0.3  // Horizontal tilt
+                let tiltInfluenceY = CGFloat(motion.gravityY) * 0.3  // Vertical tilt (already inverted in MotionManager)
+                
+                particles[i].velocityX += tiltInfluenceX
+                particles[i].velocityY += baseGravity + tiltInfluenceY
                 
                 // Air resistance
-                particles[i].velocityX *= 0.98
-                particles[i].velocityY *= 0.98
+                particles[i].velocityX *= 0.97
+                particles[i].velocityY *= 0.97
                 
-                // Rotation
-                particles[i].rotation += particles[i].rotationSpeed
+                // Rotation (also influenced by tilt for organic feel)
+                let tiltRotation = motion.roll * 0.5
+                particles[i].rotation += particles[i].rotationSpeed + tiltRotation
                 
                 // Fade out over time
                 let progress = Double(frameCount) / Double(maxFrames)
                 particles[i].opacity = 1.0 - progress
                 
                 // Shrink slightly
-                particles[i].size = max(2, particles[i].size * 0.999)
+                particles[i].size = max(2, particles[i].size * 0.998)
             }
         }
     }

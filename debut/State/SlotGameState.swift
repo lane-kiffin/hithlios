@@ -431,6 +431,14 @@ class SlotGameState: ObservableObject {
             self.totalBuyAmount = self.betAmount
             self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
             
+            // Set initial PNL from spin response (so we don't show 0 until first sync)
+            if let initialPNL = response.position?.unrealizedPnl {
+                self.currentPNL = initialPNL
+                if backendCollateral > 0 {
+                    self.currentPNLPercent = (initialPNL / backendCollateral) * 100.0
+                }
+            }
+            
             if let balanceResponse = try? await backend.fetchBalance() {
                 self.balance = balanceResponse.balance.available
             }
@@ -496,8 +504,13 @@ class SlotGameState: ObservableObject {
         
         // PNL sync task
         pnlUpdateTask = Task { @MainActor in
+            var isFirstSync = true
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(AppConfig.pnlSyncInterval))
+                // First sync runs immediately, then every interval
+                if !isFirstSync {
+                    try? await Task.sleep(for: .seconds(AppConfig.pnlSyncInterval))
+                }
+                isFirstSync = false
                 guard !Task.isCancelled else { break }
                 
                 guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { continue }
@@ -600,6 +613,9 @@ class SlotGameState: ObservableObject {
                 }
                 
                 self.lastBackendPNLUpdate = Date()
+                print("📊 PNL Sync: $\(String(format: "%.4f", position.unrealizedPnl)) (\(String(format: "%.2f", self.currentPNLPercent))%)")
+            } else {
+                print("⚠️ PNL Sync: No matching position found for \(trade.asset)")
             }
             
         } catch {
@@ -700,25 +716,41 @@ class SlotGameState: ObservableObject {
     }
     
     private func animateReveal(trade: MysteryTrade, userId: String?) async {
-        self.spinProgress = .revealing
+        // Start reveal - subtle haptic to signal transition beginning
+        withAnimation(.easeOut(duration: 0.3)) {
+            self.spinProgress = .revealing
+        }
+        HapticManager.shared.lightTap()
         
-        try? await Task.sleep(for: .milliseconds(400))
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
+        // Wait for UI to start transitioning
+        try? await Task.sleep(for: .milliseconds(500))
+        
+        // ASSET unlocks - first slot reveals
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
             self.spinProgress = .assetRevealed
         }
         HapticManager.shared.slotReveal()
         
-        try? await Task.sleep(for: .milliseconds(600))
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
+        // Pause to let user see the asset
+        try? await Task.sleep(for: .milliseconds(500))
+        
+        // LEVERAGE unlocks - second slot reveals
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
             self.spinProgress = .leverageRevealed
         }
         HapticManager.shared.slotReveal()
         
-        try? await Task.sleep(for: .milliseconds(600))
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) {
+        // Pause to let user see the leverage
+        try? await Task.sleep(for: .milliseconds(500))
+        
+        // SIDE unlocks - final slot reveals + recap slides in
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
             self.spinProgress = .directionRevealed
         }
         HapticManager.shared.slotReveal()
+        
+        // Brief pause then celebration haptic
+        try? await Task.sleep(for: .milliseconds(200))
         HapticManager.shared.revealComplete()
         
         self.activeTradeId = nil

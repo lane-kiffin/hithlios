@@ -1,5 +1,17 @@
 import SwiftUI
 
+// MARK: - Confetti Particle Model
+struct ConfettiParticle: Identifiable {
+    let id: Int
+    var x: CGFloat
+    var y: CGFloat
+    var size: CGFloat
+    var color: Color
+    var opacity: Double
+    var velocityX: CGFloat
+    var velocityY: CGFloat
+}
+
 struct LoginView: View {
     @EnvironmentObject var privyManager: PrivyManager
     @State private var emailInput = ""
