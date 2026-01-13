@@ -10,24 +10,49 @@ struct BetControls: View {
     @State private var displayValue: Double = 10.0
     @State private var lastHapticValue: Double = 10.0
     
-    // Pull to spin state
-    @State private var pullOffset: CGFloat = 0
-    @State private var isPulling: Bool = false
-    @State private var pullProgress: CGFloat = 0
-    @State private var arrowBounce: CGFloat = 0
+    // Shimmer animation
+    @State private var shimmerOffset: CGFloat = -1.5
     
-    private let pullThreshold: CGFloat = 120  // How far to pull before triggering
+    // Pull to spin state (legacy)
+    @State private var arrowBounce: CGFloat = 0
     
     @ObservedObject private var settings = SettingsManager.shared
 
-    // Presets
-    private let betPresets = [10.0, 50.0, 100.0]
+    // Presets - dynamically generated based on balance
+    private var betPresets: [Double] {
+        let balance = gameState.balance
+        // Smart preset suggestions based on balance
+        if balance >= 100 {
+            return [10.0, 50.0, 100.0]
+        } else if balance >= 50 {
+            return [10.0, 25.0, 50.0]
+        } else if balance >= 25 {
+            return [5.0, 10.0, 25.0]
+        } else {
+            return [1.0, 5.0, 10.0]
+        }
+    }
     private let minBet: Double = 1.0
     private let hapticStep: Double = 10.0 // Haptic every $10
     
     // Dynamic max bet based on user's balance
     private var maxBet: Double {
         max(minBet, gameState.balance)
+    }
+    
+    // Dynamic magnetic detents based on balance - 4 snap points
+    private var magneticDetents: [Double] {
+        let balance = floor(gameState.balance)
+        guard balance > minBet else { return [minBet] }
+        
+        // 4 magnets: small bet, 25%, 50%, max
+        let small = min(10.0, balance)
+        let quarter = floor(balance * 0.25)
+        let half = floor(balance * 0.5)
+        let max = balance
+        
+        // Remove duplicates and sort
+        return Array(Set([small, quarter, half, max])).sorted()
     }
 
     var body: some View {
@@ -48,8 +73,8 @@ struct BetControls: View {
         .onChange(of: sliderValue) { oldValue, newValue in
             gameState.betAmount = round(newValue)
             
-            // Animate display value smoothly
-            withAnimation(.interpolatingSpring(stiffness: 300, damping: 30)) {
+            // Animate display value smoothly - critically damped for no bounce
+            withAnimation(.spring(response: 0.25, dampingFraction: 1.0)) {
                 displayValue = round(newValue)
             }
             
@@ -79,8 +104,6 @@ struct BetControls: View {
         }
     }
     
-    // Magnetic detent values (snap points)
-    private let magneticDetents: [Double] = [10, 25, 50, 75, 100, 150, 200, 250, 500]
     private let magneticSnapRange: Double = 0.08  // 8% of range triggers snap
     private let magneticResistance: CGFloat = 0.4  // Resistance when near detent
     
@@ -276,112 +299,135 @@ struct BetControls: View {
         .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
     }
     
-    // MARK: - Spin Button (Primary CTA - Maximum Visual Weight)
+    // MARK: - Simple Spin Button
     private var spinButton: some View {
         let buttonSize = AdaptiveLayout.mainButtonSize
         let logoSize = buttonSize * 0.55
-        let glowSize = buttonSize * 1.5  // Larger glow radius
+        let glowSize = buttonSize * 1.5
         
-        return VStack(spacing: AdaptiveLayout.fineScaled(12)) {
-            Button(action: {
-                guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
-                HapticManager.shared.buttonPress()
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
-                    gameState.placeBet(userId: userId)
+        return VStack(spacing: 12) {
+            // Main spin button
+            ZStack {
+                // Glow effect
+                if !gameState.isSpinning {
+                    Circle()
+                        .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                        .blur(radius: 40)
+                        .opacity(0.3 * glowPulse)
+                        .frame(width: glowSize, height: glowSize)
                 }
-            }) {
-                ZStack {
-                    // Multiple layered glows for prominence
-                    if !gameState.isSpinning {
-                        // Outer soft glow
-                        Circle()
-                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
-                            .blur(radius: 50)
-                            .opacity(glowPulse * 0.4)
-                            .frame(width: glowSize * 1.3, height: glowSize * 1.3)
-                        
-                        // Inner bright glow
-                        Circle()
-                            .fill(Color.white)
-                            .blur(radius: 25)
-                            .opacity(glowPulse * 0.6)
-                            .frame(width: glowSize, height: glowSize)
+                
+                // Button
+                Button(action: {
+                    guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
+                    HapticManager.shared.buttonPress()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                        buttonScale = 0.95
                     }
-                    
-                    // Premium glass button with enhanced shadows
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
+                            buttonScale = 1.0
+                        }
+                        gameState.placeBet(userId: userId)
+                    }
+                }) {
                     ZStack {
-                        // Green accent ring
+                        // Pulsing ring
                         if !gameState.isSpinning {
                             Circle()
-                                .stroke(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.5), lineWidth: 3)
+                                .stroke(
+                                    Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.5 * glowPulse),
+                                    lineWidth: 2
+                                )
                                 .frame(width: buttonSize + 8, height: buttonSize + 8)
                         }
                         
+                        // Button base
                         Circle()
-                            .fill(Color.black.opacity(gameState.isSpinning ? 0.3 : 0.6))
+                            .fill(Color.black.opacity(0.6))
                         
                         Circle()
                             .fill(.ultraThinMaterial)
-                            .opacity(0.5)
+                            .opacity(0.4)
                         
-                        // Top highlight - more pronounced
+                        // Top highlight
                         Circle()
                             .fill(
                                 LinearGradient(
                                     stops: [
-                                        .init(color: Color.white.opacity(gameState.isSpinning ? 0.03 : 0.15), location: 0),
+                                        .init(color: Color.white.opacity(0.12), location: 0),
                                         .init(color: Color.clear, location: 0.5)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
                             )
+                        
+                        // Shimmer sweep
+                        if !gameState.isSpinning {
+                            GeometryReader { geo in
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0),
+                                        .init(color: .white.opacity(0.15), location: 0.45),
+                                        .init(color: .white.opacity(0.25), location: 0.5),
+                                        .init(color: .white.opacity(0.15), location: 0.55),
+                                        .init(color: .clear, location: 1)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                .frame(width: geo.size.width * 0.6)
+                                .offset(x: shimmerOffset * geo.size.width)
+                            }
+                            .clipShape(Circle())
+                        }
+                        
+                        // Content
+                        if gameState.isSpinning {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .scaleEffect(DeviceIdiom.isIPad ? 2.0 : 1.5)
+                        } else {
+                            Image("HitOne-Logo-White 1")
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: logoSize, height: logoSize)
+                        }
                     }
                     .frame(width: buttonSize, height: buttonSize)
-                    .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
-                    .shadow(color: Color.black.opacity(0.5), radius: 20, x: 0, y: 10)
-                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(gameState.isSpinning ? 0 : 0.4), radius: 25, x: 0, y: 0)
-                    
-                    // Content
-                    if gameState.isSpinning {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                            .scaleEffect(DeviceIdiom.isIPad ? 2.0 : 1.5)
-                    } else {
-                        Image("HitOne-Logo-White 1")
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: logoSize, height: logoSize)
-                    }
+                    .scaleEffect(buttonScale)
+                    .shadow(color: Color.black.opacity(0.3), radius: 10, y: 5)
+                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(gameState.isSpinning ? 0 : 0.3), radius: 20)
                 }
-                .frame(width: buttonSize + 20, height: buttonSize + 20)
-                .scaleEffect(buttonScale)
+                .buttonStyle(PlainButtonStyle())
+                .disabled(gameState.isSpinning || gameState.hasActiveTrade || gameState.balance < gameState.betAmount)
+                .opacity(gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade ? 1.0 : 0.5)
             }
-            .buttonStyle(PlainButtonStyle())
-            .disabled(gameState.isSpinning || gameState.balance < gameState.betAmount || gameState.hasActiveTrade)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !gameState.isSpinning else { return }
-                        withAnimation(.easeOut(duration: 0.08)) { buttonScale = 0.92 }
-                    }
-                    .onEnded { _ in
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { buttonScale = 1.0 }
-                    }
-            )
             
-            // "Press ✜ to spin" - more prominent call to action
+            // Press to spin text
             if !gameState.isSpinning && !gameState.hasActiveTrade {
                 Text("Press ✜ to spin")
-                    .font(.system(size: AdaptiveLayout.captionTextSize + 3, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.7))
-                    .tracking(0.5)
+                    .font(.system(size: AdaptiveLayout.bodyTextSize, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                    .tracking(1)
             }
         }
         .onAppear {
             withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) {
                 glowPulse = 1.0
             }
+            startShimmerAnimation()
+        }
+    }
+    
+    private func startShimmerAnimation() {
+        shimmerOffset = -1.5
+        withAnimation(.easeInOut(duration: 0.8).delay(0.5)) {
+            shimmerOffset = 1.5
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            startShimmerAnimation()
         }
     }
     
@@ -543,3 +589,4 @@ struct RollingDigit: View {
         BetControls(gameState: SlotGameState())
     }
 }
+

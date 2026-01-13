@@ -10,11 +10,12 @@ enum AppEnvironment {
     /// Current environment based on build configuration
     static var current: AppEnvironment {
         #if DEBUG
-        // Check for simulator or override
+        // Using production backend for DEBUG builds
+        // Set USE_LOCAL_API=1 to override and use localhost
         if ProcessInfo.processInfo.environment["USE_LOCAL_API"] != nil {
             return .development
         }
-        return .staging
+        return .production
         #else
         return .production
         #endif

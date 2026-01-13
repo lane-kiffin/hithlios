@@ -163,42 +163,65 @@ struct TradeRecapView: View {
                 .transition(.opacity)
             }
             
-            // Story-style vertical layout
-            VStack(spacing: 0) {
-                Spacer()
-                
-                // Animated Chart Section (expands from center)
-                if storyPhase >= 1 {
-                    storyChartSection
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.9).combined(with: .opacity),
-                            removal: .opacity
-                        ))
+            // Receipt-style ticket card
+            GeometryReader { geometry in
+                VStack(spacing: 12) {
+                    // Receipt Card
+                    VStack(spacing: 0) {
+                        // Header with logo/result
+                        receiptHeader
+                            .opacity(storyPhase >= 1 ? 1 : 0)
+                        
+                        // Dashed divider
+                        receiptDivider
+                            .opacity(storyPhase >= 1 ? 1 : 0)
+                        
+                        // Hero PNL Section
+                        receiptPnlSection
+                            .scaleEffect(pnlScale)
+                            .opacity(pnlOpacity)
+                        
+                        // Dashed divider
+                        receiptDivider
+                            .opacity(storyPhase >= 2 ? statsOpacity : 0)
+                        
+                        // Trade Details
+                        receiptDetailsSection
+                            .opacity(statsOpacity)
+                        
+                        // Mini Chart
+                        if storyPhase >= 1 {
+                            receiptChartSection
+                                .opacity(chartProgress)
+                        }
+                        
+                        // Dashed divider
+                        receiptDivider
+                            .opacity(storyPhase >= 3 ? statsOpacity : 0)
+                        
+                        // Footer
+                        receiptFooter
+                            .opacity(statsOpacity)
+                    }
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 16)
+                    .background(receiptBackground)
+                    .padding(.horizontal, 16)
+                    
+                    Spacer(minLength: 0)
+                    
+                    // Action buttons (always visible at bottom)
+                    if storyPhase >= 4 {
+                        receiptActionsSection
+                            .opacity(actionsOpacity)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
                 }
-                
-                // PNL Reveal (big impact)
-                if storyPhase >= 2 {
-                    storyPnlSection
-                        .scaleEffect(pnlScale)
-                        .opacity(pnlOpacity)
-                }
-                
-                Spacer()
-                
-                // Stats row (fades in)
-                if storyPhase >= 3 {
-                    storyStatsSection
-                        .opacity(statsOpacity)
-                }
-                
-                // Action buttons (slides up)
-                if storyPhase >= 4 {
-                    storyActionsSection
-                        .opacity(actionsOpacity)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                .padding(.top, geometry.safeAreaInsets.top + 10)
+                .padding(.bottom, geometry.safeAreaInsets.bottom + 16)
             }
-            .padding(.horizontal, 16)
             
             // Tap hint overlay (early phases)
             if storyPhase < 2 {
@@ -363,6 +386,407 @@ struct TradeRecapView: View {
                 actionsOpacity = 1.0
             }
             HapticManager.shared.buttonPress()
+        }
+    }
+    
+    // MARK: - Receipt Style Components
+    
+    private var receiptBackground: some View {
+        ZStack {
+            // Main ticket shape with torn edge effect at bottom
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color(red: 0.08, green: 0.08, blue: 0.1))
+            
+            // Subtle inner glow
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.2),
+                            Color.white.opacity(0.05)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        }
+    }
+    
+    private var receiptHeader: some View {
+        VStack(spacing: 6) {
+            // Result badge
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                
+                Text(isProfitable ? "WINNING TRADE" : "LOSING TRADE")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .tracking(1.5)
+                    .foregroundColor(accentColor)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(accentColor.opacity(0.12))
+            )
+            
+            // Asset & Direction
+            HStack(spacing: 10) {
+                Text(trade.asset.uppercased())
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                
+                HStack(spacing: 3) {
+                    Image(systemName: trade.direction.lowercased() == "long" ? "arrow.up.right" : "arrow.down.right")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(trade.direction.lowercased() == "long" ? "LONG" : "SHORT")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                }
+                .foregroundColor(trade.direction.lowercased() == "long" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill((trade.direction.lowercased() == "long" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)).opacity(0.15))
+                )
+                
+                Text(trade.leverage)
+                    .font(.system(size: 12, weight: .black, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+        }
+        .padding(.bottom, 8)
+    }
+    
+    private var receiptDivider: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<30, id: \.self) { _ in
+                Circle()
+                    .fill(Color.white.opacity(0.15))
+                    .frame(width: 2, height: 2)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+    
+    private var receiptPnlSection: some View {
+        VStack(spacing: 6) {
+            // Big PNL number
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(isProfitable ? "+" : "−")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+                Text("$")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+                Text(String(format: "%.2f", abs(totalPNL)))
+                    .font(.system(size: 44, weight: .black, design: .rounded))
+                    .foregroundColor(accentColor)
+            }
+            .shadow(color: accentColor.opacity(0.5), radius: 16)
+            
+            // Percentage badge
+            HStack(spacing: 5) {
+                Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                    .font(.system(size: 12, weight: .bold))
+                Text(String(format: "%.1f%%", abs((totalPNL / max(totalBuyAmount, 1)) * 100)))
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+            }
+            .foregroundColor(accentColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(accentColor.opacity(0.12))
+            )
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private var receiptDetailsSection: some View {
+        VStack(spacing: 8) {
+            // Entry → Exit row
+            receiptRow(
+                label: "PRICE",
+                value: "\(formatPriceShort(entryPrice)) → \(formatPriceShort(closePrice))"
+            )
+            
+            // Stake row
+            receiptRow(
+                label: "STAKE",
+                value: String(format: "$%.2f", totalBuyAmount)
+            )
+            
+            // Duration row
+            receiptRow(
+                label: "DURATION",
+                value: formatDuration(tradeDuration)
+            )
+            
+            // Trades row (if any sells)
+            if totalSells > 0 {
+                receiptRow(
+                    label: "ACTIONS",
+                    value: "\(totalBuys) buy\(totalBuys > 1 ? "s" : "") · \(totalSells) sell\(totalSells > 1 ? "s" : "")"
+                )
+            }
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private func receiptRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .tracking(1)
+                .foregroundColor(.white.opacity(0.4))
+            
+            Spacer()
+            
+            Text(value)
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.9))
+        }
+    }
+    
+    private var receiptChartSection: some View {
+        ZStack {
+            GeometryReader { geo in
+                let width = geo.size.width
+                let height = geo.size.height
+                
+                ZStack {
+                    // Subtle grid
+                    Path { path in
+                        path.move(to: CGPoint(x: 0, y: height / 2))
+                        path.addLine(to: CGPoint(x: width, y: height / 2))
+                    }
+                    .stroke(Color.white.opacity(0.05), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    
+                    // Chart line
+                    miniChartLine(width: width, height: height)
+                }
+            }
+        }
+        .frame(height: 60)
+        .padding(.vertical, 4)
+    }
+    
+    private func miniChartLine(width: CGFloat, height: CGFloat) -> some View {
+        let ticks = tickHistory
+        guard ticks.count > 1 else { return AnyView(EmptyView()) }
+        
+        let stepX = width / CGFloat(ticks.count - 1)
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let range = max(abs(maxTick), abs(minTick), 0.01)
+        let scaleFactor = (height * 0.4) / range
+        
+        return AnyView(
+            ZStack {
+                // Gradient fill
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height / 2))
+                    for (index, tick) in ticks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    path.addLine(to: CGPoint(x: CGFloat(ticks.count - 1) * stepX, y: height / 2))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [accentColor.opacity(0.2), accentColor.opacity(0)],
+                        startPoint: isProfitable ? .top : .bottom,
+                        endPoint: isProfitable ? .bottom : .top
+                    )
+                )
+                
+                // Line
+                Path { path in
+                    for (index, tick) in ticks.enumerated() {
+                        let x = CGFloat(index) * stepX
+                        let y = (height / 2) - (tick * scaleFactor)
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                
+                // End dot
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                    .position(
+                        x: CGFloat(ticks.count - 1) * stepX,
+                        y: (height / 2) - ((ticks.last ?? 0) * scaleFactor)
+                    )
+            }
+        )
+    }
+    
+    private var receiptFooter: some View {
+        VStack(spacing: 4) {
+            // Timestamp
+            Text(closeTime.formatted(date: .abbreviated, time: .shortened))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(.white.opacity(0.35))
+            
+            // Referral
+            Text(referralLink)
+                .font(.system(size: 9, weight: .semibold, design: .rounded))
+                .tracking(0.5)
+                .foregroundColor(.white.opacity(0.25))
+        }
+        .padding(.top, 4)
+    }
+    
+    private var receiptActionsSection: some View {
+        VStack(spacing: 8) {
+            // Spin Again button (primary)
+            Button(action: {
+                HapticManager.shared.buttonPress()
+                onSpinAgain()
+            }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("Spin Again")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                }
+                .foregroundColor(.black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(canSpinAgain ? accentColor : Color.gray.opacity(0.4))
+                )
+                .shadow(color: canSpinAgain ? accentColor.opacity(0.4) : .clear, radius: 12, y: 4)
+            }
+            .disabled(!canSpinAgain)
+            .opacity(canSpinAgain ? 1.0 : 0.6)
+            
+            // Secondary row
+            HStack(spacing: 8) {
+                // Home button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onHome()
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Home")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                            )
+                    )
+                }
+                
+                // Share button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        showShareMenu.toggle()
+                    }
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Share")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(showShareMenu ? Color.white.opacity(0.15) : Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                            )
+                    )
+                }
+            }
+        }
+        // Share popup menu overlay
+        .overlay(alignment: .top) {
+            if showShareMenu {
+                VStack(spacing: 0) {
+                    // PNL Card option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        onShare()
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "rectangle.portrait.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(accentColor)
+                            Text("PNL Card")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                    
+                    Divider()
+                        .background(Color.white.opacity(0.1))
+                    
+                    // Clip option
+                    Button(action: {
+                        HapticManager.shared.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            showShareMenu = false
+                        }
+                        downloadRecapClip()
+                    }) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "film.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(Color(red: 0.6, green: 0.4, blue: 1.0))
+                            Text("Clip")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            Spacer()
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color(red: 0.12, green: 0.12, blue: 0.14))
+                        .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+                )
+                .offset(y: -100)
+                .transition(.asymmetric(
+                    insertion: .scale(scale: 0.9, anchor: .bottom).combined(with: .opacity),
+                    removal: .opacity
+                ))
+            }
         }
     }
     
@@ -1656,16 +2080,15 @@ struct TradeRecapView: View {
         }
     }
     
-    // MARK: - Download Recap Clip (Video) - Uses SlotMachineClipGenerator for Vegas-style reveal
+    // MARK: - Download Recap Clip (Video) - Uses HypeClipGenerator for streetwear drop style
     private func downloadRecapClip() {
         isDownloading = true
         
         Task { @MainActor in
-            // Use SlotMachineClipGenerator for Vegas-style slot machine reveal
-            guard let videoURL = await SlotMachineClipGenerator.generateClip(
+            // Use HypeClipGenerator for hypebeast/streetwear drop style
+            guard let videoURL = await HypeClipGenerator.generateClip(
                 trade: trade,
                 tickHistory: tickHistory,
-                chartMarkers: chartMarkers,
                 entryPrice: entryPrice,
                 exitPrice: closePrice,
                 tradeDuration: closeTime.timeIntervalSince(trade.timestamp),
@@ -1674,12 +2097,12 @@ struct TradeRecapView: View {
                 username: username.isEmpty ? "Trader" : username,
                 profileImage: profileImage
             ) else {
-                print("❌ Failed to generate slot machine clip")
+                print("❌ Failed to generate hype clip")
                 isDownloading = false
                 return
             }
             
-            print("✅ Slot machine clip generated successfully")
+            print("✅ Hype clip generated successfully")
             
             // Request photo library authorization
             let authStatus = await withCheckedContinuation { continuation in
