@@ -152,104 +152,49 @@ struct TradeRecapView: View {
     
     var body: some View {
         ZStack {
-            // Particle effects overlay (behind content) - triggers on PNL reveal
-            if storyPhase >= 2 {
-                ParticleEffectView(
-                    isWin: isProfitable,
-                    intensity: min(1.0, max(0.3, abs(totalPNL / max(totalBuyAmount, 1)))),
-                    duration: 2.5
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity)
-            }
-            
-            // Receipt-style ticket card
-            GeometryReader { geometry in
-                VStack(spacing: 12) {
-                    // Receipt Card
-                    VStack(spacing: 0) {
-                        // Header with logo/result
-                        receiptHeader
-                            .opacity(storyPhase >= 1 ? 1 : 0)
-                        
-                        // Dashed divider
-                        receiptDivider
-                            .opacity(storyPhase >= 1 ? 1 : 0)
-                        
-                        // Hero PNL Section
-                        receiptPnlSection
-                            .scaleEffect(pnlScale)
-                            .opacity(pnlOpacity)
-                        
-                        // Dashed divider
-                        receiptDivider
-                            .opacity(storyPhase >= 2 ? statsOpacity : 0)
-                        
-                        // Trade Details
-                        receiptDetailsSection
-                            .opacity(statsOpacity)
-                        
-                        // Mini Chart
-                        if storyPhase >= 1 {
-                            receiptChartSection
-                                .opacity(chartProgress)
-                        }
-                        
-                        // Dashed divider
-                        receiptDivider
-                            .opacity(storyPhase >= 3 ? statsOpacity : 0)
-                        
-                        // Footer
-                        receiptFooter
-                            .opacity(statsOpacity)
-                    }
-                    .padding(.vertical, 16)
-                    .padding(.horizontal, 16)
-                    .background(receiptBackground)
-                    .padding(.horizontal, 16)
-                    
-                    Spacer(minLength: 0)
-                    
-                    // Action buttons (always visible at bottom)
-                    if storyPhase >= 4 {
-                        receiptActionsSection
-                            .opacity(actionsOpacity)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                    }
+            // Story-style progressive reveal - tight, cohesive spacing
+            VStack(spacing: 0) {
+                // Top spacing to separate from slots
+                Spacer()
+                    .frame(height: 20)
+                
+                // 1. CHART SNAPSHOT (phase 1+)
+                if storyPhase >= 1 {
+                    compactChartSnapshot
+                        .transition(.asymmetric(
+                            insertion: .scale(scale: 0.95).combined(with: .opacity),
+                            removal: .opacity
+                        ))
                 }
-                .padding(.top, geometry.safeAreaInsets.top + 10)
-                .padding(.bottom, geometry.safeAreaInsets.bottom + 16)
-            }
-            
-            // Tap hint overlay (early phases)
-            if storyPhase < 2 {
-                VStack {
-                    Spacer()
-                    Text("tap to continue")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
-                        .padding(.bottom, 40)
+                
+                Spacer().frame(height: 14)
+                
+                // 2. HERO PNL (phase 2+) - the big moment
+                if storyPhase >= 2 {
+                    compactHeroPNL
+                        .scaleEffect(pnlScale)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .allowsHitTesting(false)
-            }
-            
-            // Milestone Celebration Overlay
-            if let milestone = currentMilestone {
-                VStack(spacing: 8) {
-                    Text(milestone.emoji)
-                        .font(.system(size: 56))
-                    
-                    Text(milestone.text)
-                        .font(.system(size: 36, weight: .black, design: .rounded))
-                        .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.3))
-                        .shadow(color: Color(red: 1.0, green: 0.85, blue: 0.3).opacity(0.8), radius: 16)
+                
+                Spacer().frame(height: 12)
+                
+                // 3. TRADE INFO (phase 3+)
+                if storyPhase >= 3 {
+                    compactTradeInfo
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .scaleEffect(milestoneScale)
-                .opacity(milestoneOpacity)
-                .offset(y: milestoneYOffset)
+                
+                Spacer().frame(height: 16)
+                
+                // 4. ACTION BUTTONS (phase 4+)
+                if storyPhase >= 4 {
+                    compactActionButtons
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                
+                Spacer().frame(height: 4)
             }
+            .padding(.horizontal, 16)
             
             // Download success overlay
             if showDownloadSuccess {
@@ -330,54 +275,57 @@ struct TradeRecapView: View {
     
     // MARK: - Story Animation Control
     private func startStoryAnimation() {
-        // Auto-advance through story phases
+        // Story-style progressive reveal - builds anticipation
+        // Each phase reveals new content with proper SwiftUI transitions
+        
+        // Phase 1: Chart draws in (immediate)
         withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
             storyPhase = 1
-        }
-        
-        // Chart draws in
-        withAnimation(.easeInOut(duration: 1.2).delay(0.3)) {
             chartProgress = 1.0
         }
+        HapticManager.shared.impact(style: .soft, intensity: 0.5)
         
-        // PNL reveals after chart
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        // Phase 2: PNL reveals with impact (0.5s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
                 storyPhase = 2
                 pnlScale = 1.15
                 pnlOpacity = 1.0
             }
-            HapticManager.shared.tradeComplete()
+            HapticManager.shared.impact(style: .heavy, intensity: 0.9)
             
             // Settle PNL scale
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                     pnlScale = 1.0
                 }
+                HapticManager.shared.impact(style: .light, intensity: 0.3)
             }
         }
         
-        // Stats fade in
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+        // Phase 3: Stats fade in (1.0s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             withAnimation(.easeOut(duration: 0.4)) {
                 storyPhase = 3
                 statsOpacity = 1.0
             }
+            HapticManager.shared.impact(style: .light, intensity: 0.4)
         }
         
-        // Actions slide up
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+        // Phase 4: Actions slide up (1.4s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                 storyPhase = 4
                 actionsOpacity = 1.0
             }
+            HapticManager.shared.impact(style: .medium, intensity: 0.5)
         }
     }
     
     private func advanceStory() {
-        // Allow tapping to skip ahead
+        // Allow tapping to skip ahead - reveals everything instantly
         if storyPhase < 4 {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
                 storyPhase = 4
                 chartProgress = 1.0
                 pnlScale = 1.0
@@ -385,7 +333,7 @@ struct TradeRecapView: View {
                 statsOpacity = 1.0
                 actionsOpacity = 1.0
             }
-            HapticManager.shared.buttonPress()
+            HapticManager.shared.tradeComplete()
         }
     }
     
@@ -412,6 +360,708 @@ struct TradeRecapView: View {
                 )
         }
     }
+    
+    // MARK: - New Clean Recap Sections
+    
+    // 1. CHART HISTORY - Full width chart with green/red hit markers
+    private var recapChartSection: some View {
+        VStack(spacing: 8) {
+            // Chart label
+            HStack {
+                Text("TRADE HISTORY")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .tracking(1)
+                    .foregroundColor(.white.opacity(0.5))
+                
+                Spacer()
+                
+                Text(formatDuration(tradeDuration))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+            }
+            
+            // Chart with markers
+            GeometryReader { geo in
+                recapChart(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(height: 160)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.black.opacity(0.3))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(accentColor.opacity(0.2), lineWidth: 1)
+            )
+        }
+        .padding(.vertical, 8)
+    }
+    
+    // Chart drawing with entry/exit markers
+    private func recapChart(width: CGFloat, height: CGFloat) -> some View {
+        // Downsample for cleaner charts on long trades
+        let ticks = downsampledTickHistory(maxPoints: 80)
+        guard ticks.count > 1 else {
+            return AnyView(
+                Text("No chart data")
+                    .foregroundColor(.white.opacity(0.3))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            )
+        }
+        
+        let padding: CGFloat = 16
+        let usableWidth = width - padding * 2
+        let usableHeight = height - padding * 2
+        let stepX = usableWidth / CGFloat(ticks.count - 1)
+        
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let range = max(abs(minTick), abs(maxTick), 0.01)
+        let centerY = height / 2
+        let scaleFactor = (usableHeight / 2) / range
+        
+        return AnyView(
+            ZStack {
+                // Zero line
+                Path { path in
+                    path.move(to: CGPoint(x: padding, y: centerY))
+                    path.addLine(to: CGPoint(x: width - padding, y: centerY))
+                }
+                .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                
+                // Chart line
+                Path { path in
+                    for (index, tick) in ticks.enumerated() {
+                        let x = padding + CGFloat(index) * stepX
+                        let y = centerY - (tick * scaleFactor)
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(
+                    LinearGradient(
+                        colors: [accentColor.opacity(0.4), accentColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                )
+                
+                // Fill under line
+                Path { path in
+                    path.move(to: CGPoint(x: padding, y: centerY))
+                    for (index, tick) in ticks.enumerated() {
+                        let x = padding + CGFloat(index) * stepX
+                        let y = centerY - (tick * scaleFactor)
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    path.addLine(to: CGPoint(x: padding + CGFloat(ticks.count - 1) * stepX, y: centerY))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [accentColor.opacity(0.05), accentColor.opacity(0.15)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                
+                // Entry/Exit markers with green/red hit buttons - use proportional positioning
+                ForEach(chartMarkers) { marker in
+                    if marker.tickIndex >= 0 && tickHistory.count > 1 {
+                        // Convert original index to proportional position
+                        let proportion = CGFloat(marker.tickIndex) / CGFloat(tickHistory.count - 1)
+                        let x = padding + proportion * usableWidth
+                        // Get Y from original tick data for accuracy
+                        let originalY = marker.tickIndex < tickHistory.count ? tickHistory[marker.tickIndex] : 0
+                        let y = centerY - (originalY * scaleFactor)
+                        
+                        Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 24, height: 24)
+                            .shadow(color: marker.type.color.opacity(0.6), radius: 4)
+                            .position(x: x, y: y - 16)
+                    }
+                }
+                
+                // End dot
+                if let lastTick = ticks.last {
+                    let x = padding + CGFloat(ticks.count - 1) * stepX
+                    let y = centerY - (lastTick * scaleFactor)
+                    
+                    Circle()
+                        .fill(accentColor)
+                        .frame(width: 10, height: 10)
+                        .shadow(color: accentColor, radius: 6)
+                        .position(x: x, y: y)
+                }
+            }
+        )
+    }
+    
+    // 2. HERO PNL - Big, prominent P&L display
+    private var heroPNLSection: some View {
+        VStack(spacing: 12) {
+            // Result badge
+            HStack(spacing: 8) {
+                Image(isProfitable ? "green-hit-button" : "red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 28, height: 28)
+                
+                Text(isProfitable ? "WINNER" : "LOSS")
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+                    .tracking(1.5)
+                    .foregroundColor(accentColor)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(
+                Capsule()
+                    .fill(accentColor.opacity(0.15))
+                    .overlay(Capsule().stroke(accentColor.opacity(0.3), lineWidth: 1.5))
+            )
+            
+            // Giant PNL number
+            Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(totalPNL)))")
+                .font(.system(size: 56, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(accentColor)
+                .shadow(color: accentColor.opacity(0.5), radius: 20)
+            
+            // Percentage
+            let pnlPercent = totalBuyAmount > 0 ? (totalPNL / totalBuyAmount) * 100 : 0
+            HStack(spacing: 6) {
+                Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                    .font(.system(size: 16, weight: .bold))
+                Text(String(format: "%.1f%%", abs(pnlPercent)))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .foregroundColor(accentColor.opacity(0.85))
+        }
+        .padding(.vertical, 16)
+    }
+    
+    // 3. TRADE INFO - Details about the trade
+    private var tradeInfoSection: some View {
+        VStack(spacing: 12) {
+            // Trade specs row
+            HStack(spacing: 12) {
+                tradeInfoPill(trade.asset, icon: nil)
+                tradeInfoPill(trade.displayLeverage, icon: nil)
+                tradeInfoPill(trade.direction.uppercased(), icon: nil, color: trade.direction.lowercased() == "long" ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35))
+            }
+            
+            // Stats grid
+            VStack(spacing: 8) {
+                HStack(spacing: 16) {
+                    tradeStatItem(label: "ENTRY", value: formatPrice(entryPrice))
+                    tradeStatItem(label: "EXIT", value: formatPrice(closePrice))
+                }
+                
+                HStack(spacing: 16) {
+                    tradeStatItem(label: "POSITION", value: "$\(String(format: "%.2f", totalBuyAmount))")
+                    tradeStatItem(label: "DURATION", value: formatDuration(tradeDuration))
+                }
+                
+                // Buys and Sells if any
+                if totalBuys > 1 || totalSells > 0 {
+                    HStack(spacing: 16) {
+                        if totalBuys > 1 {
+                            tradeStatItem(label: "BUYS", value: "\(totalBuys) ($\(String(format: "%.0f", totalBuyAmount)))", color: Color(red: 0.2, green: 0.95, blue: 0.5))
+                        }
+                        if totalSells > 0 {
+                            tradeStatItem(label: "SELLS", value: "\(totalSells) ($\(String(format: "%.0f", totalSellAmount)))", color: Color(red: 1.0, green: 0.35, blue: 0.35))
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.black.opacity(0.3))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+            )
+        }
+    }
+    
+    private func tradeInfoPill(_ text: String, icon: String?, color: Color = .white) -> some View {
+        HStack(spacing: 4) {
+            if let icon = icon {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+            }
+            Text(text)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+        }
+        .foregroundColor(color)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            Capsule()
+                .fill(color.opacity(0.15))
+        )
+    }
+    
+    private func tradeStatItem(label: String, value: String, color: Color = .white) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(0.5)
+                .foregroundColor(.white.opacity(0.4))
+            Text(value)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundColor(color.opacity(0.9))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    
+    // 4. ACTION BUTTONS - Share, Home, Spin Again
+    private var actionButtonsSection: some View {
+        VStack(spacing: 12) {
+            // Primary: Spin Again (if can afford)
+            if canSpinAgain {
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onSpinAgain()
+                }) {
+                    HStack(spacing: 10) {
+                        Image("HitOne-Logo-White")
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(height: 22)
+                        Text("SPIN AGAIN")
+                            .font(.system(size: 17, weight: .black, design: .rounded))
+                            .tracking(1)
+                    }
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                    )
+                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 12, y: 4)
+                }
+            }
+            
+            // Secondary row: Share + Home
+            HStack(spacing: 12) {
+                // Share button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onShare()
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                        Text("SHARE")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.white.opacity(0.1))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                }
+                
+                // Home button
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onHome()
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 16, weight: .bold))
+                        Text("HOME")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.white.opacity(0.1))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                }
+            }
+        }
+    }
+    
+    // MARK: - Compact Recap Views (Better Proportions)
+    
+    // Compact Chart Snapshot
+    private var compactChartSnapshot: some View {
+        GeometryReader { geo in
+            staticRecapChart(width: geo.size.width, height: geo.size.height)
+        }
+        .frame(height: 140)
+        .padding(.horizontal, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.35))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(accentColor.opacity(0.25), lineWidth: 1)
+        )
+    }
+    
+    // Static chart drawing - no animation, proper labels
+    private func staticRecapChart(width: CGFloat, height: CGFloat) -> some View {
+        // Downsample for cleaner charts on long trades
+        let ticks = downsampledTickHistory(maxPoints: 80)
+        guard ticks.count > 1 else {
+            return AnyView(
+                Text("No chart data")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundColor(.white.opacity(0.4))
+            )
+        }
+        
+        // Layout constants
+        let leftPadding: CGFloat = 50   // Space for ENTRY label
+        let rightPadding: CGFloat = 50  // Space for EXIT label
+        let topPadding: CGFloat = 20
+        let bottomPadding: CGFloat = 20
+        let usableWidth = width - leftPadding - rightPadding
+        let usableHeight = height - topPadding - bottomPadding
+        let stepX = usableWidth / CGFloat(ticks.count - 1)
+        
+        // Scaling
+        let minTick = ticks.min() ?? 0
+        let maxTick = ticks.max() ?? 0
+        let range = max(abs(minTick), abs(maxTick), 0.01)
+        let centerY = topPadding + usableHeight * 0.5
+        let scaleFactor = (usableHeight * 0.4) / range
+        
+        // First and last positions (use original tickHistory for accurate first/last)
+        let firstY = centerY - (tickHistory.first ?? 0) * scaleFactor
+        let lastY = centerY - (tickHistory.last ?? 0) * scaleFactor
+        let lastX = leftPadding + usableWidth
+        
+        // Calculate offset for mid-trade markers (based on original tick count)
+        let maxMarkerIndex = chartMarkers.map { $0.tickIndex }.max() ?? 0
+        let tickOffset = max(0, maxMarkerIndex - tickHistory.count + 1)
+        
+        return AnyView(
+            ZStack {
+                // Zero line reference
+                Path { path in
+                    path.move(to: CGPoint(x: leftPadding, y: centerY))
+                    path.addLine(to: CGPoint(x: lastX, y: centerY))
+                }
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                
+                // Chart line
+                Path { path in
+                    for (index, tick) in ticks.enumerated() {
+                        let x = leftPadding + CGFloat(index) * stepX
+                        let y = centerY - (tick * scaleFactor)
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                }
+                .stroke(
+                    accentColor,
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                )
+                
+                // Fill under line
+                Path { path in
+                    path.move(to: CGPoint(x: leftPadding, y: centerY))
+                    for (index, tick) in ticks.enumerated() {
+                        let x = leftPadding + CGFloat(index) * stepX
+                        let y = centerY - (tick * scaleFactor)
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    path.addLine(to: CGPoint(x: lastX, y: centerY))
+                    path.closeSubpath()
+                }
+                .fill(accentColor.opacity(0.1))
+                
+                // ENTRY label + marker (on chart start point)
+                VStack(spacing: 2) {
+                    Image("green-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 18, height: 18)
+                    Text("ENTRY")
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.8))
+                }
+                .position(x: leftPadding, y: firstY - 20)
+                
+                // Mid-trade markers (doubles/sells) - use proportional positioning
+                ForEach(chartMarkers) { marker in
+                    if marker.tickIndex > 0 && tickHistory.count > 1 {
+                        let adjustedIndex = marker.tickIndex - tickOffset
+                        // Convert original index to proportional X position
+                        let proportion = CGFloat(adjustedIndex) / CGFloat(tickHistory.count - 1)
+                        if proportion > 0 && proportion < 1 {
+                            let x = leftPadding + proportion * usableWidth
+                            // Get Y from original tick data for accuracy
+                            let originalY = adjustedIndex < tickHistory.count ? tickHistory[adjustedIndex] : 0
+                            let y = centerY - (originalY * scaleFactor)
+                            
+                            Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 16, height: 16)
+                                .shadow(color: marker.type.color.opacity(0.5), radius: 3)
+                                .position(x: x, y: y - 12)
+                        }
+                    }
+                }
+                
+                // EXIT label + marker (on chart end point)
+                VStack(spacing: 2) {
+                    Image("red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 18, height: 18)
+                    Text("EXIT")
+                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.8))
+                }
+                .position(x: lastX, y: lastY - 20)
+            }
+        )
+    }
+    
+    // Compact Hero PNL - Tighter spacing
+    private var compactHeroPNL: some View {
+        VStack(spacing: 4) {
+            // Result badge - smaller
+            HStack(spacing: 5) {
+                Image(isProfitable ? "green-hit-button" : "red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
+                
+                Text(isProfitable ? "WINNER" : "LOSS")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(1)
+                    .foregroundColor(accentColor)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(accentColor.opacity(0.15))
+                    .overlay(Capsule().stroke(accentColor.opacity(0.3), lineWidth: 1))
+            )
+            
+            // PNL number - slightly smaller
+            Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(totalPNL)))")
+                .font(.system(size: 46, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(accentColor)
+                .shadow(color: accentColor.opacity(0.5), radius: 12)
+            
+            // Percentage
+            let pnlPercent = totalBuyAmount > 0 ? (totalPNL / totalBuyAmount) * 100 : 0
+            HStack(spacing: 4) {
+                Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
+                    .font(.system(size: 13, weight: .bold))
+                Text(String(format: "%.1f%%", abs(pnlPercent)))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .foregroundColor(accentColor.opacity(0.8))
+        }
+    }
+    
+    // Compact Trade Info - Better proportions
+    private var compactTradeInfo: some View {
+        HStack(spacing: 0) {
+            // Entry
+            VStack(spacing: 3) {
+                Text("ENTRY")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(formatCompactPrice(entryPrice))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 36)
+            
+            // Exit
+            VStack(spacing: 3) {
+                Text("EXIT")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(formatCompactPrice(closePrice))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 36)
+            
+            // Position
+            VStack(spacing: 3) {
+                Text("POSITION")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text("$\(String(format: "%.0f", totalBuyAmount))")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            
+            Rectangle()
+                .fill(Color.white.opacity(0.2))
+                .frame(width: 1, height: 36)
+            
+            // Duration
+            VStack(spacing: 3) {
+                Text("DURATION")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.5))
+                Text(formatCompactDuration(tradeDuration))
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.35))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+        )
+    }
+    
+    // Compact Action Buttons - Better sizing
+    private var compactActionButtons: some View {
+        VStack(spacing: 8) {
+            // Primary: Spin Again (if can afford)
+            if canSpinAgain {
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onSpinAgain()
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
+                            .font(.system(size: 18, weight: .bold))
+                        Text("SPIN AGAIN")
+                            .font(.system(size: 15, weight: .black, design: .rounded))
+                            .tracking(0.5)
+                    }
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color(red: 0.2, green: 0.95, blue: 0.5))
+                    )
+                    .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 8, y: 2)
+                }
+            }
+            
+            // Secondary row: Home (left) + Share (right)
+            HStack(spacing: 8) {
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onHome()
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "house.fill")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("HOME")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.white.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                }
+                
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    onShare()
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("SHARE")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.white.opacity(0.12))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                }
+            }
+        }
+    }
+    
+    private func formatCompactPrice(_ price: Double) -> String {
+        if price >= 1000 {
+            return String(format: "$%.0f", price)
+        } else if price >= 1 {
+            return String(format: "$%.2f", price)
+        } else {
+            return String(format: "$%.4f", price)
+        }
+    }
+    
+    private func formatCompactDuration(_ duration: TimeInterval) -> String {
+        let minutes = Int(duration) / 60
+        let seconds = Int(duration) % 60
+        if minutes > 0 {
+            return "\(minutes)m \(seconds)s"
+        }
+        return "\(seconds)s"
+    }
+    
+    // MARK: - Legacy Receipt Sections (kept for reference)
     
     private var receiptHeader: some View {
         VStack(spacing: 6) {
@@ -2402,6 +3052,56 @@ struct TradeRecapView: View {
             return String(format: "%d.%ds", seconds, tenths)
         }
     }
+    
+    /// Downsample tick history for cleaner charts on long trades
+    /// Uses LTTB-inspired algorithm to preserve visual shape while reducing points
+    private func downsampledTickHistory(maxPoints: Int = 80) -> [CGFloat] {
+        guard tickHistory.count > maxPoints else { return tickHistory }
+        
+        var result: [CGFloat] = []
+        let bucketSize = CGFloat(tickHistory.count - 2) / CGFloat(maxPoints - 2)
+        
+        // Always keep first point
+        result.append(tickHistory.first!)
+        
+        // Process middle points using bucket averaging with peak preservation
+        for i in 0..<(maxPoints - 2) {
+            let bucketStart = Int(CGFloat(i) * bucketSize) + 1
+            let bucketEnd = min(Int(CGFloat(i + 1) * bucketSize) + 1, tickHistory.count - 1)
+            
+            guard bucketStart < bucketEnd else { continue }
+            
+            // Find the point with maximum deviation from average (preserves peaks/valleys)
+            var sum: CGFloat = 0
+            var maxDeviation: CGFloat = 0
+            var selectedValue: CGFloat = tickHistory[bucketStart]
+            
+            for j in bucketStart..<bucketEnd {
+                sum += tickHistory[j]
+            }
+            let avg = sum / CGFloat(bucketEnd - bucketStart)
+            
+            for j in bucketStart..<bucketEnd {
+                let deviation = abs(tickHistory[j] - avg)
+                if deviation > maxDeviation {
+                    maxDeviation = deviation
+                    selectedValue = tickHistory[j]
+                }
+            }
+            
+            // If all points are similar, use the average for smoothness
+            if maxDeviation < 0.001 {
+                selectedValue = avg
+            }
+            
+            result.append(selectedValue)
+        }
+        
+        // Always keep last point
+        result.append(tickHistory.last!)
+        
+        return result
+    }
 }
 
 // MARK: - Animated Clip View (for video generation)
@@ -2618,6 +3318,56 @@ struct AnimatedClipViewWithProgress: View {
             let value = tickHistory[lowerIndex] + (tickHistory[upperIndex] - tickHistory[lowerIndex]) * smoothFraction
             result.append(value)
         }
+        
+        return result
+    }
+    
+    /// Downsample tick history for cleaner charts on long trades
+    /// Uses LTTB-inspired algorithm to preserve visual shape while reducing points
+    private func downsampledTickHistory(maxPoints: Int = 80) -> [CGFloat] {
+        guard tickHistory.count > maxPoints else { return tickHistory }
+        
+        var result: [CGFloat] = []
+        let bucketSize = CGFloat(tickHistory.count - 2) / CGFloat(maxPoints - 2)
+        
+        // Always keep first point
+        result.append(tickHistory.first!)
+        
+        // Process middle points using bucket averaging with peak preservation
+        for i in 0..<(maxPoints - 2) {
+            let bucketStart = Int(CGFloat(i) * bucketSize) + 1
+            let bucketEnd = min(Int(CGFloat(i + 1) * bucketSize) + 1, tickHistory.count - 1)
+            
+            guard bucketStart < bucketEnd else { continue }
+            
+            // Find the point with maximum deviation from average (preserves peaks/valleys)
+            var sum: CGFloat = 0
+            var maxDeviation: CGFloat = 0
+            var selectedValue: CGFloat = tickHistory[bucketStart]
+            
+            for j in bucketStart..<bucketEnd {
+                sum += tickHistory[j]
+            }
+            let avg = sum / CGFloat(bucketEnd - bucketStart)
+            
+            for j in bucketStart..<bucketEnd {
+                let deviation = abs(tickHistory[j] - avg)
+                if deviation > maxDeviation {
+                    maxDeviation = deviation
+                    selectedValue = tickHistory[j]
+                }
+            }
+            
+            // If all points are similar, use the average for smoothness
+            if maxDeviation < 0.001 {
+                selectedValue = avg
+            }
+            
+            result.append(selectedValue)
+        }
+        
+        // Always keep last point
+        result.append(tickHistory.last!)
         
         return result
     }

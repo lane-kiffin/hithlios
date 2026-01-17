@@ -342,22 +342,14 @@ struct FullscreenChartBackground: View {
         .frame(width: width, height: height)
     }
     
-    // MARK: - Entry Line
+    // MARK: - Zero Line (Entry reference, no label - emotional telemetry)
     private func fullscreenEntryLine(width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            // Dashed entry line at center
-            Path { path in
-                path.move(to: CGPoint(x: 0, y: height * 0.5))
-                path.addLine(to: CGPoint(x: width, y: height * 0.5))
-            }
-            .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [6, 6]))
-            
-            // Entry label
-            Text("ENTRY")
-                .font(.system(size: 8, weight: .bold, design: .rounded))
-                .foregroundColor(.white.opacity(0.2))
-                .position(x: 30, y: height * 0.5 - 10)
+        // Subtle zero reference line - no label needed, just a faint guide
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: height * 0.5))
+            path.addLine(to: CGPoint(x: width, y: height * 0.5))
         }
+        .stroke(Color.white.opacity(0.08), lineWidth: 1)
         .frame(width: width, height: height)
     }
     
@@ -670,8 +662,8 @@ struct FullscreenChartBackground: View {
             cometTrailParticles.removeAll { $0.id == id }
         }
         
-        // Limit particle count
-        if cometTrailParticles.count > 15 {
+        // Limit particle count (keep it lean for performance)
+        if cometTrailParticles.count > 8 {
             cometTrailParticles.removeFirst()
         }
     }

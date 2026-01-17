@@ -520,18 +520,18 @@ struct TradeReplayView: View {
         }
     }
     
-    // MARK: - Generate Replay Clip (Uses SlotMachineClipGenerator for Vegas-style reveal)
+    // MARK: - Generate Replay Clip (Uses HypeClipGenerator for streetwear drop style)
     private func generateReplayClip() {
         isGeneratingClip = true
         stopPlayback()
         
         Task { @MainActor in
-            // Use SlotMachineClipGenerator for Vegas-style slot machine reveal
-            guard let videoURL = await SlotMachineClipGenerator.generateClip(
+            // Use HypeClipGenerator for hypebeast/streetwear drop style
+            guard let videoURL = await HypeClipGenerator.generateClip(
                 trade: trade,
                 profileImage: profileImage
             ) else {
-                print("❌ Failed to generate slot machine clip")
+                print("❌ Failed to generate hype clip")
                 isGeneratingClip = false
                 return
             }

@@ -367,11 +367,11 @@ struct LoginView: View {
     
     // MARK: - Confetti Animation Loop
     private func animateConfetti() {
-        // Run animation for ~2 seconds
+        // Run animation for ~2 seconds at 45fps (plenty smooth, saves CPU)
         var frameCount = 0
-        let maxFrames = 120 // ~2s at 60fps
+        let maxFrames = 90 // ~2s at 45fps
         
-        Timer.scheduledTimer(withTimeInterval: 1/60, repeats: true) { timer in
+        Timer.scheduledTimer(withTimeInterval: 1/45, repeats: true) { timer in
             frameCount += 1
             
             if frameCount >= maxFrames || confettiParticles.isEmpty {
@@ -382,12 +382,12 @@ struct LoginView: View {
             }
             
             for i in 0..<confettiParticles.count {
-                // Apply physics
+                // Apply physics (adjusted for 45fps)
                 confettiParticles[i].x += confettiParticles[i].velocityX
                 confettiParticles[i].y += confettiParticles[i].velocityY
-                confettiParticles[i].velocityY += 0.3 // Gravity
-                confettiParticles[i].velocityX *= 0.98 // Air resistance
-                confettiParticles[i].opacity -= 0.012 // Fade out
+                confettiParticles[i].velocityY += 0.4 // Gravity (stronger at 45fps)
+                confettiParticles[i].velocityX *= 0.97 // Air resistance
+                confettiParticles[i].opacity -= 0.016 // Fade out (faster at 45fps)
             }
         }
     }

@@ -123,6 +123,7 @@ struct SlotMachineView: View {
                 // Minimal header
                 minimalHeader
                     .padding(.top, AdaptiveLayout.fineScaled(8))
+                    .padding(.bottom, AdaptiveLayout.fineScaled(16))
                 
                 if gameState.hasActiveTrade, let trade = gameState.currentTrade {
                     // ACTIVE TRADE LAYOUT (after spin complete)
@@ -499,11 +500,8 @@ struct SlotMachineView: View {
             }
             .padding(.bottom, AdaptiveLayout.scaled(32))
             
-            // Center content area
+            // Center content area - NO live indicator during spin
             VStack(spacing: AdaptiveLayout.sectionSpacing) {
-                // Live indicator
-                LiveMarketIndicator(isTradeActive: false)
-                
                 // Slot Machine - shows spinning/locking (scaled up slightly more on iPad)
                 SlotMachine(gameState: gameState)
                     .scaleEffect(DeviceIdiom.isIPad ? 1.1 : 1.15)
@@ -545,114 +543,215 @@ struct SlotMachineView: View {
             }
         }()
         
-        // UNIFIED VIEW - Everything blends together
+        // PRO MODE vs DEFAULT MODE - completely different layouts
+        let isProMode = SettingsManager.shared.proModeEnabled
+        
         ZStack {
-            // LAYER 1: Fullscreen Chart Background (only during live trade, stops during recap)
-            // Chart is constrained to middle zone - never overlaps top slots or bottom buttons
-            if !showRecap {
-                FullscreenChartBackground(
-                    pnl: gameState.displayPNL,
-                    betAmount: gameState.currentPrincipal,
-                    tradeStartTime: trade.timestamp,
-                    markers: gameState.chartMarkers,
-                    onTickUpdate: { tickCount in
-                        gameState.chartTickCount = tickCount
-                    },
-                    onHistoryUpdate: { history in
-                        gameState.finalTickHistory = history
-                    },
-                    bottomInset: 260,  // More space for buttons
-                    topInset: 320      // More space for slots + PNL display
-                )
-                .ignoresSafeArea()
-                .opacity(1.0 - revealProgress * 0.8)  // Fade to 20% opacity during reveal
-                .blur(radius: revealProgress * 8)      // Subtle blur during reveal
-            }
-            
-            // LAYER 2: Main UI
-            VStack(spacing: 0) {
-                // Top: Slot Machine (always visible, scales up during reveal)
-                SlotMachine(gameState: gameState)
-                    .padding(.top, AdaptiveLayout.fineScaled(8))
-                    .scaleEffect(1.0 + CGFloat(revealProgress) * 0.08)  // Subtle scale during reveal
+            // ═══════════════════════════════════════════════════════════════
+            // PRO MODE: Fullscreen chart + Floating PNL + Swipe drawer
+            // ═══════════════════════════════════════════════════════════════
+            if isProMode {
+                let isClosingState = gameState.isClosing
+                let showRecapContent = gameState.spinProgress == .directionRevealed ||
+                                       gameState.spinProgress == .fullyRevealed
                 
-                // Flexible space between slots and content
-                Spacer()
-                    .frame(minHeight: 20, maxHeight: isRevealing ? 30 : 60)
-                
-                // LIVE TRADE CONTENT - Fades out during reveal
-                if !showRecap {
-                    // Floating PNL Display (with micro-fluctuation like old card chart)
-                    let pnlPercent = gameState.currentPrincipal > 0 ? (gameState.displayPNL / gameState.currentPrincipal) * 100 : 0
-                    FloatingPNLDisplay(
+                // Fullscreen Chart Background (only during live trade, not recap)
+                if !showRecapContent {
+                    FullscreenChartBackground(
                         pnl: gameState.displayPNL,
-                        pnlPercent: pnlPercent,
-                        elapsedTime: Date().timeIntervalSince(trade.timestamp),
-                        betAmount: gameState.currentPrincipal
+                        betAmount: gameState.currentPrincipal,
+                        tradeStartTime: trade.timestamp,
+                        markers: gameState.chartMarkers,
+                        onTickUpdate: { tickCount in
+                            // Only update if not closing
+                            if !gameState.isClosing {
+                                gameState.chartTickCount = tickCount
+                            }
+                        },
+                        onHistoryUpdate: { history in
+                            // Only update if not closing - freeze history for recap
+                            if !gameState.isClosing {
+                                gameState.finalTickHistory = history
+                            }
+                        },
+                        bottomInset: 180,
+                        topInset: 280
                     )
-                    .padding(.horizontal, AdaptiveLayout.horizontalPadding)
-                    .opacity(1.0 - revealProgress)
-                    .scaleEffect(1.0 - CGFloat(revealProgress) * 0.1)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .ignoresSafeArea()
+                    .opacity(isClosingState ? 0.3 : 1.0)
+                    .blur(radius: isClosingState ? 4 : 0)
+                    .animation(.easeOut(duration: 0.5), value: isClosingState)
                 }
                 
-                Spacer()
-                
-                // BOTTOM CONTENT - Either buttons or recap
-                if showRecap {
-                    // RECAP CARD - Slides up smoothly
-                    priceRevealCard(trade: trade)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .bottom).combined(with: .opacity),
-                            removal: .opacity
-                        ))
-                        .padding(.bottom, AdaptiveLayout.scaled(20))
-                } else {
-                    // LIVE TRADE CONTROLS - Swipe-up drawer
-                        if !isRevealing {
-                            let canDouble = gameState.backendPositionId != nil && gameState.balance >= gameState.betAmount && !gameState.isAddingToPosition && !gameState.isSellingHalf
-                            let canSellHalf = gameState.backendPositionId != nil && !gameState.subPositions.isEmpty && !gameState.isAddingToPosition && !gameState.isSellingHalf
-                            
-                        SwipeUpControlsDrawer(
-                                canBuyMore: canDouble,
-                                canSellHalf: canSellHalf,
-                                isAddingToPosition: gameState.isAddingToPosition,
-                                isSellingHalf: gameState.isSellingHalf,
-                                isClosing: gameState.isClosing,
-                                currentPNL: gameState.displayPNL,
-                                currentPrincipal: gameState.currentPrincipal,
-                            balance: gameState.balance,
-                            realizedPNL: gameState.realizedPNL,
-                                onBuyMore: {
-                                    gameState.doubleDown()
-                                },
-                                onSellHalf: {
-                                    _ = gameState.sellHalf()
-                                },
-                                onClose: {
-                                    withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
-                                        gameState.closePosition(userId: privyManager.userId)
-                                    }
-                                },
-                                onShare: {
-                                    showLiveShareCard = true
-                            },
-                            isExpanded: $isDrawerExpanded
-                            )
-                        .padding(.horizontal, 8)  // Minimal padding for full-width feel
-                        .opacity(1.0 - revealProgress)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                        } else {
-                            // During reveal (before recap) - show subtle progress
-                            VStack(spacing: 8) {
-                                Text("UNLOCKING YOUR TRADE")
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .tracking(1.5)
-                                    .foregroundColor(.white.opacity(0.5))
+                // Pro Mode UI Layer
+                VStack(spacing: 0) {
+                    SlotMachine(gameState: gameState)
+                        .padding(.top, AdaptiveLayout.fineScaled(8))
+                    
+                    // CONTENT AREA - switches between live trade and recap
+                    GeometryReader { geo in
+                        ZStack(alignment: .top) {
+                            // Live trade controls (fade out during closing)
+                            if !showRecapContent {
+                                VStack(spacing: 0) {
+                                    Spacer()
+                                        .frame(minHeight: 20, maxHeight: 60)
+                                    
+                                    // Floating PNL Display
+                                    let pnlPercent = gameState.currentPrincipal > 0 ? (gameState.displayPNL / gameState.currentPrincipal) * 100 : 0
+                                    FloatingPNLDisplay(
+                                        pnl: gameState.displayPNL,
+                                        pnlPercent: pnlPercent,
+                                        elapsedTime: Date().timeIntervalSince(trade.timestamp),
+                                        betAmount: gameState.currentPrincipal
+                                    )
+                                    .padding(.horizontal, AdaptiveLayout.horizontalPadding)
+                                    
+                                    Spacer()
+                                    
+                                    // Swipe controls
+                                    let canDouble = gameState.backendPositionId != nil && gameState.balance >= gameState.betAmount && !gameState.isAddingToPosition && !gameState.isSellingHalf
+                                    let canSellHalf = gameState.backendPositionId != nil && !gameState.subPositions.isEmpty && !gameState.isAddingToPosition && !gameState.isSellingHalf
+                                    
+                                    SwipeUpControlsDrawer(
+                                        canBuyMore: canDouble,
+                                        canSellHalf: canSellHalf,
+                                        isAddingToPosition: gameState.isAddingToPosition,
+                                        isSellingHalf: gameState.isSellingHalf,
+                                        isClosing: gameState.isClosing,
+                                        currentPNL: gameState.displayPNL,
+                                        currentPrincipal: gameState.currentPrincipal,
+                                        balance: gameState.balance,
+                                        realizedPNL: gameState.realizedPNL,
+                                        onBuyMore: { gameState.doubleDown() },
+                                        onSellHalf: { _ = gameState.sellHalf() },
+                                        onClose: {
+                                            withAnimation(.easeOut(duration: 0.5)) {
+                                                gameState.closePosition(userId: privyManager.userId)
+                                            }
+                                        },
+                                        onShare: { showLiveShareCard = true },
+                                        isExpanded: $isDrawerExpanded
+                                    )
+                                    .padding(.horizontal, 8)
+                                }
+                                .opacity(isClosingState ? 0.3 : 1.0)
+                                .animation(.easeOut(duration: 0.5), value: isClosingState)
+                                .allowsHitTesting(!isClosingState)
                             }
-                        .frame(height: 80)
-                            .transition(.opacity)
+                            
+                            // Recap - same as default mode
+                            if showRecapContent {
+                                priceRevealCard(trade: trade)
+                                    .padding(.top, 8)
+                                    .transition(.opacity.animation(.easeIn(duration: 0.3)))
+                            }
                         }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    }
+                }
+            }
+            // ═══════════════════════════════════════════════════════════════
+            // DEFAULT MODE: Smooth transition
+            // 1. User presses CLOSE → Chart and controls fade out smoothly
+            // 2. Trade closes → Slots unlock (they stay in place at top)
+            // 3. Recap fades in progressively underneath
+            // ═══════════════════════════════════════════════════════════════
+            else {
+                let isClosingState = gameState.isClosing
+                
+                // Calculate smooth opacity for trade elements
+                // Fade from 1.0 → 0.0 over closing period
+                let tradeElementsOpacity: Double = {
+                    if showRecap { return 0.0 }  // Fully hidden after recap shows
+                    if isRevealing { return 0.0 }  // Hidden during reveal
+                    if isClosingState { return 0.3 }  // Fading during close
+                    return 1.0  // Fully visible during live trade
+                }()
+                
+                // Only show recap after last slot starts unlocking
+                let showRecapContent = gameState.spinProgress == .directionRevealed || 
+                                       gameState.spinProgress == .fullyRevealed
+                
+                VStack(spacing: 0) {
+                    // SLOTS - Fixed at top, never moves
+                    SlotMachine(gameState: gameState)
+                        .padding(.top, AdaptiveLayout.fineScaled(4))
+                    
+                    // CONTENT AREA - Fixed height container prevents layout jumps
+                    GeometryReader { geo in
+                        ZStack(alignment: .top) {
+                            // Trade Card + Buttons - always in view tree, controlled by opacity
+                            let pnlPercent = gameState.currentPrincipal > 0 ? (gameState.displayPNL / gameState.currentPrincipal) * 100 : 0
+                            
+                            VStack(spacing: 0) {
+                                UnifiedTradeCard(
+                                    pnl: gameState.displayPNL,
+                                    pnlPercent: pnlPercent,
+                                    elapsedTime: Date().timeIntervalSince(trade.timestamp),
+                                    tradeStartTime: trade.timestamp,
+                                    betAmount: gameState.currentPrincipal,
+                                    markers: gameState.chartMarkers,
+                                    balance: gameState.balance,
+                                    positionSize: gameState.currentPrincipal,
+                                    realizedPNL: gameState.realizedPNL,
+                                    onTickUpdate: { tickCount in
+                                        // Only update if not closing
+                                        if !gameState.isClosing {
+                                            gameState.chartTickCount = tickCount
+                                        }
+                                    },
+                                    onHistoryUpdate: { history in
+                                        // Only update if not closing - freeze history for recap
+                                        if !gameState.isClosing {
+                                            gameState.finalTickHistory = history
+                                        }
+                                    },
+                                    isCelebratingMilestone: showMilestoneBanner,
+                                    positionChangeType: chartOverlayText != nil ? chartOverlayType : nil,
+                                    positionChangeAmount: chartOverlayText
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.top, 16)
+                                
+                                Spacer(minLength: 12)
+                                
+                                let canDouble = gameState.backendPositionId != nil && gameState.balance >= gameState.betAmount && !gameState.isAddingToPosition && !gameState.isSellingHalf
+                                let canSellHalf = gameState.backendPositionId != nil && !gameState.subPositions.isEmpty && !gameState.isAddingToPosition && !gameState.isSellingHalf
+                                
+                                InlineTradeControls(
+                                    canBuyMore: canDouble,
+                                    canSellHalf: canSellHalf,
+                                    isAddingToPosition: gameState.isAddingToPosition,
+                                    isSellingHalf: gameState.isSellingHalf,
+                                    isClosing: gameState.isClosing,
+                                    currentPNL: gameState.displayPNL,
+                                    currentPrincipal: gameState.currentPrincipal,
+                                    balance: gameState.balance,
+                                    realizedPNL: gameState.realizedPNL,
+                                    onBuyMore: { gameState.doubleDown() },
+                                    onSellHalf: { _ = gameState.sellHalf() },
+                                    onClose: {
+                                        gameState.closePosition(userId: privyManager.userId)
+                                    },
+                                    onShare: { showLiveShareCard = true }
+                                )
+                                .padding(.horizontal, 8)
+                            }
+                            .opacity(tradeElementsOpacity)
+                            .animation(.easeInOut(duration: 0.5), value: isClosingState)
+                            .animation(.easeOut(duration: 0.3), value: isRevealing)
+                            .allowsHitTesting(tradeElementsOpacity > 0.5)  // Disable interaction when fading
+                            
+                            // Recap - fades in after slots unlock
+                            if showRecapContent {
+                                priceRevealCard(trade: trade)
+                                    .padding(.top, 8)
+                                    .transition(.opacity.animation(.easeIn(duration: 0.3)))
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                    }
                 }
             }
             
@@ -673,29 +772,29 @@ struct SlotMachineView: View {
         }
         .contentShape(Rectangle())  // Make entire area interactive
         .gesture(
-            // Global swipe gesture for drawer control
-            DragGesture(minimumDistance: 30)
+            // Global swipe gesture for drawer control - fast and snappy
+            DragGesture(minimumDistance: 50)
                 .onEnded { value in
                     let verticalMovement = value.translation.height
                     let velocity = value.predictedEndTranslation.height - value.translation.height
                     
                     // Swipe up = expand drawer (negative Y)
-                    if verticalMovement < -40 || velocity < -150 {
-                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 25)) {
+                    if verticalMovement < -60 || velocity < -250 {
+                        withAnimation(.interpolatingSpring(stiffness: 500, damping: 35)) {
                             isDrawerExpanded = true
                         }
                         HapticManager.shared.impact(style: .medium, intensity: 0.7)
                     }
                     // Swipe down = collapse drawer (positive Y)
-                    else if verticalMovement > 40 || velocity > 150 {
-                        withAnimation(.interpolatingSpring(stiffness: 300, damping: 25)) {
+                    else if verticalMovement > 60 || velocity > 250 {
+                        withAnimation(.interpolatingSpring(stiffness: 500, damping: 35)) {
                             isDrawerExpanded = false
                         }
-                        HapticManager.shared.impact(style: .light, intensity: 0.5)
+                        HapticManager.shared.selectionChanged()
                     }
                 }
         )
-        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: gameState.spinProgress)
+        .animation(.interpolatingSpring(stiffness: 350, damping: 30), value: gameState.spinProgress)
     }
     
     // MARK: - Focus Mode Footer Info
@@ -751,42 +850,21 @@ struct SlotMachineView: View {
         )
     }
     
-    // MARK: - Chart Overlay View (Buy/Sell animation) - Now Fullscreen
+    // MARK: - Chart Overlay View (Subtle edge glow only - no fullscreen overlay)
+    // The chart markers + card glow + haptic tells the story
     private var chartOverlayView: some View {
-        ZStack {
-            // Fullscreen tint pulse
-            Rectangle()
-                .fill(chartOverlayType.color.opacity(0.25))
-                .ignoresSafeArea()
-                .opacity(actionOverlayOpacity)
-            
-            // Massive amount text
-            VStack(spacing: 12) {
-                // Action label
-                Text(chartOverlayType == .buy ? "DOUBLED DOWN" : "SOLD 50%")
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .tracking(3)
-                    .foregroundColor(.white.opacity(0.8))
-                
-                // Huge amount
-                if let text = chartOverlayText {
-                    Text(text)
-                        .font(.system(size: 72, weight: .black, design: .rounded))
-                        .foregroundColor(.white)
-                        .shadow(color: chartOverlayType.color, radius: 20)
-                        .shadow(color: chartOverlayType.color.opacity(0.5), radius: 40)
-                }
-            }
-            .scaleEffect(actionOverlayScale)
-            .opacity(actionOverlayOpacity)
-        }
+        EmptyView() // Removed - using card glow effect instead
     }
     
-    // MARK: - Milestone Banner (slides down from top)
+    // MARK: - Milestone Banner (REMOVED - using P&L glow burst instead)
     private var milestoneBannerView: some View {
+        EmptyView() // Removed - the P&L number celebrates itself now
+    }
+    
+    // Legacy banner view structure kept for reference but not used
+    private var _legacyMilestoneBannerView: some View {
         VStack {
             HStack(spacing: 12) {
-                // Fire emoji for excitement
                 Text("🔥")
                     .font(.system(size: 28))
                 
@@ -811,26 +889,23 @@ struct SlotMachineView: View {
             .padding(.vertical, 16)
             .background(
                 RoundedRectangle(cornerRadius: 20)
-                    .fill(Color.black.opacity(0.85))
+                    .fill(Color.black.opacity(0.9))
                     .overlay(
                         RoundedRectangle(cornerRadius: 20)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [Color(red: 0.2, green: 0.95, blue: 0.5), Color(red: 1.0, green: 0.8, blue: 0.2)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                ),
-                                lineWidth: 2
-                            )
+                            .stroke(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.7), lineWidth: 2)
                     )
             )
-            .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4), radius: 20)
+            // Simplified shadow - smaller radius for better performance
+            .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.3), radius: 10, y: 4)
             .padding(.horizontal, 20)
             .padding(.top, 60)
             
             Spacer()
         }
-        .transition(.move(edge: .top).combined(with: .opacity))
+        .transition(.asymmetric(
+            insertion: .move(edge: .top).combined(with: .opacity),
+            removal: .opacity
+        ))
     }
     
     // MARK: - Confetti Overlay (for big milestones)
@@ -852,81 +927,73 @@ struct SlotMachineView: View {
         .ignoresSafeArea()
     }
     
-    // MARK: - Trigger Action Overlay (Double Down / Sell 50%)
+    // MARK: - Trigger Action Feedback (Double Down / Sell 50%)
+    // Subtle: Chart marker + Card glow + Haptic + Sound - no fullscreen overlay
     private func triggerActionOverlay(amount: String, type: ChartOverlayType) {
         actionOverlayAmount = amount
         actionOverlayType = type
-        chartOverlayText = amount
         chartOverlayType = type
         
-        // Reset state
-        actionOverlayScale = 0.3
-        actionOverlayOpacity = 0
-        
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-            actionOverlayScale = 1.0
-            actionOverlayOpacity = 1.0
-        }
-        
-        // Haptic
-        HapticManager.shared.impact(style: .heavy, intensity: 1.0)
-        
-        // Pulse effect
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                actionOverlayScale = 1.1
+        // Strong haptic pattern
+        if type == .buy {
+            // Double down: satisfying "cha-ching" pattern
+            HapticManager.shared.impact(style: .heavy, intensity: 1.0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                HapticManager.shared.impact(style: .medium, intensity: 0.7)
             }
+        } else {
+            // Sell half: quick confirmation
+            HapticManager.shared.impact(style: .medium, intensity: 0.8)
         }
         
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                actionOverlayScale = 1.0
-            }
-        }
+        // Trigger card edge glow (handled by state change in UnifiedTradeCard)
+        // The chart marker is already added when the action happens
         
-        // Fade out
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            withAnimation(.easeOut(duration: 0.3)) {
-                actionOverlayOpacity = 0
-                actionOverlayScale = 1.2
-            }
-        }
-        
-        // Clear
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+        // Brief state for any listeners
+        chartOverlayText = amount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             chartOverlayText = nil
         }
     }
     
     // MARK: - Trigger Milestone Celebration
+    // New: P&L glow burst + edge flash + haptic - no banner
     private func triggerMilestoneCelebration(percent: Double, pnlAmount: String) {
         milestoneBannerPercent = percent
         milestoneBannerText = pnlAmount
         
-        // Big milestones (50%+) get confetti
-        if percent >= 50 {
+        // Haptic pattern based on milestone size
+        if percent >= 100 {
+            // 100%+ = Big celebration haptic
+            HapticManager.shared.impact(style: .heavy, intensity: 1.0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                HapticManager.shared.impact(style: .heavy, intensity: 1.0)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                HapticManager.shared.impact(style: .medium, intensity: 0.8)
+            }
+            // Keep confetti for really big wins
             triggerConfetti()
-        }
-        
-        // Show banner
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
-            showMilestoneBanner = true
-        }
-        
-        // Haptic pattern
-        HapticManager.shared.impact(style: .heavy, intensity: 1.0)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        } else if percent >= 50 {
+            // 50%+ = Strong double tap
+            HapticManager.shared.impact(style: .heavy, intensity: 0.9)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                HapticManager.shared.impact(style: .medium, intensity: 0.7)
+            }
+        } else if percent >= 25 {
+            // 25%+ = Medium celebration
             HapticManager.shared.impact(style: .medium, intensity: 0.8)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        } else {
+            // 10%+ = Soft chime feel
             HapticManager.shared.impact(style: .light, intensity: 0.6)
         }
         
-        // Hide banner after 2.5s
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                showMilestoneBanner = false
-            }
+        // Trigger P&L glow burst + edge flash (state passed to UnifiedTradeCard)
+        showMilestoneBanner = true
+        
+        // Clear milestone state after brief moment
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            showMilestoneBanner = false
         }
     }
     
@@ -947,7 +1014,7 @@ struct SlotMachineView: View {
         let screenWidth = UIScreen.main.bounds.width
         let screenHeight = UIScreen.main.bounds.height
         
-        for _ in 0..<80 {
+        for _ in 0..<45 {
             let particle = MilestoneConfettiParticle(
                 x: CGFloat.random(in: 0...screenWidth),
                 y: -20,
@@ -974,24 +1041,25 @@ struct SlotMachineView: View {
     
     // MARK: - Animate Confetti Particles
     private func animateConfetti() {
-        // Simple frame-based animation
-        Timer.scheduledTimer(withTimeInterval: 1/60, repeats: true) { timer in
+        // 45fps is plenty smooth for falling confetti, saves CPU
+        Timer.scheduledTimer(withTimeInterval: 1/45, repeats: true) { timer in
             guard showConfetti else {
                 timer.invalidate()
                 return
             }
             
             for i in confettiParticles.indices {
+                // Physics adjusted for 45fps
                 confettiParticles[i].y += confettiParticles[i].velocityY
                 confettiParticles[i].x += confettiParticles[i].velocityX
-                confettiParticles[i].rotation += confettiParticles[i].rotationSpeed
-                confettiParticles[i].velocityY += 0.2  // Gravity
-                confettiParticles[i].velocityX *= 0.99  // Air resistance
+                confettiParticles[i].rotation += confettiParticles[i].rotationSpeed * 1.3
+                confettiParticles[i].velocityY += 0.27  // Gravity (stronger at 45fps)
+                confettiParticles[i].velocityX *= 0.985  // Air resistance
                 
                 // Fade out at bottom
                 let screenHeight = UIScreen.main.bounds.height
                 if confettiParticles[i].y > screenHeight * 0.7 {
-                    confettiParticles[i].opacity = max(0, confettiParticles[i].opacity - 0.02)
+                    confettiParticles[i].opacity = max(0, confettiParticles[i].opacity - 0.027)
                 }
             }
         }

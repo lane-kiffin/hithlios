@@ -424,18 +424,20 @@ struct StreakConfettiView: View {
     }
     
     private func animateParticles(screenHeight: CGFloat) {
-        Timer.scheduledTimer(withTimeInterval: 1/60, repeats: true) { timer in
+        // 45fps is smooth enough for falling particles, saves CPU
+        Timer.scheduledTimer(withTimeInterval: 1/45, repeats: true) { timer in
             var allOffscreen = true
             
             for i in 0..<particles.count {
+                // Physics adjusted for 45fps
                 particles[i].x += particles[i].velocityX
                 particles[i].y += particles[i].velocityY
-                particles[i].velocityY += 0.15
-                particles[i].velocityX *= 0.99
-                particles[i].rotation += particles[i].rotationSpeed
+                particles[i].velocityY += 0.20  // Stronger gravity at 45fps
+                particles[i].velocityX *= 0.985
+                particles[i].rotation += particles[i].rotationSpeed * 1.3
                 
                 if particles[i].y > screenHeight * 0.7 {
-                    particles[i].opacity = max(0, particles[i].opacity - 0.02)
+                    particles[i].opacity = max(0, particles[i].opacity - 0.027)  // Faster fade at 45fps
                 }
                 
                 if particles[i].y < screenHeight + 50 {

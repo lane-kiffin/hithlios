@@ -136,170 +136,280 @@ struct LeaderboardView: View {
         .padding(.bottom, 16)
     }
     
-    // MARK: - Your Rank Card
+    // MARK: - Your Rank Card (Enhanced with progress to next)
     private var yourRankCard: some View {
         let entry = currentUserEntry
-        let rank = entry?.rank
+        let rank = entry?.rank ?? 0
         let pnl = entry?.realizedPnl ?? 0
         let isProfitable = pnl >= 0
         let volume = entry?.totalVolume ?? 0
         let spins = entry?.totalTrades ?? 0
         let pnlColor = pnl == 0 ? Color.white.opacity(0.5) : (isProfitable ? profitGreen : lossRed)
         
-        return HStack(spacing: 16) {
-            // Profile pic
-            if let entry = entry, let imageUrl = entry.profileImageUrl {
-                AsyncProfileImage(imageUrl: imageUrl, size: 56, initial: String(entry.displayName.prefix(1).uppercased()))
-            } else {
-                Circle()
-                    .fill(Color.white.opacity(0.15))
-                    .frame(width: 56, height: 56)
-                    .overlay(
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 24))
-                            .foregroundColor(.white.opacity(0.5))
-                    )
-            }
-            
-            // Rank info
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Your rank")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.6))
-                
-                HStack(spacing: 6) {
-                    Text("#\(rank != nil ? "\(rank!)" : "–")")
-                        .font(.system(size: 24, weight: .black, design: .rounded))
+        // Progress to next rank
+        let progressToNext: (amount: Double, rank: Int)? = {
+            guard rank > 1, rank <= entries.count else { return nil }
+            let nextEntry = entries.first { $0.rank == rank - 1 }
+            guard let next = nextEntry else { return nil }
+            return (next.realizedPnl - pnl, rank - 1)
+        }()
+        
+        return VStack(spacing: 12) {
+            HStack(spacing: 16) {
+                // Big rank number (hero)
+                VStack(spacing: 2) {
+                    Text("#\(rank > 0 ? "\(rank)" : "–")")
+                        .font(.system(size: 32, weight: .black, design: .rounded))
                         .foregroundColor(.white)
                     
-                    if spins > 0 {
-                        Text("•")
-                            .foregroundColor(.white.opacity(0.4))
-                        Text("\(spins) spins")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.5))
+                    Text("YOUR RANK")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(1)
+                        .foregroundColor(.white.opacity(0.4))
+                }
+                .frame(width: 70)
+                
+                // PNL (prominent, monospaced)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(isProfitable ? "+" : "-")$\(formatPNL(pnl))")
+                        .font(.system(size: 26, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(pnlColor)
+                        .shadow(color: pnl != 0 ? pnlColor.opacity(0.6) : .clear, radius: 10)
+                    
+                    HStack(spacing: 8) {
+                        // Volume flex
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.cyan.opacity(0.7))
+                            Text("$\(formatVolume(volume))")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundColor(.white.opacity(0.5))
+                        }
+                        
+                        if spins > 0 {
+                            Text("•")
+                                .foregroundColor(.white.opacity(0.3))
+                            Text("\(spins) spins")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundColor(.white.opacity(0.4))
+                        }
                     }
+                }
+                
+                Spacer()
+                
+                // Profile pic
+                if let entry = entry, let imageUrl = entry.profileImageUrl {
+                    AsyncProfileImage(imageUrl: imageUrl, size: 52, initial: String(entry.displayName.prefix(1).uppercased()))
+                        .overlay(
+                            Circle()
+                                .stroke(profitGreen.opacity(0.4), lineWidth: 2)
+                        )
+                        .shadow(color: profitGreen.opacity(0.3), radius: 8)
+                } else {
+                    Circle()
+                        .fill(Color.white.opacity(0.15))
+                        .frame(width: 52, height: 52)
+                        .overlay(
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 22))
+                                .foregroundColor(.white.opacity(0.5))
+                        )
                 }
             }
             
-            Spacer()
-            
-            // PNL with glow effect for visibility
-            VStack(alignment: .trailing, spacing: 2) {
-                Text("\(isProfitable ? "+" : "-")$\(formatPNL(pnl))")
-                    .font(.system(size: 22, weight: .black, design: .rounded))
-                    .foregroundColor(pnlColor)
-                    .shadow(color: pnl != 0 ? pnlColor.opacity(0.6) : .clear, radius: 8)
-                
-                if volume > 0 {
-                    Text("$\(formatVolume(volume)) vol")
+            // Progress to next rank (psychological hook)
+            if let progress = progressToNext, progress.amount > 0 {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundColor(.cyan.opacity(0.7))
+                    
+                    Text("+$\(formatPNL(progress.amount)) to pass #\(progress.rank)")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
+                        .foregroundColor(.white.opacity(0.5))
+                    
+                    Spacer()
                 }
+                .padding(.top, 4)
             }
         }
         .padding(16)
-        .background(glassCardBackground)
+        .background(
+            ZStack {
+                glassCardBackground
+                
+                // Subtle green glow for YOUR card
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(profitGreen.opacity(0.2), lineWidth: 1)
+            }
+        )
+        .shadow(color: profitGreen.opacity(0.1), radius: 12)
     }
     
-    // MARK: - Section Header
+    // MARK: - Section Header (Competitive feel)
     private var sectionHeader: some View {
         HStack {
-            Text("Top traders")
-                .font(.system(size: 18, weight: .black, design: .rounded))
-                .foregroundColor(.white)
+            HStack(spacing: 8) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.orange)
+                
+                Text("HALL OF LEGENDS")
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+                    .tracking(1.5)
+                    .foregroundColor(.white)
+            }
             
             Spacer()
+            
+            Text("\(entries.count) traders")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundColor(.white.opacity(0.4))
         }
     }
     
-    // MARK: - Trader Row
+    // MARK: - Trader Row (New Hierarchy: Rank → PNL → Name → Volume)
     private func traderRow(entry: LeaderboardEntry) -> some View {
         let isProfitable = entry.realizedPnl >= 0
         let pnlColor: Color = isProfitable ? profitGreen : lossRed
         let isYou = isCurrentUser(entry)
         
-        return HStack(spacing: 14) {
-            // Rank badge
+        // Calculate progress to next rank
+        let progressToNext: Double? = {
+            guard entry.rank > 1, entry.rank <= entries.count else { return nil }
+            let nextEntry = entries.first { $0.rank == entry.rank - 1 }
+            guard let next = nextEntry else { return nil }
+            return next.realizedPnl - entry.realizedPnl
+        }()
+        
+        return HStack(spacing: 12) {
+            // 1. RANK - Big, loud, the hero
             rankBadge(rank: entry.rank)
-                .frame(width: 32)
+                .frame(width: 44)
             
-            // Profile pic
-            profileAvatar(entry: entry, size: 48)
-            
-            // Name
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.displayName)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+            // 2. PNL - Bold, monospaced (moved before name)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(isProfitable ? "+" : "-")$\(formatPNL(entry.realizedPnl))")
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(pnlColor)
+                    .shadow(color: pnlColor.opacity(0.6), radius: 8)
                 
-                if let username = entry.username, !username.isEmpty {
-                    Text("@\(username)")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
-                        .lineLimit(1)
-                } else {
-                    Text("\(entry.totalTrades) spins")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
+                // Volume as secondary flex with icon
+                HStack(spacing: 4) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundColor(.cyan.opacity(0.7))
+                    Text("$\(formatVolume(entry.totalVolume))")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.5))
                 }
             }
             
             Spacer()
             
-            // PNL & Volume - enhanced visibility
-            VStack(alignment: .trailing, spacing: 4) {
-                Text("\(isProfitable ? "+" : "-")$\(formatPNL(entry.realizedPnl))")
-                    .font(.system(size: 16, weight: .black, design: .rounded))
-                    .foregroundColor(pnlColor)
-                    .shadow(color: pnlColor.opacity(0.5), radius: 6)
-                
-                HStack(spacing: 6) {
-                    if isYou {
-                        Text("YOU")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(profitGreen))
-                    }
+            // 3. NAME + Avatar (de-emphasized)
+            HStack(spacing: 10) {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(entry.displayName)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
                     
-                    Text("$\(formatVolume(entry.totalVolume)) vol")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.4))
+                    HStack(spacing: 6) {
+                        if isYou {
+                            Text("YOU")
+                                .font(.system(size: 9, weight: .black, design: .rounded))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(profitGreen)
+                                        .shadow(color: profitGreen.opacity(0.6), radius: 6)
+                                )
+                        }
+                        
+                        Text("\(entry.totalTrades) spins")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.35))
+                    }
                 }
+                
+                profileAvatar(entry: entry, size: 40)
             }
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 20)
+        .padding(.vertical, 10) // Tighter density
+        .padding(.horizontal, 16)
         .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isYou ? Color.white.opacity(0.08) : Color.clear)
+            // Enhanced YOU row background
+            Group {
+                if isYou {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(profitGreen.opacity(0.08))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(profitGreen.opacity(0.2), lineWidth: 1)
+                        )
+                        .shadow(color: profitGreen.opacity(0.15), radius: 8)
+                } else {
+                    Color.clear
+                }
+            }
         )
+        .scaleEffect(isYou ? 1.02 : 1.0) // Slight scale for YOU
+        
+        // Progress hint overlay (how close to next rank)
+        .overlay(alignment: .bottomTrailing) {
+            if let progress = progressToNext, progress > 0, !isYou {
+                Text("+$\(formatPNL(progress)) to pass")
+                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.3))
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 2)
+            }
+        }
     }
     
-    // MARK: - Rank Badge
+    // MARK: - Rank Badge (Prominent, the hero element)
     private func rankBadge(rank: Int) -> some View {
-        Group {
+        let rankColor: Color = {
+            switch rank {
+            case 1: return goldColor
+            case 2: return silverColor
+            case 3: return bronzeColor
+            default: return .white.opacity(0.5)
+            }
+        }()
+        
+        return Group {
             if rank <= 3 {
-                // Trophy icon for top 3
-                ZStack {
+                // Trophy + large rank for top 3 with glow
+                VStack(spacing: 2) {
                     Image(systemName: "trophy.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(rank == 1 ? goldColor : (rank == 2 ? silverColor : bronzeColor))
-                        .shadow(color: (rank == 1 ? goldColor : (rank == 2 ? silverColor : bronzeColor)).opacity(0.5), radius: 4)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(rankColor)
+                        .shadow(color: rankColor.opacity(0.8), radius: 8)
+                        .shadow(color: rankColor.opacity(0.5), radius: 16)
                     
-                    Text("\(rank)")
-                        .font(.system(size: 9, weight: .black, design: .rounded))
-                        .foregroundColor(rank == 1 ? .black : .white)
-                        .offset(y: 3)
+                    Text("#\(rank)")
+                        .font(.system(size: 16, weight: .black, design: .rounded))
+                        .foregroundColor(rankColor)
+                        .shadow(color: rankColor.opacity(0.6), radius: 4)
                 }
+            } else if rank <= 10 {
+                // Top 10 - prominent number
+                Text("#\(rank)")
+                    .font(.system(size: 22, weight: .black, design: .rounded))
+                    .foregroundColor(.white.opacity(0.7))
             } else {
-                // Simple number for others
-                Text("\(rank).")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
+                // Everyone else - still visible but secondary
+                Text("#\(rank)")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.4))
             }
         }
     }
