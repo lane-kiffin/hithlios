@@ -17,7 +17,8 @@ struct HistoryView: View {
     var body: some View {
         ZStack {
             // Background
-            ProfileBackground()
+            Color(red: 0.04, green: 0.04, blue: 0.06)
+                .ignoresSafeArea()
             
             VStack(spacing: 0) {
                 // Header

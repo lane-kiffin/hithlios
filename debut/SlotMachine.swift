@@ -1044,6 +1044,7 @@ struct SwipeUpControlsDrawer: View {
     let currentPrincipal: Double
     let balance: Double
     let realizedPNL: Double  // Realized profit from partial sells
+    let betAmount: Double    // Current bet amount for "Buy more"
     let onBuyMore: () -> Void
     let onSellHalf: () -> Void
     let onClose: () -> Void
@@ -1104,15 +1105,15 @@ struct SwipeUpControlsDrawer: View {
                     .opacity(isClosing ? 0 : 1)
                     
                     // Close button
-                    collapsedContent
-                        .frame(maxWidth: .infinity)
+                collapsedContent
+                    .frame(maxWidth: .infinity)
                         .frame(height: 66)
-                        .background(
+                    .background(
                             RoundedRectangle(cornerRadius: 22)
-                                .fill(accentColor)
-                                .shadow(color: accentColor.opacity(0.4), radius: 12, y: 4)
-                        )
-                        .padding(.horizontal, 16)
+                            .fill(accentColor)
+                            .shadow(color: accentColor.opacity(0.4), radius: 12, y: 4)
+                    )
+                    .padding(.horizontal, 16)
                         .padding(.bottom, 14)
                 }
                 .opacity(isExpanded ? 0 : 1)
@@ -1123,7 +1124,7 @@ struct SwipeUpControlsDrawer: View {
                     // Handle + header
                     VStack(spacing: 6) {
                         animatedHandle
-                            .padding(.top, 10)
+                    .padding(.top, 10)
                         
                         Text("TRADE CONTROLS")
                             .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -1133,7 +1134,7 @@ struct SwipeUpControlsDrawer: View {
                     .padding(.bottom, 10)
                     
                     // Full controls
-                    expandedContent
+                expandedContent
                 }
                 .opacity(isExpanded ? 1 : 0)
                 .offset(y: isExpanded ? 0 : 20)
@@ -1156,12 +1157,12 @@ struct SwipeUpControlsDrawer: View {
                     withTransaction(transaction) {
                         isDragging = true
                         
-                        if !isExpanded {
-                            dragOffset = max(0, -value.translation.height)
-                        } else {
-                            dragOffset = max(0, value.translation.height)
-                        }
-                        
+                    if !isExpanded {
+                        dragOffset = max(0, -value.translation.height)
+                    } else {
+                        dragOffset = max(0, value.translation.height)
+                    }
+                    
                         // Direct height update
                         let rubberBand: CGFloat = 0.5
                         if !isExpanded {
@@ -1184,8 +1185,8 @@ struct SwipeUpControlsDrawer: View {
                     let shouldCollapse = isExpanded && (dragOffset > 70 || velocity > 250)
                     
                     if shouldExpand || shouldCollapse {
-                        HapticManager.shared.impact(style: .medium, intensity: 0.7)
-                    }
+                                HapticManager.shared.impact(style: .medium, intensity: 0.7)
+                            }
                     
                     // Single fast animation
                     withAnimation(.interpolatingSpring(stiffness: 500, damping: 35)) {
@@ -1193,7 +1194,7 @@ struct SwipeUpControlsDrawer: View {
                             isExpanded = true
                             cachedHeight = expandedHeight
                         } else if shouldCollapse {
-                            isExpanded = false
+                                isExpanded = false
                             cachedHeight = collapsedHeight
                         } else {
                             cachedHeight = isExpanded ? expandedHeight : collapsedHeight
@@ -1258,7 +1259,7 @@ struct SwipeUpControlsDrawer: View {
         ZStack {
             // Glow layer - only when not dragging to reduce GPU load
             if !isDragging {
-                Capsule()
+        Capsule()
                     .fill(accentColor.opacity(0.4))
                     .blur(radius: 6)
                     .frame(width: 44, height: 8)
@@ -1387,7 +1388,7 @@ struct SwipeUpControlsDrawer: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 14)
                             .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
-                    )
+            )
             )
             .scaleEffect(buttonScales.indices.contains(0) ? buttonScales[0] : 1.0)
             .opacity(buttonScales.indices.contains(0) ? Double(buttonScales[0]) : 1.0)
@@ -1396,7 +1397,6 @@ struct SwipeUpControlsDrawer: View {
             HStack(spacing: 12) {
                 // DOUBLE DOWN (Eggshell bg, green text)
                 Button(action: {
-                    // Strong satisfying press haptic
                     HapticManager.shared.impact(style: .heavy, intensity: 0.8)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                         HapticManager.shared.impact(style: .medium, intensity: 0.4)
@@ -1424,7 +1424,6 @@ struct SwipeUpControlsDrawer: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14)
                                 .fill(Color(red: 0.96, green: 0.95, blue: 0.93))
-                            // Subtle inner glow
                             RoundedRectangle(cornerRadius: 14)
                                 .fill(
                                     LinearGradient(
@@ -1501,7 +1500,7 @@ struct SwipeUpControlsDrawer: View {
             
             // Bottom row: Close + Share
             HStack(spacing: 12) {
-                // Close button (matches collapsed accent color)
+                // Close button (accent color fill)
                 Button(action: {
                     if !isClosing {
                         HapticManager.shared.impact(style: .heavy, intensity: 1.0)
@@ -1537,7 +1536,6 @@ struct SwipeUpControlsDrawer: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 14)
                                 .fill(accentColor)
-                            // Premium inner gradient
                             RoundedRectangle(cornerRadius: 14)
                                 .fill(
                                     LinearGradient(
@@ -1580,7 +1578,7 @@ struct SwipeUpControlsDrawer: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 14)
-                                .stroke(Color.white.opacity(0.2), lineWidth: 1)
+                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
                         )
                 }
                 .disabled(isClosing)
@@ -1670,7 +1668,7 @@ struct InlineTradeControls: View {
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14)
                                     .fill(LinearGradient(colors: [.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center))
-                            )
+                    )
                     )
                     .shadow(color: greenColor.opacity(canBuyMore ? 0.4 : 0), radius: 10, y: 3)
                     .scaleEffect(doublePressed ? 0.95 : 1.0)
@@ -1703,7 +1701,7 @@ struct InlineTradeControls: View {
                         
                         Text("50%")
                             .font(.system(size: 15, weight: .bold, design: .rounded))
-                    }
+                }
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
@@ -1713,7 +1711,7 @@ struct InlineTradeControls: View {
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14)
                                     .fill(LinearGradient(colors: [.white.opacity(0.2), .clear], startPoint: .top, endPoint: .center))
-                            )
+                    )
                     )
                     .shadow(color: redColor.opacity(canSellHalf ? 0.4 : 0), radius: 10, y: 3)
                     .scaleEffect(halfPressed ? 0.95 : 1.0)
@@ -1733,26 +1731,26 @@ struct InlineTradeControls: View {
             // ESCAPE ACTION - isolated, safer feeling
             // Physically separate from risk actions
             // ═══════════════════════════════════════
-            Button(action: {
+                Button(action: {
                     if !isClosing {
                         HapticManager.shared.impact(style: .heavy, intensity: 1.0)
                         onClose()
                     }
-            }) {
-                HStack(spacing: 10) {
-                    if isClosing {
-                        ProgressView()
+                }) {
+                    HStack(spacing: 10) {
+                        if isClosing {
+                            ProgressView()
                             .progressViewStyle(CircularProgressViewStyle(tint: accentColor))
-                            .scaleEffect(0.9)
-                        Text("CLOSING...")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .scaleEffect(0.9)
+                            Text("CLOSING...")
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundColor(.white.opacity(0.6))
-                    } else {
+                        } else {
                         Image(systemName: "xmark")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(accentColor.opacity(0.8))
-                        
-                        Text("CLOSE")
+                            
+                            Text("CLOSE")
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundColor(.white.opacity(0.6))
                         
@@ -1764,9 +1762,9 @@ struct InlineTradeControls: View {
                             .contentTransition(.numericText())
                     }
                 }
-                .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity)
                 .frame(height: 58)
-                .background(
+                    .background(
                     RoundedRectangle(cornerRadius: 16)
                         .fill(Color.black.opacity(0.4))
                         .overlay(
@@ -1781,7 +1779,7 @@ struct InlineTradeControls: View {
                 .shadow(color: accentColor.opacity(0.2), radius: 12, y: 3)
                 .scaleEffect(closePressed ? 0.97 : 1.0)
             }
-            .disabled(isClosing)
+                .disabled(isClosing)
             .buttonStyle(PlainButtonStyle())
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
@@ -1868,8 +1866,8 @@ struct GlassButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: 52)
             .glassBackground(cornerRadius: 14)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14)
                     .stroke(
                         isEnabled ? accentColor.opacity(0.5) : Color.clear,
                         lineWidth: 1.5
@@ -2001,8 +1999,8 @@ struct GlassCloseButton: View {
             .frame(maxWidth: .infinity)
             .shadow(color: accentColor.opacity(0.25), radius: 12, y: 4)
             .scaleEffect(isPressed ? 0.97 : 1.0)
-        }
-        .disabled(isClosing)
+                }
+                .disabled(isClosing)
         .buttonStyle(PlainButtonStyle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
@@ -2056,8 +2054,17 @@ struct ModernSlotContainer: View {
     // Stable random idle value (set once on appear)
     @State private var stableIdleValue: String = ""
     
-    // 3D parallax
-    @ObservedObject private var motion = MotionManager.shared
+    // Ambient "alive" animations (when idle)
+    @State private var breathScale: CGFloat = 1.0
+    @State private var idleGlowPulse: CGFloat = 0.3
+    @State private var idleShimmerOffset: CGFloat = -1.5
+    @State private var isIdleShimmering: Bool = false
+    
+    // Idle spin-down animation
+    @State private var idleSpinOffset: CGFloat = 0
+    @State private var nextIdleValue: String = ""
+    
+    
     
     // Spinning symbols for each slot type (leverage shows actual values from backend: 10x-50x)
     private var spinSymbols: [String] {
@@ -2095,8 +2102,17 @@ struct ModernSlotContainer: View {
                 .tracking(1.5)
                 .foregroundColor(.white.opacity(0.7))
             
-            // Slot container with 3D parallax
+            // Slot container with ambient life
             ZStack {
+                // Soft ambient glow when IDLE (breathing pulse)
+                if !isSpinning && !isLocked && !isRevealed {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(accentColor)
+                        .blur(radius: 18)
+                        .opacity(idleGlowPulse * 0.4)
+                        .scaleEffect(1.15)
+                }
+                
                 // Glow when locked/revealed
                 if isLocked || isRevealed {
                     RoundedRectangle(cornerRadius: 16)
@@ -2146,13 +2162,6 @@ struct ModernSlotContainer: View {
                 .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
                 .shadow(color: Color.black.opacity(0.4), radius: 12, x: 0, y: 6)
                 .shadow(color: (isLocked || isRevealed) ? accentColor.opacity(0.25) : Color.clear, radius: 16, x: 0, y: 4)
-                // Volumetric shadow that responds to device tilt
-                .shadow(
-                    color: Color.black.opacity(0.25),
-                    radius: 8,
-                    x: CGFloat(motion.smoothRoll) * 8,
-                    y: CGFloat(motion.smoothPitch) * 8 + 4
-                )
                 
                 // Content - SINGLE CENTERED LOCK (same style for spin lock and live trade)
                 VStack(spacing: 0) {
@@ -2194,15 +2203,42 @@ struct ModernSlotContainer: View {
                             }
                             .transition(.scale.combined(with: .opacity))
                         } else {
-                            // Idle state - show random preview value (before first trade, no value set)
-                            Text(stableIdleValue.isEmpty ? idleDisplayValue : stableIdleValue)
-                                .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
-                                .foregroundColor(.white.opacity(0.7))
-                                .onAppear {
-                                    if stableIdleValue.isEmpty {
-                                        stableIdleValue = idleDisplayValue
-                                    }
+                            // Idle state with periodic spin-down animation
+                            let textHeight: CGFloat = AdaptiveLayout.slotValueFontSize + 8
+                            
+                            VStack(spacing: 0) {
+                                // Current value (scrolls up and out)
+                                Text(stableIdleValue.isEmpty ? idleDisplayValue : stableIdleValue)
+                                    .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.7))
+                                    .frame(height: textHeight)
+                                
+                                // Next value (scrolls up into view)
+                                Text(nextIdleValue.isEmpty ? (stableIdleValue.isEmpty ? idleDisplayValue : stableIdleValue) : nextIdleValue)
+                                    .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.7))
+                                    .frame(height: textHeight)
+                            }
+                            .offset(y: idleSpinOffset)
+                            .frame(height: textHeight)
+                            // Gradient mask for smooth fade at edges (no visible clipping)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0),
+                                        .init(color: .white, location: 0.15),
+                                        .init(color: .white, location: 0.85),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .onAppear {
+                                if stableIdleValue.isEmpty {
+                                    stableIdleValue = idleDisplayValue
                                 }
+                            }
                         }
                     }
                     
@@ -2227,22 +2263,30 @@ struct ModernSlotContainer: View {
                         .offset(x: shimmerOffset * 100)
                         .mask(RoundedRectangle(cornerRadius: 16))
                 }
+                
+                // Occasional shimmer sweep when IDLE (like glass catching light)
+                if !isSpinning && !isLocked && isIdleShimmering {
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0),
+                                    Color.white.opacity(0.12),
+                                    accentColor.opacity(0.08),
+                                    Color.white.opacity(0)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .offset(x: idleShimmerOffset * 80)
+                        .mask(RoundedRectangle(cornerRadius: 16))
+                }
             }
             .frame(width: AdaptiveLayout.slotWidth, height: AdaptiveLayout.slotHeight)
-            // Apply elastic scale and rotation
-            .scaleEffect(elasticScale)
+            // Apply elastic scale and rotation (for lock animation)
+            .scaleEffect(elasticScale * breathScale)  // Combine with breathing
             .rotationEffect(.degrees(elasticRotation))
-            // Apply subtle 3D parallax rotation
-            .rotation3DEffect(
-                .degrees(motion.smoothRoll * 5),
-                axis: (x: 0, y: 1, z: 0),
-                perspective: 0.6
-            )
-            .rotation3DEffect(
-                .degrees(-motion.smoothPitch * 5),
-                axis: (x: 1, y: 0, z: 0),
-                perspective: 0.6
-            )
         }
         .onChange(of: isSpinning) { oldValue, spinning in
             if spinning {
@@ -2285,6 +2329,109 @@ struct ModernSlotContainer: View {
                 revealScale = 0.6
                 revealOpacity = 0
                 glowIntensity = 0
+            }
+        }
+        .onAppear {
+            startAmbientAnimations()
+        }
+    }
+    
+    // MARK: - Ambient "Alive" Animations
+    private func startAmbientAnimations() {
+        // 1. BREATHING PULSE - Very subtle scale oscillation
+        // Each slot breathes at slightly different rates for organic feel
+        let breathDuration = 3.0 + Double(getSlotIndex()) * 0.4
+        withAnimation(
+            .easeInOut(duration: breathDuration)
+            .repeatForever(autoreverses: true)
+        ) {
+            breathScale = 1.008  // Barely perceptible but feels alive
+        }
+        
+        // 2. SOFT GLOW PULSE - Accent color glow intensity
+        let glowDuration = 2.5 + Double(getSlotIndex()) * 0.3
+        withAnimation(
+            .easeInOut(duration: glowDuration)
+            .repeatForever(autoreverses: true)
+        ) {
+            idleGlowPulse = 0.6
+        }
+        
+        // 3. OCCASIONAL SHIMMER SWEEP - Random interval, like glass catching light
+        scheduleIdleShimmer()
+        
+        // 4. PERIODIC SPIN-DOWN - Single physical scroll animation
+        scheduleIdleSpinDown()
+    }
+    
+    private func scheduleIdleShimmer() {
+        // Random delay between 4-8 seconds, staggered by slot index
+        let baseDelay = Double.random(in: 4.0...8.0) + Double(getSlotIndex()) * 0.5
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + baseDelay) {
+            // Only shimmer if still idle
+            guard !isSpinning && !isLocked && !isRevealed else {
+                scheduleIdleShimmer()  // Reschedule for later
+                return
+            }
+            
+            // Start shimmer
+            isIdleShimmering = true
+            idleShimmerOffset = -1.5
+            
+            withAnimation(.easeInOut(duration: 0.8)) {
+                idleShimmerOffset = 1.5
+            }
+            
+            // End shimmer and schedule next
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                isIdleShimmering = false
+                idleShimmerOffset = -1.5
+                scheduleIdleShimmer()  // Schedule next shimmer
+            }
+        }
+    }
+    
+    private func scheduleIdleSpinDown() {
+        // Random delay between 5-12 seconds, staggered by slot index
+        let slotOffset = Double(getSlotIndex()) * 1.5
+        let baseDelay = Double.random(in: 5.0...12.0) + slotOffset
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + baseDelay) {
+            // Only spin if truly idle
+            guard !self.isSpinning && !self.isLocked && !self.isRevealed && self.value == nil else {
+                self.scheduleIdleSpinDown()
+                return
+            }
+            
+            // Pick next value (different from current)
+            var newValue = self.idleDisplayValue
+            var attempts = 0
+            while newValue == self.stableIdleValue && attempts < 5 {
+                newValue = self.idleDisplayValue
+                attempts += 1
+            }
+            self.nextIdleValue = newValue
+            
+            // Haptic feedback
+            HapticManager.shared.selectionChanged()
+            
+            // Animate scroll UP (negative offset reveals next value below)
+            let scrollDistance: CGFloat = -(AdaptiveLayout.slotValueFontSize + 8)
+            
+            withAnimation(.interpolatingSpring(stiffness: 180, damping: 16)) {
+                self.idleSpinOffset = scrollDistance
+            }
+            
+            // After animation, swap values and reset offset instantly
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                // Swap without animation
+                self.stableIdleValue = self.nextIdleValue
+                self.nextIdleValue = ""
+                self.idleSpinOffset = 0
+                
+                // Schedule next spin
+                self.scheduleIdleSpinDown()
             }
         }
     }
@@ -2390,9 +2537,21 @@ struct SpinningText: View {
             }
             .offset(y: offset + lockBounceOffset)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
-            .clipped()
         }
         .frame(height: AdaptiveLayout.fineScaled(30))
+        // Gradient mask for seamless fade at edges (no visible box)
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .white, location: 0.2),
+                    .init(color: .white, location: 0.8),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .onAppear {
             if isSpinning && !hasActiveSpinTimer {
                 // Randomize starting index to create illusion of continuous spinning
@@ -2411,7 +2570,7 @@ struct SpinningText: View {
                 // Only start spinning if we don't already have an active timer
                 // This prevents jarring restart when transitioning from pull-preview to actual spin
                 if !hasActiveSpinTimer {
-                    startSpinning()
+                startSpinning()
                 }
                 // If already spinning (from pull preview), just update the speed smoothly
                 // The timer will pick up the new interval on next tick

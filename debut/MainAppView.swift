@@ -623,6 +623,7 @@ struct SlotMachineView: View {
                                         currentPrincipal: gameState.currentPrincipal,
                                         balance: gameState.balance,
                                         realizedPNL: gameState.realizedPNL,
+                                        betAmount: gameState.betAmount,
                                         onBuyMore: { gameState.doubleDown() },
                                         onSellHalf: { _ = gameState.sellHalf() },
                                         onClose: {
@@ -1467,9 +1468,6 @@ struct SlotMachineView: View {
             
             // Center content area with subtle backing
             VStack(spacing: AdaptiveLayout.sectionSpacing) {
-                // Live indicator
-                LiveMarketIndicator(isTradeActive: false)
-                
                 // Slot Machine - centered, spins based on pull progress
                 SlotMachine(gameState: gameState, pullProgress: isPullToSpinEnabled ? pullProgress : 0)
                 

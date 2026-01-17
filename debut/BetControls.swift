@@ -18,18 +18,22 @@ struct BetControls: View {
     
     @ObservedObject private var settings = SettingsManager.shared
 
-    // Presets - dynamically generated based on balance
-    private var betPresets: [Double] {
+    // Presets - from settings (either % of balance or fixed amounts)
+    private var betPresets: [(value: Double, display: String)] {
         let balance = gameState.balance
-        // Smart preset suggestions based on balance
-        if balance >= 100 {
-            return [10.0, 50.0, 100.0]
-        } else if balance >= 50 {
-            return [10.0, 25.0, 50.0]
-        } else if balance >= 25 {
-            return [5.0, 10.0, 25.0]
+        let presetValues = [settings.betPreset1, settings.betPreset2, settings.betPreset3]
+        
+        if settings.betPresetsUsePercent {
+            // Percentage mode: calculate actual amounts from percentages
+            return presetValues.map { percent in
+                let amount = floor(balance * percent / 100.0)
+                return (max(1.0, amount), "\(Int(percent))%")
+            }
         } else {
-            return [1.0, 5.0, 10.0]
+            // Fixed amount mode
+            return presetValues.map { amount in
+                (amount, "$\(Int(amount))")
+            }
         }
     }
     private let minBet: Double = 1.0
@@ -40,20 +44,6 @@ struct BetControls: View {
         max(minBet, gameState.balance)
     }
     
-    // Dynamic magnetic detents based on balance - 4 snap points
-    private var magneticDetents: [Double] {
-        let balance = floor(gameState.balance)
-        guard balance > minBet else { return [minBet] }
-        
-        // 4 magnets: small bet, 25%, 50%, max
-        let small = min(10.0, balance)
-        let quarter = floor(balance * 0.25)
-        let half = floor(balance * 0.5)
-        let max = balance
-        
-        // Remove duplicates and sort
-        return Array(Set([small, quarter, half, max])).sorted()
-    }
 
     var body: some View {
         VStack(spacing: AdaptiveLayout.sectionSpacing) {
@@ -104,10 +94,7 @@ struct BetControls: View {
         }
     }
     
-    private let magneticSnapRange: Double = 0.08  // 8% of range triggers snap
-    private let magneticResistance: CGFloat = 0.4  // Resistance when near detent
-    
-    // MARK: - Bet Slider (with Magnetic Detents)
+    // MARK: - Bet Slider (Clean)
     private var betSlider: some View {
         VStack(spacing: AdaptiveLayout.standardSpacing) {
             // Balance display on left, bet amount on right
@@ -142,7 +129,7 @@ struct BetControls: View {
                 }
             }
             
-            // Custom slider with magnetic detents
+            // Custom slider (clean, no magnets)
             GeometryReader { geo in
                 let thumbSize: CGFloat = AdaptiveLayout.scaled(24)
                 let trackHeight: CGFloat = AdaptiveLayout.fineScaled(8)
@@ -152,16 +139,6 @@ struct BetControls: View {
                     Capsule()
                         .fill(Color.white.opacity(0.1))
                         .frame(height: trackHeight)
-                    
-                    // Detent markers (subtle dots at snap points)
-                    ForEach(magneticDetents.filter { $0 <= maxBet }, id: \.self) { detent in
-                        let detentProgress = CGFloat((detent - minBet) / (maxBet - minBet))
-                        Circle()
-                            .fill(Color.white.opacity(isNearDetent(detent) ? 0.5 : 0.15))
-                            .frame(width: isNearDetent(detent) ? 6 : 4, height: isNearDetent(detent) ? 6 : 4)
-                            .position(x: detentProgress * geo.size.width, y: trackHeight / 2)
-                            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: isNearDetent(detent))
-                    }
                     
                     // Filled track
                     Capsule()
@@ -177,101 +154,30 @@ struct BetControls: View {
                         )
                         .frame(width: max(0, geo.size.width * sliderProgress), height: trackHeight)
                     
-                    // Thumb with glow when on detent
-                    ZStack {
-                        // Glow ring when on a detent
-                        if isOnDetent() {
-                            Circle()
-                                .stroke(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.6), lineWidth: 2)
-                                .frame(width: thumbSize + 8, height: thumbSize + 8)
-                                .blur(radius: 2)
-                        }
-                        
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: thumbSize, height: thumbSize)
-                            .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
-                            .shadow(color: isOnDetent() ? Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.4) : .clear, radius: 8)
-                    }
-                    .offset(x: max(0, min(geo.size.width - thumbSize, (geo.size.width - thumbSize) * sliderProgress)))
-                    .animation(.spring(response: 0.15, dampingFraction: 0.7), value: sliderProgress)
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                let rawProgress = max(0, min(1, value.location.x / geo.size.width))
-                                var newValue = minBet + (maxBet - minBet) * Double(rawProgress)
-                                
-                                // Apply magnetic resistance near detents
-                                let (nearestDetent, distance) = findNearestDetent(to: newValue)
-                                let snapThreshold = (maxBet - minBet) * magneticSnapRange
-                                
-                                if distance < snapThreshold {
-                                    // Apply magnetic pull - the closer we are, the stronger the pull
-                                    let pullStrength = 1.0 - (distance / snapThreshold)
-                                    let magneticPull = (nearestDetent - newValue) * pullStrength * Double(magneticResistance)
-                                    newValue += magneticPull
-                                    
-                                    // Trigger haptic when crossing into snap range
-                                    if !isNearDetent(nearestDetent) {
-                                        HapticManager.shared.selectionChanged()
-                                    }
+                    // Thumb
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: thumbSize, height: thumbSize)
+                        .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+                        .offset(x: max(0, min(geo.size.width - thumbSize, (geo.size.width - thumbSize) * sliderProgress)))
+                        .animation(.spring(response: 0.15, dampingFraction: 0.7), value: sliderProgress)
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    let rawProgress = max(0, min(1, value.location.x / geo.size.width))
+                                    let newValue = minBet + (maxBet - minBet) * Double(rawProgress)
+                                    sliderValue = newValue
                                 }
-                                
-                                // Haptic feedback on drag start (first movement)
-                                if abs(sliderValue - lastHapticValue) < 0.1 && abs(newValue - sliderValue) > 1.0 {
-                                    HapticManager.shared.selectionChanged()
-                                }
-                                
-                                sliderValue = newValue
-                            }
-                            .onEnded { _ in
-                                // Snap to nearest detent if within range
-                                let (nearestDetent, distance) = findNearestDetent(to: sliderValue)
-                                let snapThreshold = (maxBet - minBet) * magneticSnapRange * 1.5  // Slightly wider on release
-                                
-                                if distance < snapThreshold && nearestDetent <= maxBet {
-                                    withAnimation(.spring(response: 0.2, dampingFraction: 0.7)) {
-                                        sliderValue = nearestDetent
-                                    }
-                                    HapticManager.shared.buttonPress()
-                                } else {
+                                .onEnded { _ in
                                     HapticManager.shared.lightTap()
                                 }
-                            }
-                    )
+                        )
                 }
             }
             .frame(height: AdaptiveLayout.scaled(24))
         }
         .adaptivePadding()
         .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
-    }
-    
-    // MARK: - Magnetic Slider Helpers
-    private func findNearestDetent(to value: Double) -> (detent: Double, distance: Double) {
-        var nearest = magneticDetents.first ?? minBet
-        var minDistance = abs(value - nearest)
-        
-        for detent in magneticDetents where detent <= maxBet {
-            let distance = abs(value - detent)
-            if distance < minDistance {
-                minDistance = distance
-                nearest = detent
-            }
-        }
-        
-        return (nearest, minDistance)
-    }
-    
-    private func isNearDetent(_ detent: Double) -> Bool {
-        let distance = abs(sliderValue - detent)
-        let snapThreshold = (maxBet - minBet) * magneticSnapRange
-        return distance < snapThreshold
-    }
-    
-    private func isOnDetent() -> Bool {
-        let (_, distance) = findNearestDetent(to: sliderValue)
-        return distance < 1.0  // Within $1 of a detent
     }
     
     private var sliderProgress: CGFloat {
@@ -281,16 +187,17 @@ struct BetControls: View {
     // MARK: - Preset Buttons
     private var presetButtons: some View {
         HStack(spacing: AdaptiveLayout.standardSpacing) {
-            ForEach(betPresets, id: \.self) { amount in
+            ForEach(Array(betPresets.enumerated()), id: \.offset) { index, preset in
                 PresetButton(
-                    amount: amount,
-                    isSelected: abs(gameState.betAmount - amount) < 0.01,
-                    isDisabled: gameState.balance < amount
+                    displayText: preset.display,
+                    amount: preset.value,
+                    isSelected: abs(gameState.betAmount - preset.value) < 0.01,
+                    isDisabled: gameState.balance < preset.value
                 ) {
                     HapticManager.shared.selectionChanged()
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-                        gameState.betAmount = amount
-                        sliderValue = amount
+                        gameState.betAmount = preset.value
+                        sliderValue = preset.value
                     }
                 }
             }
@@ -474,6 +381,7 @@ struct BetControls: View {
 
 // MARK: - Preset Button
 struct PresetButton: View {
+    let displayText: String
     let amount: Double
     let isSelected: Bool
     let isDisabled: Bool
@@ -483,7 +391,7 @@ struct PresetButton: View {
     
     var body: some View {
         Button(action: action) {
-            Text("$\(Int(amount))")
+            Text(displayText)
                 .font(.system(size: AdaptiveLayout.bodyTextSize, weight: isSelected ? .black : .bold, design: .rounded))
                 .foregroundColor(
                     isDisabled ? .white.opacity(0.3) :

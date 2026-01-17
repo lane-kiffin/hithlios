@@ -78,6 +78,11 @@ struct SettingsView: View {
                             )
                         }
                         
+                        // Bet Presets Section
+                        settingsSection(title: "BET PRESETS") {
+                            BetPresetsSettingsRow(settings: settings)
+                        }
+                        
                         // Info text
                         Text("Some features may require app restart to take effect.")
                             .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -225,6 +230,168 @@ struct SettingsToggleRow: View {
                 .onChange(of: isOn) { _, _ in
                     HapticManager.shared.selectionChanged()
                 }
+        }
+    }
+}
+
+// MARK: - Bet Presets Settings Row
+struct BetPresetsSettingsRow: View {
+    @ObservedObject var settings: SettingsManager
+    
+    @State private var editingPreset: Int? = nil
+    @State private var tempValue: String = ""
+    
+    private let accentColor = Color(red: 0.2, green: 0.95, blue: 0.5)
+    
+    var body: some View {
+        VStack(spacing: 16) {
+            // Mode Toggle (Percent vs Dollar)
+            HStack(spacing: 14) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(red: 0.6, green: 0.4, blue: 1.0).opacity(0.15))
+                        .frame(width: 40, height: 40)
+                    
+                    Image(systemName: settings.betPresetsUsePercent ? "percent" : "dollarsign")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(Color(red: 0.6, green: 0.4, blue: 1.0))
+                }
+                
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Preset Mode")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    Text(settings.betPresetsUsePercent ? "Percentage of balance" : "Fixed dollar amounts")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundColor(.white.opacity(0.5))
+                }
+                
+                Spacer()
+                
+                // Segmented control
+                HStack(spacing: 0) {
+                    modeButton(title: "%", isSelected: settings.betPresetsUsePercent) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                            settings.betPresetsUsePercent = true
+                            // Set default percentages
+                            settings.betPreset1 = 25
+                            settings.betPreset2 = 50
+                            settings.betPreset3 = 100
+                        }
+                        HapticManager.shared.selectionChanged()
+                    }
+                    
+                    modeButton(title: "$", isSelected: !settings.betPresetsUsePercent) {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                            settings.betPresetsUsePercent = false
+                            // Set default amounts
+                            settings.betPreset1 = 10
+                            settings.betPreset2 = 50
+                            settings.betPreset3 = 100
+                        }
+                        HapticManager.shared.selectionChanged()
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.white.opacity(0.05))
+                )
+            }
+            
+            Divider()
+                .background(Color.white.opacity(0.1))
+            
+            // Preset Values
+            HStack(spacing: 12) {
+                presetValueButton(index: 1, value: settings.betPreset1) {
+                    settings.betPreset1 = $0
+                }
+                
+                presetValueButton(index: 2, value: settings.betPreset2) {
+                    settings.betPreset2 = $0
+                }
+                
+                presetValueButton(index: 3, value: settings.betPreset3) {
+                    settings.betPreset3 = $0
+                }
+            }
+            
+            // Helper text
+            Text(settings.betPresetsUsePercent 
+                 ? "Tap to edit. Values are % of your balance."
+                 : "Tap to edit. Values are fixed dollar amounts.")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.4))
+        }
+    }
+    
+    private func modeButton(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(isSelected ? .black : .white.opacity(0.6))
+                .frame(width: 36, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(isSelected ? accentColor : Color.clear)
+                )
+        }
+        .buttonStyle(PlainButtonStyle())
+    }
+    
+    private func presetValueButton(index: Int, value: Double, onUpdate: @escaping (Double) -> Void) -> some View {
+        Button(action: {
+            editingPreset = index
+            tempValue = "\(Int(value))"
+            HapticManager.shared.lightTap()
+        }) {
+            VStack(spacing: 4) {
+                Text("Preset \(index)")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.4))
+                    .tracking(0.5)
+                
+                Text(settings.betPresetsUsePercent ? "\(Int(value))%" : "$\(Int(value))")
+                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.white.opacity(0.05))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                    )
+            )
+        }
+        .buttonStyle(PlainButtonStyle())
+        .alert("Edit Preset \(index)", isPresented: Binding(
+            get: { editingPreset == index },
+            set: { if !$0 { editingPreset = nil } }
+        )) {
+            TextField(settings.betPresetsUsePercent ? "Percentage" : "Amount", text: $tempValue)
+                .keyboardType(.numberPad)
+            
+            Button("Cancel", role: .cancel) {
+                editingPreset = nil
+            }
+            
+            Button("Save") {
+                if let newValue = Double(tempValue), newValue > 0 {
+                    withAnimation {
+                        onUpdate(min(newValue, settings.betPresetsUsePercent ? 100 : 10000))
+                    }
+                    HapticManager.shared.buttonPress()
+                }
+                editingPreset = nil
+            }
+        } message: {
+            Text(settings.betPresetsUsePercent 
+                 ? "Enter a percentage (1-100)"
+                 : "Enter a dollar amount")
         }
     }
 }

@@ -26,6 +26,11 @@ class SettingsManager: ObservableObject {
         static let screenshotToCloseEnabled = "screenshotToCloseEnabled"
         static let pullToSpinEnabled = "settings.pullToSpinEnabled"
         static let proModeEnabled = "settings.proModeEnabled"
+        // Bet presets
+        static let betPresetsUsePercent = "settings.betPresetsUsePercent"
+        static let betPreset1 = "settings.betPreset1"
+        static let betPreset2 = "settings.betPreset2"
+        static let betPreset3 = "settings.betPreset3"
     }
     
     // MARK: - Published Settings (from original SettingsView.swift)
@@ -109,6 +114,29 @@ class SettingsManager: ObservableObject {
         }
     }
     
+    // MARK: - Bet Preset Settings
+    
+    /// If true, presets are percentages of balance (e.g., 25%, 50%, 100%)
+    /// If false, presets are fixed dollar amounts (e.g., $10, $50, $100)
+    @Published var betPresetsUsePercent: Bool {
+        didSet { defaults.set(betPresetsUsePercent, forKey: Keys.betPresetsUsePercent) }
+    }
+    
+    /// First preset value (either dollar amount or percentage based on betPresetsUsePercent)
+    @Published var betPreset1: Double {
+        didSet { defaults.set(betPreset1, forKey: Keys.betPreset1) }
+    }
+    
+    /// Second preset value
+    @Published var betPreset2: Double {
+        didSet { defaults.set(betPreset2, forKey: Keys.betPreset2) }
+    }
+    
+    /// Third preset value
+    @Published var betPreset3: Double {
+        didSet { defaults.set(betPreset3, forKey: Keys.betPreset3) }
+    }
+    
     // MARK: - Initialization
     
     private init() {
@@ -124,7 +152,11 @@ class SettingsManager: ObservableObject {
             Keys.lastBetAmount: AppConfig.defaultBetAmount,
             Keys.preferredLeverage: 10,
             Keys.hasSeenOnboarding: false,
-            Keys.autoCloseEnabled: false
+            Keys.autoCloseEnabled: false,
+            Keys.betPresetsUsePercent: true,  // Default to percentage mode
+            Keys.betPreset1: 25.0,  // 25%
+            Keys.betPreset2: 50.0,  // 50%
+            Keys.betPreset3: 100.0  // 100%
         ])
         
         // Load original SettingsView values
@@ -155,6 +187,12 @@ class SettingsManager: ObservableObject {
             self.stopLoss = nil
         }
         
+        // Bet preset settings
+        self.betPresetsUsePercent = defaults.object(forKey: Keys.betPresetsUsePercent) as? Bool ?? true
+        self.betPreset1 = defaults.object(forKey: Keys.betPreset1) as? Double ?? 25.0
+        self.betPreset2 = defaults.object(forKey: Keys.betPreset2) as? Double ?? 50.0
+        self.betPreset3 = defaults.object(forKey: Keys.betPreset3) as? Double ?? 100.0
+        
         // Sync global configs
         AppConfig.hapticsEnabled = self.hapticsEnabled
     }
@@ -175,6 +213,10 @@ class SettingsManager: ObservableObject {
         autoCloseEnabled = false
         takeProfit = nil
         stopLoss = nil
+        betPresetsUsePercent = true
+        betPreset1 = 25.0
+        betPreset2 = 50.0
+        betPreset3 = 100.0
         // Note: hasSeenOnboarding is intentionally not reset
     }
     
@@ -194,7 +236,11 @@ class SettingsManager: ObservableObject {
             Keys.hasSeenOnboarding,
             Keys.autoCloseEnabled,
             Keys.takeProfit,
-            Keys.stopLoss
+            Keys.stopLoss,
+            Keys.betPresetsUsePercent,
+            Keys.betPreset1,
+            Keys.betPreset2,
+            Keys.betPreset3
         ]
         
         for key in keys {

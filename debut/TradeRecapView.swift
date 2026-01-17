@@ -734,24 +734,25 @@ struct TradeRecapView: View {
                 Text("No chart data")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundColor(.white.opacity(0.4))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             )
         }
         
-        // Layout constants
-        let leftPadding: CGFloat = 50   // Space for ENTRY label
-        let rightPadding: CGFloat = 50  // Space for EXIT label
-        let topPadding: CGFloat = 20
-        let bottomPadding: CGFloat = 20
+        // Layout constants - more space for labels at top
+        let leftPadding: CGFloat = 40   // Space for ENTRY label
+        let rightPadding: CGFloat = 40  // Space for EXIT label
+        let topPadding: CGFloat = 35    // Space for labels above line
+        let bottomPadding: CGFloat = 15
         let usableWidth = width - leftPadding - rightPadding
         let usableHeight = height - topPadding - bottomPadding
         let stepX = usableWidth / CGFloat(ticks.count - 1)
         
-        // Scaling
+        // Scaling - use more of the available height (70% instead of 40%)
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
         let range = max(abs(minTick), abs(maxTick), 0.01)
         let centerY = topPadding + usableHeight * 0.5
-        let scaleFactor = (usableHeight * 0.4) / range
+        let scaleFactor = (usableHeight * 0.7) / range
         
         // First and last positions (use original tickHistory for accurate first/last)
         let firstY = centerY - (tickHistory.first ?? 0) * scaleFactor
@@ -802,16 +803,16 @@ struct TradeRecapView: View {
                 .fill(accentColor.opacity(0.1))
                 
                 // ENTRY label + marker (on chart start point)
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     Image("green-hit-button")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                     Text("ENTRY")
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.8))
+                        .font(.system(size: 7, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.9))
                 }
-                .position(x: leftPadding, y: firstY - 20)
+                .position(x: leftPadding, y: max(18, firstY - 16))
                 
                 // Mid-trade markers (doubles/sells) - use proportional positioning
                 ForEach(chartMarkers) { marker in
@@ -836,16 +837,16 @@ struct TradeRecapView: View {
                 }
                 
                 // EXIT label + marker (on chart end point)
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     Image("red-hit-button")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: 18, height: 18)
+                        .frame(width: 16, height: 16)
                     Text("EXIT")
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.8))
+                        .font(.system(size: 7, weight: .bold, design: .rounded))
+                        .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.9))
                 }
-                .position(x: lastX, y: lastY - 20)
+                .position(x: lastX, y: max(18, lastY - 16))
             }
         )
     }
