@@ -165,6 +165,13 @@ struct SlotMachineView: View {
                 .transition(.opacity)
                 .zIndex(100)
             }
+            
+            // FULLSCREEN Action overlay (Double Down / Sell 50%) - PRO MODE ONLY
+            // Default mode uses UnifiedTradeCard's built-in overlay instead
+            if chartOverlayText != nil && gameState.hasActiveTrade && !gameState.isRevealing && SettingsManager.shared.proModeEnabled {
+                fullscreenActionOverlay
+                    .zIndex(200)
+            }
         }
         .screenShake(trigger: $triggerScreenShake, intensity: screenShakeIntensity, duration: 0.3)
         // Pull to spin gesture - works ANYWHERE on screen when enabled
@@ -402,8 +409,11 @@ struct SlotMachineView: View {
             // Trigger overlay when gameState sets pending overlay text (after backend confirmation)
             if let overlayText = newValue {
                 showChartOverlay(text: overlayText, type: gameState.pendingOverlayType)
+                // Clear after delay to allow pro mode chart to react
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 // Clear the pending overlay after showing
                 gameState.pendingOverlayText = nil
+                }
             }
         }
         .onDisappear {
@@ -713,7 +723,7 @@ struct SlotMachineView: View {
                                     positionChangeAmount: chartOverlayText
                                 )
                                 .padding(.horizontal, 16)
-                                .padding(.top, 16)
+                                .padding(.top, 24)
                                 
                                 Spacer(minLength: 12)
                                 
@@ -756,12 +766,7 @@ struct SlotMachineView: View {
                 }
             }
             
-            // LAYER 3: Chart overlay animations (buy/sell)
-            if chartOverlayText != nil && !isRevealing {
-                chartOverlayView
-            }
-            
-            // LAYER 4: Confetti (for big milestones)
+            // LAYER 3: Confetti (for big milestones)
             if showConfetti {
                 confettiOverlayView
             }
@@ -851,10 +856,70 @@ struct SlotMachineView: View {
         )
     }
     
-    // MARK: - Chart Overlay View (Subtle edge glow only - no fullscreen overlay)
-    // The chart markers + card glow + haptic tells the story
-    private var chartOverlayView: some View {
-        EmptyView() // Removed - using card glow effect instead
+    // MARK: - Fullscreen Action Overlay (Double Down / Sell 50%)
+    // Covers ENTIRE screen including header - used for both pro and default modes
+    private var fullscreenActionOverlay: some View {
+        let overlayColor = chartOverlayType == .buy ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+        
+        return ZStack {
+            // Semi-transparent backdrop - covers ENTIRE screen
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+            
+            // Action overlay card - centered
+            VStack(spacing: 12) {
+                // Action label
+                Text(chartOverlayType == .buy ? "DOUBLED" : "SOLD 50%")
+                    .font(.system(size: 16, weight: .black, design: .rounded))
+                    .tracking(3)
+                    .foregroundColor(.white.opacity(0.9))
+                
+                // Amount with icon
+                HStack(spacing: 12) {
+                    Image(chartOverlayType == .buy ? "green-hit-button" : "red-hit-button")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 36, height: 36)
+                    
+                    Text(chartOverlayText ?? "")
+                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                }
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 28)
+            .background(
+                RoundedRectangle(cornerRadius: 24)
+                    .fill(overlayColor.opacity(0.25))
+                    .background(
+                        RoundedRectangle(cornerRadius: 24)
+                            .fill(.ultraThinMaterial)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24)
+                            .stroke(overlayColor.opacity(0.8), lineWidth: 2)
+                    )
+            )
+            .shadow(color: overlayColor.opacity(0.6), radius: 30)
+            .scaleEffect(actionOverlayScale)
+            .opacity(actionOverlayOpacity)
+        }
+        .allowsHitTesting(false)
+        .transition(.opacity)
+        .onAppear {
+            // Animate in
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                actionOverlayScale = 1.0
+                actionOverlayOpacity = 1.0
+            }
+            // Auto-hide after delay
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    actionOverlayOpacity = 0
+                    actionOverlayScale = 0.9
+                }
+            }
+        }
     }
     
     // MARK: - Milestone Banner (REMOVED - using P&L glow burst instead)
@@ -929,11 +994,15 @@ struct SlotMachineView: View {
     }
     
     // MARK: - Trigger Action Feedback (Double Down / Sell 50%)
-    // Subtle: Chart marker + Card glow + Haptic + Sound - no fullscreen overlay
+    // Fullscreen overlay + Haptic feedback
     private func triggerActionOverlay(amount: String, type: ChartOverlayType) {
         actionOverlayAmount = amount
         actionOverlayType = type
         chartOverlayType = type
+        
+        // Reset animation state for fresh animation
+        actionOverlayScale = 0.5
+        actionOverlayOpacity = 0
         
         // Strong haptic pattern
         if type == .buy {
@@ -947,12 +1016,11 @@ struct SlotMachineView: View {
             HapticManager.shared.impact(style: .medium, intensity: 0.8)
         }
         
-        // Trigger card edge glow (handled by state change in UnifiedTradeCard)
-        // The chart marker is already added when the action happens
-        
-        // Brief state for any listeners
+        // Show fullscreen overlay
         chartOverlayText = amount
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        
+        // Clear overlay after animation completes (show 1s + hide 0.3s + buffer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             chartOverlayText = nil
         }
     }
@@ -967,7 +1035,7 @@ struct SlotMachineView: View {
         if percent >= 100 {
             // 100%+ = Big celebration haptic
             HapticManager.shared.impact(style: .heavy, intensity: 1.0)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 HapticManager.shared.impact(style: .heavy, intensity: 1.0)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

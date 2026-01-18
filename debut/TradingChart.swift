@@ -42,6 +42,10 @@ struct FullscreenChartBackground: View {
     var bottomInset: CGFloat = 200  // Space for buttons at bottom
     var topInset: CGFloat = 120     // Space for header at top
     
+    // Position change overlay (Double Down / Sell 50%)
+    var positionChangeType: ChartOverlayType? = nil
+    var positionChangeAmount: String? = nil
+    
     @State private var tickHistory: [CGFloat] = []
     @State private var lastPNL: CGFloat = 0
     @State private var microNoise: CGFloat = 0
@@ -68,6 +72,12 @@ struct FullscreenChartBackground: View {
     @State private var lastZoomLevel: CGFloat = 1.0
     @State private var isUserInteracting: Bool = false
     @State private var autoScrollTimer: Timer? = nil
+    
+    // Position change overlay animation state
+    @State private var showAmountOverlay: Bool = false
+    @State private var overlayScale: CGFloat = 0.5
+    @State private var overlayOpacity: Double = 0
+    @State private var lastOverlayAmount: String? = nil
     
     // Visible window config
     private let baseVisibleTicks: Int = 180  // ~3 seconds at 60fps (default view)
@@ -127,6 +137,12 @@ struct FullscreenChartBackground: View {
                     // Time position indicator (when scrolled back)
                     if scrollOffset > 10 {
                         timePositionIndicator
+                    }
+                    
+                    // Position change overlay (Double Down / Sell 50%)
+                    if showAmountOverlay, let amount = positionChangeAmount, let type = positionChangeType {
+                        actionOverlayView(amount: amount, type: type)
+                            .position(x: width / 2, y: chartHeight / 2)
                     }
                 }
                 .frame(width: width, height: chartHeight)
@@ -204,6 +220,84 @@ struct FullscreenChartBackground: View {
         }
         .onChange(of: pnl) { oldValue, newValue in
             lastRealPNL = newValue
+        }
+        .onChange(of: positionChangeAmount) { oldValue, newValue in
+            // Trigger overlay when position changes (double down / sell half)
+            if let amount = newValue, amount != lastOverlayAmount {
+                lastOverlayAmount = amount
+                triggerAmountOverlay()
+            }
+        }
+    }
+    
+    // MARK: - Action Overlay View (Double Down / Sell 50%)
+    private func actionOverlayView(amount: String, type: ChartOverlayType) -> some View {
+        let overlayColor = type == .buy ? Color(red: 0.2, green: 0.95, blue: 0.5) : Color(red: 1.0, green: 0.35, blue: 0.35)
+        
+        return VStack(spacing: 8) {
+            // Action label
+            Text(type == .buy ? "DOUBLED" : "SOLD 50%")
+                .font(.system(size: 14, weight: .black, design: .rounded))
+                .tracking(2)
+                .foregroundColor(.white.opacity(0.9))
+            
+            // Amount with icon
+            HStack(spacing: 8) {
+                Image(type == .buy ? "green-hit-button" : "red-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 28, height: 28)
+                
+                Text(amount)
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 20)
+        .background(
+            RoundedRectangle(cornerRadius: 20)
+                .fill(overlayColor.opacity(0.25))
+                .background(
+                    RoundedRectangle(cornerRadius: 20)
+                        .fill(.ultraThinMaterial)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20)
+                        .stroke(
+                            overlayColor.opacity(0.6),
+                            lineWidth: 2
+                        )
+                )
+        )
+        .shadow(color: overlayColor.opacity(0.5), radius: 20)
+        .scaleEffect(overlayScale)
+        .opacity(overlayOpacity)
+    }
+    
+    // MARK: - Trigger Amount Overlay Animation
+    private func triggerAmountOverlay() {
+        guard positionChangeAmount != nil else { return }
+        
+        // Reset and show overlay
+        overlayScale = 0.5
+        overlayOpacity = 0
+        showAmountOverlay = true
+        
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+            overlayScale = 1.0
+            overlayOpacity = 1.0
+        }
+        
+        // Hide after delay
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            withAnimation(.easeOut(duration: 0.3)) {
+                overlayOpacity = 0
+                overlayScale = 0.8
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                showAmountOverlay = false
+            }
         }
     }
     
@@ -513,7 +607,11 @@ struct FullscreenChartBackground: View {
                 if marker.tickIndex >= startIndex && marker.tickIndex < endIndex {
                     let localIndex = marker.tickIndex - startIndex
                     let x = CGFloat(localIndex) * stepX
-                    let y = centerY - (marker.pnlValue * scaleFactor)
+                    
+                    // Use the actual tick value from history at this index to stay on the chart line
+                    // This ensures the marker moves with the chart scaling, not independently
+                    let tickValue = (localIndex >= 0 && localIndex < ticks.count) ? ticks[localIndex] : marker.pnlValue
+                    let y = centerY - (tickValue * scaleFactor)
                     
                     // Fade based on position in visible window
                     let markerProgress = CGFloat(localIndex) / CGFloat(max(ticks.count - 1, 1))

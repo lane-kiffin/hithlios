@@ -445,14 +445,15 @@ struct ShareTradeCard: View {
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
-        let normalizedFinalPNL = CGFloat(max(-1, min(1, finalPNL / max(betAmount * 0.25, 1))))
         let finalTickIndex = tickHistory.count > 0 ? tickHistory.count - 1 : 0
         
         return ZStack {
             ForEach(chartMarkers) { marker in
                 if marker.tickIndex < tickHistory.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
-                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
+                    // Use actual tick value at this index to stay on the chart line
+                    let tickValue = ticks[marker.tickIndex]
+                    let y = (height / 2) - (tickValue * scaleFactor)
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                         .resizable()
@@ -463,9 +464,11 @@ struct ShareTradeCard: View {
                 }
             }
             
+            // Final close marker - use the actual last tick value
             if tickHistory.count > 0 {
                 let x = CGFloat(finalTickIndex) * stepX
-                let y = (height / 2) - (normalizedFinalPNL * scaleFactor)
+                let finalTickValue = ticks[finalTickIndex]
+                let y = (height / 2) - (finalTickValue * scaleFactor)
                 
                 Image("red-hit-button")
                     .resizable()

@@ -370,6 +370,7 @@ struct UnifiedTradeCard: View {
     @State private var lastRealPNL: Double = 0
     @State private var pnlNoisePhase: Double = 0
     @State private var pnlNoiseVelocity: Double = 0
+    @State private var trimmedTickCount: Int = 0  // Track trimmed ticks for marker index offset
     
     // Chart scroll/pan state (matching Pro mode mechanics)
     @State private var scrollOffset: CGFloat = 0  // Tick-based offset (not pixels)
@@ -550,7 +551,7 @@ struct UnifiedTradeCard: View {
                         .opacity(overlayOpacity)
                     }
                 }
-                .frame(height: 200)
+                .frame(height: 180)
                 .padding(.horizontal, 8)
                 .opacity(chartEmphasis.opacity)
                 .blur(radius: chartEmphasis.blur)
@@ -714,6 +715,10 @@ struct UnifiedTradeCard: View {
             lastDisplayedPNLForBounce = pnl
             microPhase = Double.random(in: 0...(.pi * 2))
             pnlNoisePhase = Double.random(in: 0...(.pi * 2))
+            
+            // Reset chart state for new trade
+            tickHistory = []
+            trimmedTickCount = 0
             
             // Status dot pulse
             withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
@@ -967,9 +972,11 @@ struct UnifiedTradeCard: View {
             
             // Buy/Sell markers - green/red hit buttons like Pro mode
             ForEach(markers) { marker in
-                // Map marker index to visible range
-                let localIndex = marker.tickIndex - startIndex
-                if localIndex >= 0 && localIndex < ticks.count {
+                // Map marker's global tick index to local array index
+                // marker.tickIndex is global, we need to convert to local tickHistory index
+                let arrayIndex = marker.tickIndex - trimmedTickCount
+                let localIndex = arrayIndex - startIndex
+                if localIndex >= 0 && localIndex < ticks.count && arrayIndex >= 0 {
                     let x = CGFloat(localIndex) * stepX
                     let y = centerY - (ticks[localIndex] * scaleFactor)
                     
@@ -1028,9 +1035,11 @@ struct UnifiedTradeCard: View {
         // Keep last 300 ticks for smooth scrolling
         if tickHistory.count > 300 {
             tickHistory.removeFirst()
+            trimmedTickCount += 1  // Track how many ticks we've removed
         }
         
-        onTickUpdate?(tickHistory.count)
+        // Report global tick count (array count + trimmed ticks)
+        onTickUpdate?(tickHistory.count + trimmedTickCount)
         onHistoryUpdate?(tickHistory)
     }
 }
