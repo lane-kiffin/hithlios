@@ -275,46 +275,45 @@ struct TradeRecapView: View {
     
     // MARK: - Story Animation Control
     private func startStoryAnimation() {
-        // Story-style progressive reveal - builds anticipation
-        // Each phase reveals new content with proper SwiftUI transitions
+        // Smoother, streamlined animation sequence
+        // Uses longer, more fluid animations to reduce choppiness
         
-        // Phase 1: Chart draws in (immediate)
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+        // Phase 1: Chart appears smoothly (immediate)
+        withAnimation(.easeOut(duration: 0.6)) {
             storyPhase = 1
             chartProgress = 1.0
         }
         HapticManager.shared.impact(style: .soft, intensity: 0.5)
         
-        // Phase 2: PNL reveals with impact (0.5s delay)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) {
+        // Phase 2: PNL reveals with impact (0.4s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
                 storyPhase = 2
-                pnlScale = 1.15
+                pnlScale = 1.1
                 pnlOpacity = 1.0
             }
             HapticManager.shared.impact(style: .heavy, intensity: 0.9)
             
-            // Settle PNL scale
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+            // Settle PNL scale smoothly
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                withAnimation(.easeOut(duration: 0.25)) {
                     pnlScale = 1.0
                 }
-                HapticManager.shared.impact(style: .light, intensity: 0.3)
             }
         }
         
-        // Phase 3: Stats fade in (1.0s delay)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            withAnimation(.easeOut(duration: 0.4)) {
+        // Phase 3: Stats fade in (0.8s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            withAnimation(.easeOut(duration: 0.35)) {
                 storyPhase = 3
                 statsOpacity = 1.0
             }
             HapticManager.shared.impact(style: .light, intensity: 0.4)
         }
         
-        // Phase 4: Actions slide up (1.4s delay)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+        // Phase 4: Actions slide up (1.1s delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+            withAnimation(.easeOut(duration: 0.4)) {
                 storyPhase = 4
                 actionsOpacity = 1.0
             }
@@ -397,7 +396,7 @@ struct TradeRecapView: View {
         .padding(.vertical, 8)
     }
     
-    // Chart drawing with entry/exit markers
+    // Chart drawing with entry/exit markers - uses Catmull-Rom spline for smooth curves
     private func recapChart(width: CGFloat, height: CGFloat) -> some View {
         // Downsample for cleaner charts on long trades
         let ticks = downsampledTickHistory(maxPoints: 80)
@@ -412,62 +411,125 @@ struct TradeRecapView: View {
         let padding: CGFloat = 16
         let usableWidth = width - padding * 2
         let usableHeight = height - padding * 2
-        let stepX = usableWidth / CGFloat(ticks.count - 1)
+        
+        // Use minimum point count for proper spacing
+        let pointCount = max(ticks.count, 30)
+        let stepX = usableWidth / CGFloat(pointCount - 1)
         
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let range = max(abs(minTick), abs(maxTick), 0.01)
+        let maxScale = usableHeight * 0.75
+        let availableHeight = maxScale / 2
+        
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         let centerY = height / 2
-        let scaleFactor = (usableHeight / 2) / range
+        
+        // Build all points with Y clamping
+        var points: [CGPoint] = []
+        for (index, tick) in ticks.enumerated() {
+            let x = padding + CGFloat(index) * stepX
+            let yOffset = tick * scaleFactor
+            let y = centerY - yOffset
+            // Clamp Y to prevent overflow (keep within chart bounds with padding)
+            let clampedY = max(padding + 12, min(height - padding - 12, y))
+            points.append(CGPoint(x: x, y: clampedY))
+        }
         
         return AnyView(
             ZStack {
-                // Zero line
+                // Grid lines (horizontal)
+                ForEach(0..<5, id: \.self) { i in
+                    Path { path in
+                        let y = padding + ((height - padding * 2) * CGFloat(i) / 4)
+                        path.move(to: CGPoint(x: padding, y: y))
+                        path.addLine(to: CGPoint(x: width - padding, y: y))
+                    }
+                    .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
+                }
+                
+                // Grid lines (vertical)
+                ForEach(0..<8, id: \.self) { i in
+                    Path { path in
+                        let x = padding + ((width - padding * 2) * CGFloat(i) / 7)
+                        path.move(to: CGPoint(x: x, y: padding))
+                        path.addLine(to: CGPoint(x: x, y: height - padding))
+                    }
+                    .stroke(Color.white.opacity(0.03), lineWidth: 0.5)
+                }
+                
+                // Zero line (dashed)
                 Path { path in
                     path.move(to: CGPoint(x: padding, y: centerY))
                     path.addLine(to: CGPoint(x: width - padding, y: centerY))
                 }
-                .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 
-                // Chart line
+                // Gradient fill
                 Path { path in
-                    for (index, tick) in ticks.enumerated() {
-                        let x = padding + CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        if index == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
+                    path.move(to: CGPoint(x: points[0].x, y: centerY))
+                    for point in points {
+                        path.addLine(to: point)
+                    }
+                    path.addLine(to: CGPoint(x: points.last!.x, y: centerY))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.35),
+                            accentColor.opacity(0.1),
+                            accentColor.opacity(0)
+                        ],
+                        startPoint: isProfitable ? .top : .bottom,
+                        endPoint: isProfitable ? .bottom : .top
+                    )
+                )
+                
+                // Smooth line with Catmull-Rom spline
+                Path { path in
+                    path.move(to: points[0])
+                    
+                    if points.count == 2 {
+                        path.addLine(to: points[1])
+                    } else {
+                        for i in 0..<points.count {
+                            let p0 = points[max(0, i - 1)]
+                            let p1 = points[i]
+                            let p2 = points[min(points.count - 1, i + 1)]
+                            let p3 = points[min(points.count - 1, i + 2)]
+                            
+                            if i == 0 {
+                                path.move(to: p1)
+                            }
+                            
+                            if i < points.count - 1 {
+                                let tension: CGFloat = 0.3
+                                let cp1x = p1.x + (p2.x - p0.x) * tension
+                                let cp1y = p1.y + (p2.y - p0.y) * tension
+                                let cp2x = p2.x - (p3.x - p1.x) * tension
+                                let cp2y = p2.y - (p3.y - p1.y) * tension
+                                
+                                path.addCurve(
+                                    to: p2,
+                                    control1: CGPoint(x: cp1x, y: cp1y),
+                                    control2: CGPoint(x: cp2x, y: cp2y)
+                                )
+                            }
                         }
                     }
                 }
                 .stroke(
                     LinearGradient(
-                        colors: [accentColor.opacity(0.4), accentColor],
+                        colors: [accentColor.opacity(0.5), accentColor],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                 )
-                
-                // Fill under line
-                Path { path in
-                    path.move(to: CGPoint(x: padding, y: centerY))
-                    for (index, tick) in ticks.enumerated() {
-                        let x = padding + CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                    path.addLine(to: CGPoint(x: padding + CGFloat(ticks.count - 1) * stepX, y: centerY))
-                    path.closeSubpath()
-                }
-                .fill(
-                    LinearGradient(
-                        colors: [accentColor.opacity(0.05), accentColor.opacity(0.15)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
+                .shadow(color: accentColor.opacity(0.6), radius: 6)
                 
                 // Entry/Exit markers with green/red hit buttons - use proportional positioning
                 ForEach(chartMarkers) { marker in
@@ -477,29 +539,35 @@ struct TradeRecapView: View {
                         let x = padding + proportion * usableWidth
                         // Get Y from original tick data for accuracy
                         let originalY = marker.tickIndex < tickHistory.count ? tickHistory[marker.tickIndex] : 0
-                        let y = centerY - (originalY * scaleFactor)
+                        let yOffset = originalY * scaleFactor
+                        let y = centerY - yOffset
+                        let clampedY = max(padding + 12, min(height - padding - 12, y))
                         
                         Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 24, height: 24)
                             .shadow(color: marker.type.color.opacity(0.6), radius: 4)
-                            .position(x: x, y: y - 16)
+                            .position(x: x, y: clampedY - 16)
                     }
                 }
                 
-                // End dot
-                if let lastTick = ticks.last {
-                    let x = padding + CGFloat(ticks.count - 1) * stepX
-                    let y = centerY - (lastTick * scaleFactor)
-                    
-                    Circle()
-                        .fill(accentColor)
-                        .frame(width: 10, height: 10)
-                        .shadow(color: accentColor, radius: 6)
-                        .position(x: x, y: y)
+                // End dot with glow
+                if let lastPoint = points.last {
+                    ZStack {
+                        Circle()
+                            .fill(accentColor.opacity(0.3))
+                            .frame(width: 18, height: 18)
+                            .blur(radius: 5)
+                        Circle()
+                            .fill(accentColor)
+                            .frame(width: 10, height: 10)
+                            .shadow(color: accentColor.opacity(0.8), radius: 6)
+                    }
+                    .position(x: lastPoint.x, y: lastPoint.y)
                 }
             }
+            .drawingGroup() // GPU rendering for smoother performance
         )
     }
     
@@ -713,16 +781,33 @@ struct TradeRecapView: View {
         GeometryReader { geo in
             staticRecapChart(width: geo.size.width, height: geo.size.height)
         }
-        .frame(height: 140)
+        .frame(height: 160)
         .padding(.horizontal, 8)
         .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black.opacity(0.35))
+            ZStack {
+                // Glassmorphism background
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(red: 0.1, green: 0.1, blue: 0.12).opacity(0.75))
+                
+                // Inner glow/highlight at top
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.08), location: 0),
+                                .init(color: Color.clear, location: 0.3)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            }
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(accentColor.opacity(0.25), lineWidth: 1)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.3), radius: 12, x: 0, y: 6)
     }
     
     // Static chart drawing - no animation, proper labels
@@ -745,19 +830,38 @@ struct TradeRecapView: View {
         let bottomPadding: CGFloat = 15
         let usableWidth = width - leftPadding - rightPadding
         let usableHeight = height - topPadding - bottomPadding
-        let stepX = usableWidth / CGFloat(ticks.count - 1)
         
-        // Scaling - use more of the available height (70% instead of 40%)
+        // Use minimum point count for proper spacing (like old working version)
+        let pointCount = max(ticks.count, 30)
+        let stepX = usableWidth / CGFloat(pointCount - 1)
+        
+        // Scaling with proper bounds checking
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let range = max(abs(minTick), abs(maxTick), 0.01)
-        let centerY = topPadding + usableHeight * 0.5
-        let scaleFactor = (usableHeight * 0.7) / range
+        let maxScale = usableHeight * 0.75
+        let availableHeight = maxScale / 2
         
-        // First and last positions (use original tickHistory for accurate first/last)
-        let firstY = centerY - (tickHistory.first ?? 0) * scaleFactor
-        let lastY = centerY - (tickHistory.last ?? 0) * scaleFactor
-        let lastX = leftPadding + usableWidth
+        // Calculate scale factor to ensure both min and max ticks fit within bounds
+        let maxPositiveScale = maxTick > 0.01 ? availableHeight / maxTick : maxScale
+        let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
+        let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
+        let centerY = topPadding + usableHeight * 0.5
+        
+        // Build all points with Y clamping
+        var points: [CGPoint] = []
+        for (index, tick) in ticks.enumerated() {
+            let x = leftPadding + CGFloat(index) * stepX
+            let yOffset = tick * scaleFactor
+            let y = centerY - yOffset
+            // Clamp Y to prevent overflow
+            let clampedY = max(topPadding + 12, min(height - bottomPadding - 12, y))
+            points.append(CGPoint(x: x, y: clampedY))
+        }
+        
+        // First and last positions
+        let firstY = points.first?.y ?? centerY
+        let lastY = points.last?.y ?? centerY
+        let lastX = points.last?.x ?? (leftPadding + usableWidth)
         
         // Calculate offset for mid-trade markers (based on original tick count)
         let maxMarkerIndex = chartMarkers.map { $0.tickIndex }.max() ?? 0
@@ -765,42 +869,96 @@ struct TradeRecapView: View {
         
         return AnyView(
             ZStack {
-                // Zero line reference
+                // Grid lines (horizontal)
+                ForEach(0..<5, id: \.self) { i in
+                    Path { path in
+                        let y = topPadding + (usableHeight * CGFloat(i) / 4)
+                        path.move(to: CGPoint(x: leftPadding, y: y))
+                        path.addLine(to: CGPoint(x: leftPadding + usableWidth, y: y))
+                    }
+                    .stroke(Color.white.opacity(0.04), lineWidth: 0.5)
+                }
+                
+                // Grid lines (vertical)
+                ForEach(0..<8, id: \.self) { i in
+                    Path { path in
+                        let x = leftPadding + (usableWidth * CGFloat(i) / 7)
+                        path.move(to: CGPoint(x: x, y: topPadding))
+                        path.addLine(to: CGPoint(x: x, y: height - bottomPadding))
+                    }
+                    .stroke(Color.white.opacity(0.03), lineWidth: 0.5)
+                }
+                
+                // Zero line reference (dashed)
                 Path { path in
                     path.move(to: CGPoint(x: leftPadding, y: centerY))
                     path.addLine(to: CGPoint(x: lastX, y: centerY))
                 }
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 
-                // Chart line
+                // Gradient fill
                 Path { path in
-                    for (index, tick) in ticks.enumerated() {
-                        let x = leftPadding + CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        if index == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
+                    path.move(to: CGPoint(x: points[0].x, y: centerY))
+                    for point in points {
+                        path.addLine(to: point)
+                    }
+                    path.addLine(to: CGPoint(x: points.last!.x, y: centerY))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.35),
+                            accentColor.opacity(0.1),
+                            accentColor.opacity(0)
+                        ],
+                        startPoint: isProfitable ? .top : .bottom,
+                        endPoint: isProfitable ? .bottom : .top
+                    )
+                )
+                
+                // Smooth line with Catmull-Rom spline
+                Path { path in
+                    path.move(to: points[0])
+                    
+                    if points.count == 2 {
+                        path.addLine(to: points[1])
+                    } else {
+                        for i in 0..<points.count {
+                            let p0 = points[max(0, i - 1)]
+                            let p1 = points[i]
+                            let p2 = points[min(points.count - 1, i + 1)]
+                            let p3 = points[min(points.count - 1, i + 2)]
+                            
+                            if i == 0 {
+                                path.move(to: p1)
+                            }
+                            
+                            if i < points.count - 1 {
+                                let tension: CGFloat = 0.3
+                                let cp1x = p1.x + (p2.x - p0.x) * tension
+                                let cp1y = p1.y + (p2.y - p0.y) * tension
+                                let cp2x = p2.x - (p3.x - p1.x) * tension
+                                let cp2y = p2.y - (p3.y - p1.y) * tension
+                                
+                                path.addCurve(
+                                    to: p2,
+                                    control1: CGPoint(x: cp1x, y: cp1y),
+                                    control2: CGPoint(x: cp2x, y: cp2y)
+                                )
+                            }
                         }
                     }
                 }
                 .stroke(
-                    accentColor,
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    LinearGradient(
+                        colors: [accentColor.opacity(0.5), accentColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                 )
-                
-                // Fill under line
-                Path { path in
-                    path.move(to: CGPoint(x: leftPadding, y: centerY))
-                    for (index, tick) in ticks.enumerated() {
-                        let x = leftPadding + CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                    path.addLine(to: CGPoint(x: lastX, y: centerY))
-                    path.closeSubpath()
-                }
-                .fill(accentColor.opacity(0.1))
+                .shadow(color: accentColor.opacity(0.6), radius: 6)
                 
                 // ENTRY label + marker (on chart start point)
                 VStack(spacing: 1) {
@@ -812,7 +970,7 @@ struct TradeRecapView: View {
                         .font(.system(size: 7, weight: .bold, design: .rounded))
                         .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5).opacity(0.9))
                 }
-                .position(x: leftPadding, y: max(18, firstY - 16))
+                .position(x: leftPadding, y: max(18, firstY - 20))
                 
                 // Mid-trade markers (doubles/sells) - use proportional positioning
                 ForEach(chartMarkers) { marker in
@@ -824,14 +982,16 @@ struct TradeRecapView: View {
                             let x = leftPadding + proportion * usableWidth
                             // Get Y from original tick data for accuracy
                             let originalY = adjustedIndex < tickHistory.count ? tickHistory[adjustedIndex] : 0
-                            let y = centerY - (originalY * scaleFactor)
+                            let yOffset = originalY * scaleFactor
+                            let y = centerY - yOffset
+                            let clampedY = max(topPadding + 12, min(height - bottomPadding - 12, y))
                             
                             Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
                                 .frame(width: 16, height: 16)
                                 .shadow(color: marker.type.color.opacity(0.5), radius: 3)
-                                .position(x: x, y: y - 12)
+                                .position(x: x, y: clampedY - 12)
                         }
                     }
                 }
@@ -846,8 +1006,9 @@ struct TradeRecapView: View {
                         .font(.system(size: 7, weight: .bold, design: .rounded))
                         .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35).opacity(0.9))
                 }
-                .position(x: lastX, y: max(18, lastY - 16))
+                .position(x: lastX, y: max(18, lastY - 20))
             }
+            .drawingGroup() // GPU rendering for smoother performance
         )
     }
     
@@ -897,72 +1058,71 @@ struct TradeRecapView: View {
     // Compact Trade Info - Better proportions
     private var compactTradeInfo: some View {
         HStack(spacing: 0) {
-            // Entry
-            VStack(spacing: 3) {
-                Text("ENTRY")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text(formatCompactPrice(entryPrice))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-            }
-            .frame(maxWidth: .infinity)
-            
-            Rectangle()
-                .fill(Color.white.opacity(0.2))
-                .frame(width: 1, height: 36)
-            
-            // Exit
-            VStack(spacing: 3) {
-                Text("EXIT")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text(formatCompactPrice(closePrice))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-            }
-            .frame(maxWidth: .infinity)
-            
-            Rectangle()
-                .fill(Color.white.opacity(0.2))
-                .frame(width: 1, height: 36)
-            
-            // Position
-            VStack(spacing: 3) {
-                Text("POSITION")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
-                Text("$\(String(format: "%.0f", totalBuyAmount))")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-            }
-            .frame(maxWidth: .infinity)
-            
-            Rectangle()
-                .fill(Color.white.opacity(0.2))
-                .frame(width: 1, height: 36)
-            
-            // Duration
-            VStack(spacing: 3) {
-                Text("DURATION")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
+            // Left: Duration with clock icon
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.white.opacity(0.6))
                 Text(formatCompactDuration(tradeDuration))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
             }
-            .frame(maxWidth: .infinity)
+            .padding(.leading, 12)
+            
+            Rectangle()
+                .fill(Color.white.opacity(0.15))
+                .frame(width: 1, height: 36)
+                .padding(.horizontal, 10)
+            
+            // Center: Entry → Exit (all on one line)
+            VStack(spacing: 2) {
+                Text("ENTRY → EXIT")
+                    .font(.system(size: 8, weight: .bold, design: .rounded))
+                    .tracking(0.5)
+                    .foregroundColor(.white.opacity(0.5))
+                Text("$\(formatShortPrice(entryPrice)) → $\(formatShortPrice(closePrice))")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            
+            Rectangle()
+                .fill(Color.white.opacity(0.15))
+                .frame(width: 1, height: 36)
+                .padding(.horizontal, 10)
+            
+            // Right: Doubles info with green hit button
+            HStack(spacing: 5) {
+                Image("green-hit-button")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
+                Text("\(totalBuys) × $\(String(format: "%.0f", trade.betAmount))")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+                    .lineLimit(1)
+            }
+            .padding(.trailing, 12)
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 8)
+        .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black.opacity(0.35))
+                .fill(Color(red: 0.06, green: 0.1, blue: 0.15).opacity(0.9))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                .stroke(Color.white.opacity(0.1), lineWidth: 1)
         )
+    }
+    
+    // Format price as short string (no decimal for whole numbers)
+    private func formatShortPrice(_ price: Double) -> String {
+        if price >= 1000 {
+            return String(format: "%.0f", price)
+        } else {
+            return String(format: "%.2f", price)
+        }
     }
     
     // Compact Action Buttons - Better sizing
@@ -2258,15 +2418,13 @@ struct TradeRecapView: View {
     private func staticChartLine(width: CGFloat, height: CGFloat) -> some View {
         let ticks = tickHistory
         
-        // Use actual tick count for step calculation (no minimum padding)
-        // This ensures the chart spans the full width from the first tick
-        let pointCount = max(ticks.count, 2)
-        let stepX = width / CGFloat(pointCount - 1)
+        // Use minimum padding like old working version
+        let pointCount = max(ticks.count, 30)
+        let stepX = width / CGFloat(max(pointCount - 1, 1))
         
-        // Match live chart's dynamic scaling exactly
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let maxScale = height * 0.8
+        let maxScale = height * 0.75
         let availableHeight = maxScale / 2
         
         // Calculate scale factor to ensure both min and max ticks fit within bounds
@@ -2274,30 +2432,35 @@ struct TradeRecapView: View {
         let maxNegativeScale = minTick < -0.01 ? availableHeight / abs(minTick) : maxScale
         let scaleFactor = min(maxPositiveScale, maxNegativeScale, maxScale)
         
-        guard ticks.count > 1 else { return AnyView(EmptyView()) }
+        // Build all points with Y clamping
+        var points: [CGPoint] = []
+        for (index, tick) in ticks.enumerated() {
+            let x = CGFloat(index) * stepX
+            let yOffset = tick * scaleFactor
+            let y = (height / 2) - yOffset
+            // Clamp Y to prevent overflow (keep within chart bounds with padding)
+            let clampedY = max(12, min(height - 12, y))
+            points.append(CGPoint(x: x, y: clampedY))
+        }
+        
+        guard points.count > 1 else { return AnyView(EmptyView()) }
         
         return AnyView(
             ZStack {
-                // Gradient fill - matches live chart exactly
+                // Gradient fill
                 Path { path in
-                    path.move(to: CGPoint(x: 0, y: height / 2))
-                    
-                    for (index, tick) in ticks.enumerated() {
-                        let x = CGFloat(index) * stepX
-                        let y = (height / 2) - (tick * scaleFactor)
-                        path.addLine(to: CGPoint(x: x, y: y))
+                    path.move(to: CGPoint(x: points[0].x, y: height / 2))
+                    for point in points {
+                        path.addLine(to: point)
                     }
-                    
-                    let lastX = CGFloat(ticks.count - 1) * stepX
-                    path.addLine(to: CGPoint(x: lastX, y: height / 2))
-                    path.addLine(to: CGPoint(x: 0, y: height / 2))
+                    path.addLine(to: CGPoint(x: points.last!.x, y: height / 2))
                     path.closeSubpath()
                 }
                 .fill(
                     LinearGradient(
                         colors: [
-                            accentColor.opacity(0.3),
-                            accentColor.opacity(0.05),
+                            accentColor.opacity(0.35),
+                            accentColor.opacity(0.1),
                             accentColor.opacity(0)
                         ],
                         startPoint: isProfitable ? .top : .bottom,
@@ -2306,28 +2469,48 @@ struct TradeRecapView: View {
                 )
                 .frame(width: width, height: height)
                 
-                // Line - matches live chart exactly (straight lines, not curves)
+                // Smooth line with Catmull-Rom spline
                 Path { path in
-                    for (index, tick) in ticks.enumerated() {
-                        let x = CGFloat(index) * stepX
-                        let y = (height / 2) - (tick * scaleFactor)
-                        
-                        if index == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
+                    path.move(to: points[0])
+                    
+                    if points.count == 2 {
+                        path.addLine(to: points[1])
+                    } else {
+                        for i in 0..<points.count {
+                            let p0 = points[max(0, i - 1)]
+                            let p1 = points[i]
+                            let p2 = points[min(points.count - 1, i + 1)]
+                            let p3 = points[min(points.count - 1, i + 2)]
+                            
+                            if i == 0 {
+                                path.move(to: p1)
+                            }
+                            
+                            if i < points.count - 1 {
+                                let tension: CGFloat = 0.3
+                                let cp1x = p1.x + (p2.x - p0.x) * tension
+                                let cp1y = p1.y + (p2.y - p0.y) * tension
+                                let cp2x = p2.x - (p3.x - p1.x) * tension
+                                let cp2y = p2.y - (p3.y - p1.y) * tension
+                                
+                                path.addCurve(
+                                    to: p2,
+                                    control1: CGPoint(x: cp1x, y: cp1y),
+                                    control2: CGPoint(x: cp2x, y: cp2y)
+                                )
+                            }
                         }
                     }
                 }
                 .stroke(
                     LinearGradient(
-                        colors: [accentColor.opacity(0.4), accentColor],
+                        colors: [accentColor.opacity(0.5), accentColor],
                         startPoint: .leading,
                         endPoint: .trailing
                     ),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                 )
-                .shadow(color: accentColor.opacity(0.6), radius: 5)
+                .shadow(color: accentColor.opacity(0.6), radius: 6)
                 .frame(width: width, height: height)
                 
                 // End dot - matches live chart focused dot
@@ -2386,14 +2569,13 @@ struct TradeRecapView: View {
     private func staticMarkersView(width: CGFloat, height: CGFloat) -> some View {
         let ticks = tickHistory
         
-        // Use actual tick count for step calculation - must match staticChartLine
-        let pointCount = max(ticks.count, 2)
-        let stepX = width / CGFloat(pointCount - 1)
+        // Must match staticChartLine's scaling exactly
+        let pointCount = max(ticks.count, 30)
+        let stepX = width / CGFloat(max(pointCount - 1, 1))
         
-        // Match chart line's dynamic scaling exactly
         let minTick = ticks.min() ?? 0
         let maxTick = ticks.max() ?? 0
-        let maxScale = height * 0.8
+        let maxScale = height * 0.75
         let availableHeight = maxScale / 2
         
         // Calculate scale factor to match the chart line exactly
@@ -2405,15 +2587,19 @@ struct TradeRecapView: View {
             ForEach(chartMarkers) { marker in
                 if marker.tickIndex < ticks.count && marker.tickIndex >= 0 {
                     let x = CGFloat(marker.tickIndex) * stepX
-                    // Scale dynamically to match chart line and fit within container bounds
-                    let y = (height / 2) - (marker.pnlValue * scaleFactor)
+                    // Use tick value at marker index for accurate Y positioning
+                    let tickValue = ticks[marker.tickIndex]
+                    let yOffset = tickValue * scaleFactor
+                    let y = (height / 2) - yOffset
+                    // Clamp Y to match chart line clamping
+                    let clampedY = max(12, min(height - 12, y))
                     
                     Image(marker.type == .buy ? "green-hit-button" : "red-hit-button")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: 24, height: 24)
                         .shadow(color: marker.type.color.opacity(0.6), radius: 4)
-                        .position(x: x, y: y - 16) // Position above the chart line
+                        .position(x: x, y: clampedY - 16) // Position above the chart line
                 }
             }
         }

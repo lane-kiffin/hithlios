@@ -31,7 +31,8 @@ struct SlotMachine: View {
                            (gameState.spinProgress == .idle || gameState.spinProgress == .spinning)) || isPullSpinning,
                     accentColor: Color(red: 1.0, green: 0.45, blue: 0.4),
                     showLockBadge: showLockBadges,
-                    pullSpinSpeed: pullProgress
+                    pullSpinSpeed: pullProgress,
+                    idleValue: gameState.lastTrade?.asset ?? "BTC"
                 )
                 
             ModernSlotContainer(
@@ -49,7 +50,8 @@ struct SlotMachine: View {
                             gameState.spinProgress == .assetLocked)) || isPullSpinning,
                     accentColor: Color(red: 1.0, green: 0.75, blue: 0.3),
                     showLockBadge: showLockBadges,
-                    pullSpinSpeed: pullProgress
+                    pullSpinSpeed: pullProgress,
+                    idleValue: gameState.lastTrade?.displayLeverage ?? "500x"
                 )
                 
             ModernSlotContainer(
@@ -66,7 +68,8 @@ struct SlotMachine: View {
                             gameState.spinProgress == .leverageLocked)) || isPullSpinning,
                     accentColor: Color(red: 0.4, green: 0.85, blue: 1.0),
                     showLockBadge: showLockBadges,
-                    pullSpinSpeed: pullProgress
+                    pullSpinSpeed: pullProgress,
+                    idleValue: gameState.lastTrade?.direction ?? "LONG"
                 )
         }
         .padding(.horizontal, AdaptiveLayout.standardSpacing)
@@ -2038,6 +2041,7 @@ struct ModernSlotContainer: View {
     let accentColor: Color
     var showLockBadge: Bool = false  // Show persistent sealed state during live trade
     var pullSpinSpeed: CGFloat = 0   // 0-1, controls spin speed for pull preview
+    var idleValue: String? = nil     // Value to show in idle state (e.g., last trade info)
     
     @State private var revealScale: CGFloat = 0.6
     @State private var revealOpacity: CGFloat = 0
@@ -2203,42 +2207,10 @@ struct ModernSlotContainer: View {
                             }
                             .transition(.scale.combined(with: .opacity))
                         } else {
-                            // Idle state with periodic spin-down animation
-                            let textHeight: CGFloat = AdaptiveLayout.slotValueFontSize + 8
-                            
-                            VStack(spacing: 0) {
-                                // Current value (scrolls up and out)
-                                Text(stableIdleValue.isEmpty ? idleDisplayValue : stableIdleValue)
-                                    .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
-                                    .foregroundColor(.white.opacity(0.7))
-                                    .frame(height: textHeight)
-                                
-                                // Next value (scrolls up into view)
-                                Text(nextIdleValue.isEmpty ? (stableIdleValue.isEmpty ? idleDisplayValue : stableIdleValue) : nextIdleValue)
-                                    .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
-                                    .foregroundColor(.white.opacity(0.7))
-                                    .frame(height: textHeight)
-                            }
-                            .offset(y: idleSpinOffset)
-                            .frame(height: textHeight)
-                            // Gradient mask for smooth fade at edges (no visible clipping)
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0),
-                                        .init(color: .white, location: 0.15),
-                                        .init(color: .white, location: 0.85),
-                                        .init(color: .clear, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .onAppear {
-                                if stableIdleValue.isEmpty {
-                                    stableIdleValue = idleDisplayValue
-                                }
-                            }
+                            // Idle state - show last trade value if available, otherwise placeholder
+                            Text(idleValue ?? "???")
+                                .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
+                                .foregroundColor(.white.opacity(0.7))
                         }
                     }
                     
@@ -2338,30 +2310,8 @@ struct ModernSlotContainer: View {
     
     // MARK: - Ambient "Alive" Animations
     private func startAmbientAnimations() {
-        // 1. BREATHING PULSE - Very subtle scale oscillation
-        // Each slot breathes at slightly different rates for organic feel
-        let breathDuration = 3.0 + Double(getSlotIndex()) * 0.4
-        withAnimation(
-            .easeInOut(duration: breathDuration)
-            .repeatForever(autoreverses: true)
-        ) {
-            breathScale = 1.008  // Barely perceptible but feels alive
-        }
-        
-        // 2. SOFT GLOW PULSE - Accent color glow intensity
-        let glowDuration = 2.5 + Double(getSlotIndex()) * 0.3
-        withAnimation(
-            .easeInOut(duration: glowDuration)
-            .repeatForever(autoreverses: true)
-        ) {
-            idleGlowPulse = 0.6
-        }
-        
-        // 3. OCCASIONAL SHIMMER SWEEP - Random interval, like glass catching light
-        scheduleIdleShimmer()
-        
-        // 4. PERIODIC SPIN-DOWN - Single physical scroll animation
-        scheduleIdleSpinDown()
+        // All idle animations disabled for fully static display
+        // The slots will show last trade info or placeholder values statically
     }
     
     private func scheduleIdleShimmer() {

@@ -80,6 +80,7 @@ class SlotGameState: ObservableObject {
     @Published var isClosing = false
     @Published var spinProgress: SpinProgress = .idle
     @Published var currentTrade: MysteryTrade?
+    @Published var lastTrade: MysteryTrade?  // Last completed trade (shown in idle state)
     
     // PNL State
     @Published var currentPNL: Double = 0.0
@@ -242,6 +243,11 @@ class SlotGameState: ObservableObject {
                 balance = balanceResponse.balance.available
                 print("💰 Balance refreshed for new spin: $\(String(format: "%.2f", balanceResponse.balance.available))")
             }
+        }
+        
+        // Save current trade as last trade before clearing
+        if let trade = currentTrade {
+            lastTrade = trade
         }
         
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {

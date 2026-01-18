@@ -153,10 +153,10 @@ class SettingsManager: ObservableObject {
             Keys.preferredLeverage: 10,
             Keys.hasSeenOnboarding: false,
             Keys.autoCloseEnabled: false,
-            Keys.betPresetsUsePercent: true,  // Default to percentage mode
-            Keys.betPreset1: 25.0,  // 25%
-            Keys.betPreset2: 50.0,  // 50%
-            Keys.betPreset3: 100.0  // 100%
+            Keys.betPresetsUsePercent: false,  // Default to fixed dollar amounts
+            Keys.betPreset1: 10.0,   // $10
+            Keys.betPreset2: 50.0,   // $50
+            Keys.betPreset3: 100.0   // $100
         ])
         
         // Load original SettingsView values
@@ -188,8 +188,8 @@ class SettingsManager: ObservableObject {
         }
         
         // Bet preset settings
-        self.betPresetsUsePercent = defaults.object(forKey: Keys.betPresetsUsePercent) as? Bool ?? true
-        self.betPreset1 = defaults.object(forKey: Keys.betPreset1) as? Double ?? 25.0
+        self.betPresetsUsePercent = defaults.object(forKey: Keys.betPresetsUsePercent) as? Bool ?? false
+        self.betPreset1 = defaults.object(forKey: Keys.betPreset1) as? Double ?? 10.0
         self.betPreset2 = defaults.object(forKey: Keys.betPreset2) as? Double ?? 50.0
         self.betPreset3 = defaults.object(forKey: Keys.betPreset3) as? Double ?? 100.0
         
@@ -213,8 +213,8 @@ class SettingsManager: ObservableObject {
         autoCloseEnabled = false
         takeProfit = nil
         stopLoss = nil
-        betPresetsUsePercent = true
-        betPreset1 = 25.0
+        betPresetsUsePercent = false
+        betPreset1 = 10.0
         betPreset2 = 50.0
         betPreset3 = 100.0
         // Note: hasSeenOnboarding is intentionally not reset

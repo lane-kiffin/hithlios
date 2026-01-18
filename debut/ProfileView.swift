@@ -19,6 +19,14 @@ struct ProfileView: View {
     @State private var losses: Int = 0
     @State private var copiedWallet = false
     
+    // New stats
+    @State private var mostTradedAsset: String = "—"
+    @State private var averageLeverage: Double = 0
+    @State private var doubleDownCount: Int = 0
+    @State private var memberSince: Date?
+    @State private var weekPnL: Double = 0
+    @State private var points: Double = 0
+    
     // Colors
     private let profitGreen = Color(red: 0.2, green: 0.95, blue: 0.5)
     private let lossRed = Color(red: 1.0, green: 0.35, blue: 0.35)
@@ -51,28 +59,37 @@ struct ProfileView: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: .white.opacity(0.5)))
                     Spacer()
                 } else {
-                    // Content - NO scroll, fits on screen
-                    VStack(spacing: 20) {
-                        // Profile identity section
-                        profileIdentity
-                        
-                        // Main numbers: Balance + P&L
-                        mainStats
-                        
-                        // Stats grid (4 items)
-                        statsGrid
-                        
-                        // Win/Loss bar
-                        winLossBar
-                        
-                        Spacer()
-                        
-                        // Wallet footer
-                        walletFooter
+                    // Content - scrollable for all stats
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 16) {
+                            // Profile identity section
+                            profileIdentity
+                            
+                            // Points display (prominent)
+                            pointsSection
+                            
+                            // Main numbers: Balance + P&L
+                            mainStats
+                            
+                            // Stats grid (4 items)
+                            statsGrid
+                            
+                            // Additional stats row
+                            additionalStatsGrid
+                            
+                            // Win/Loss bar
+                            winLossBar
+                            
+                            // Member since
+                            memberSinceSection
+                            
+                            // Wallet footer
+                            walletFooter
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 16)
+                        .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 16)
-                    .padding(.bottom, 24)
                 }
             }
         }
@@ -316,6 +333,101 @@ struct ProfileView: View {
         )
     }
     
+    // MARK: - Points Section
+    private var pointsSection: some View {
+        VStack(spacing: 6) {
+            Text("POINTS")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.35))
+            
+            Text(formatPoints(points))
+                .font(.system(size: 36, weight: .black, design: .rounded))
+                .foregroundColor(Color(red: 1.0, green: 0.75, blue: 0.2))
+            
+            Text("0.15% of trading volume")
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.3))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(red: 1.0, green: 0.75, blue: 0.2).opacity(0.08))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(Color(red: 1.0, green: 0.75, blue: 0.2).opacity(0.2), lineWidth: 1)
+                )
+        )
+    }
+    
+    // MARK: - Additional Stats Grid
+    private var additionalStatsGrid: some View {
+        VStack(spacing: 10) {
+            // Row 1: Most traded asset + Average leverage + Double downs
+            LazyVGrid(columns: [
+                GridItem(.flexible(), spacing: 10),
+                GridItem(.flexible(), spacing: 10),
+                GridItem(.flexible(), spacing: 10)
+            ], spacing: 10) {
+                statCell(label: "Top Asset", value: mostTradedAsset, color: .white)
+                statCell(label: "Avg Lev", value: "\(Int(averageLeverage))x", color: accentCyan)
+                statCell(label: "Doubles", value: "\(doubleDownCount)", color: profitGreen)
+            }
+            
+            // Row 2: This week P&L (full width)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("THIS WEEK")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.35))
+                    
+                    Text("\(weekPnL >= 0 ? "+" : "")$\(formatNumber(weekPnL))")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .foregroundColor(weekPnL >= 0 ? profitGreen : lossRed)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill((weekPnL >= 0 ? profitGreen : lossRed).opacity(0.08))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke((weekPnL >= 0 ? profitGreen : lossRed).opacity(0.15), lineWidth: 1)
+                        )
+                )
+            }
+        }
+    }
+    
+    // MARK: - Member Since Section
+    private var memberSinceSection: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "calendar")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.white.opacity(0.4))
+            
+            Text("Member since")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.5))
+            
+            Spacer()
+            
+            Text(formatMemberSince())
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundColor(.white.opacity(0.7))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.white.opacity(0.03))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
+                )
+        )
+    }
+    
     // MARK: - Win/Loss Bar
     private var winLossBar: some View {
         VStack(spacing: 10) {
@@ -448,6 +560,23 @@ struct ProfileView: View {
         }
     }
     
+    private func formatPoints(_ pts: Double) -> String {
+        if pts >= 1_000_000 {
+            return String(format: "%.2fM", pts / 1_000_000)
+        } else if pts >= 1_000 {
+            return String(format: "%.1fK", pts / 1_000)
+        } else {
+            return String(format: "%.0f", pts)
+        }
+    }
+    
+    private func formatMemberSince() -> String {
+        guard let date = memberSince else { return "—" }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM d, yyyy"
+        return formatter.string(from: date)
+    }
+    
     // MARK: - Data Loading
     private func loadProfile() {
         guard let userId = privyManager.userId else { return }
@@ -457,15 +586,61 @@ struct ProfileView: View {
                 async let profileTask = backend.fetchProfile()
                 async let balanceTask = backend.fetchBalance()
                 async let historyTask = backend.fetchHistory(limit: 1000, offset: 0)
+                async let recapsTask = SupabaseManager.shared.fetchTradeRecaps(userId: userId, limit: 1000)
                 
-                let (backendProfile, balanceResponse, historyResponse) = try await (profileTask, balanceTask, historyTask)
+                let (backendProfile, balanceResponse, historyResponse, tradeRecaps) = try await (profileTask, balanceTask, historyTask, recapsTask)
                 
+                // Calculate basic stats
                 var winCount = 0
                 var lossCount = 0
+                
+                // Calculate new stats
+                var assetCounts: [String: Int] = [:]
+                var totalLeverage: Double = 0
+                var leverageCount: Int = 0
+                var thisWeekPnl: Double = 0
+                var totalNotional: Double = 0
+                
+                // Get start of current week
+                let calendar = Calendar.current
+                let now = Date()
+                let startOfWeek = calendar.date(from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)) ?? now
+                
                 for trade in historyResponse.trades {
+                    // Win/loss count
                     if trade.realizedPnl > 0 { winCount += 1 }
                     else if trade.realizedPnl < 0 { lossCount += 1 }
+                    
+                    // Asset count
+                    let asset = trade.asset
+                    assetCounts[asset, default: 0] += 1
+                    
+                    // Leverage
+                    totalLeverage += trade.leverage
+                    leverageCount += 1
+                    
+                    // This week P&L
+                    let tradeDate = Date(timeIntervalSince1970: Double(trade.closedAt) / 1000)
+                    if tradeDate >= startOfWeek {
+                        thisWeekPnl += trade.realizedPnl
+                    }
+                    
+                    // Notional volume for points
+                    totalNotional += trade.notional
                 }
+                
+                // Find most traded asset
+                let topAsset = assetCounts.max(by: { $0.value < $1.value })?.key ?? "—"
+                
+                // Calculate average leverage
+                let avgLev = leverageCount > 0 ? totalLeverage / Double(leverageCount) : 0
+                
+                // Calculate points (0.15% of notional volume)
+                let calculatedPoints = totalNotional * 0.0015
+                
+                // Parse member since date (createdAt is Int64 timestamp in milliseconds)
+                let createdAtTimestamp = backendProfile.user.createdAt
+                let joinDate = Date(timeIntervalSince1970: Double(createdAtTimestamp) / 1000.0)
                 
                 await MainActor.run {
                     currentProfile = backendProfile
@@ -473,6 +648,16 @@ struct ProfileView: View {
                     wins = winCount
                     losses = lossCount
                     editingUsername = backendProfile.user.username ?? ""
+                    
+                    // Set new stats
+                    mostTradedAsset = topAsset
+                    averageLeverage = avgLev
+                    // Calculate double downs from trade recaps (totalBuys - 1 per trade = extra buys)
+                    doubleDownCount = tradeRecaps.reduce(0) { $0 + max(0, $1.totalBuys - 1) }
+                    weekPnL = thisWeekPnl
+                    points = calculatedPoints
+                    memberSince = joinDate
+                    
                     isLoading = false
                 }
                 
