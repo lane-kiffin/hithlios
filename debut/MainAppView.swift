@@ -39,6 +39,7 @@ struct SlotMachineView: View {
     @State private var showDeposit = false
     @State private var showWithdraw = false
     @State private var showLeaderboard = false
+    @State private var showFeed = false
     @State private var showHistory = false
     @State private var showHowItWorks = false
     @State private var showSettings = false
@@ -256,6 +257,7 @@ struct SlotMachineView: View {
                 onDeposit: { showDeposit = true },
                 onWithdraw: { showWithdraw = true },
                 onLeaderboard: { showLeaderboard = true },
+                onFeed: { showFeed = true },
                 onHistory: { showHistory = true },
                 onSettings: { showSettings = true }
             )
@@ -276,6 +278,9 @@ struct SlotMachineView: View {
         }
         .fullScreenCover(isPresented: $showLeaderboard) {
             LeaderboardView(privyManager: privyManager)
+        }
+        .fullScreenCover(isPresented: $showFeed) {
+            FeedView(privyManager: privyManager)
         }
         .fullScreenCover(isPresented: $showHistory) {
             HistoryView(privyManager: privyManager)
@@ -777,22 +782,26 @@ struct SlotMachineView: View {
             }
         }
         .contentShape(Rectangle())  // Make entire area interactive
-        .gesture(
-            // Global swipe gesture for drawer control - fast and snappy
-            DragGesture(minimumDistance: 50)
+        .highPriorityGesture(
+            // Global swipe gesture for drawer control - HIGH PRIORITY so it works over chart
+            DragGesture(minimumDistance: 30)
                 .onEnded { value in
                     let verticalMovement = value.translation.height
+                    let horizontalMovement = abs(value.translation.width)
                     let velocity = value.predictedEndTranslation.height - value.translation.height
                     
+                    // Only handle if primarily vertical (not horizontal pan on chart)
+                    guard abs(verticalMovement) > horizontalMovement * 0.8 else { return }
+                    
                     // Swipe up = expand drawer (negative Y)
-                    if verticalMovement < -60 || velocity < -250 {
+                    if verticalMovement < -50 || velocity < -200 {
                         withAnimation(.interpolatingSpring(stiffness: 500, damping: 35)) {
                             isDrawerExpanded = true
                         }
                         HapticManager.shared.impact(style: .medium, intensity: 0.7)
                     }
                     // Swipe down = collapse drawer (positive Y)
-                    else if verticalMovement > 60 || velocity > 250 {
+                    else if verticalMovement > 50 || velocity > 200 {
                         withAnimation(.interpolatingSpring(stiffness: 500, damping: 35)) {
                             isDrawerExpanded = false
                         }
@@ -1828,6 +1837,7 @@ struct SidebarMenu: View {
     var onDeposit: () -> Void
     var onWithdraw: () -> Void
     var onLeaderboard: () -> Void
+    var onFeed: () -> Void
     var onHistory: () -> Void
     var onSettings: () -> Void
     

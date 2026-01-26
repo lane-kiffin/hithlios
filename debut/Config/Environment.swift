@@ -9,13 +9,8 @@ enum AppEnvironment {
     
     /// Current environment based on build configuration
     static var current: AppEnvironment {
-        #if DEBUG
-        // Using PRODUCTION backend
-        // Change to .development for local testing
+        // Using production backend
         return .production
-        #else
-        return .production
-        #endif
     }
     
     /// Check if running in debug mode

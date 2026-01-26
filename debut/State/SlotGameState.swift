@@ -122,6 +122,61 @@ class SlotGameState: ObservableObject {
     // Backend Sync
     @Published var lastBackendPNLUpdate: Date?
     
+    // MARK: - Demo Mode (for product videos)
+    // Set to true to bypass backend and simulate a winning trade
+    static var demoMode: Bool = false  // DISABLED - live trading mode
+    
+    // Demo configuration - @_wabersky's winning SHORT trade (663% return)
+    // Replays ACTUAL tick data from the real trade, compressed to 25 seconds
+    private struct DemoConfig {
+        static let asset = "BTC"
+        static let direction = "SHORT"
+        static let leverage = 767.0
+        static let leverageDisplay = "767x"
+        static let entryPrice = 89188.26  // Entry price from real trade
+        static let closePrice = 88417.21  // Close price from real trade
+        static let tradeDuration: TimeInterval = 25.0  // Compress ~12.7 hour trade into 25 seconds
+        static let finalPnlPercent = 663.0  // Actual final profit: 663%
+        
+        // Real tick history from the trade (normalized P/L values)
+        // 0 = entry (no profit), higher = more profit, ~0.85 at end = 663%
+        // Includes ramp-up from entry (0) to capture the full trade journey
+        static let tickHistory: [Double] = [
+            // Entry ramp-up (first ~2 seconds of 25s = trade opening)
+            0.000, 0.005, 0.012, 0.025, 0.042, 0.065, 0.090, 0.115,
+            // Original trade data (sampled)
+            0.144, 0.497, 0.715, 0.872, 0.984, 1.060, 1.031, 0.938, 0.914, 0.876,
+            0.919, 0.936, 0.972, 0.943, 0.969, 0.927, 0.869, 0.874, 0.968, 1.056,
+            1.098, 1.131, 1.085, 1.056, 1.027, 0.987, 0.938, 0.896, 0.863, 0.854,
+            0.871, 0.863, 0.866, 0.855, 0.888, 0.887, 0.894, 0.948, 0.943, 0.951,
+            0.965, 0.951, 0.981, 1.038, 1.069, 1.074, 1.116, 1.149, 1.166, 1.175,
+            1.164, 1.129, 1.065, 1.047, 0.981, 0.906, 0.874, 0.892, 0.873, 0.899,
+            0.901, 0.881, 0.865, 0.850, 0.886, 0.899, 0.966, 1.045, 1.023, 0.969,
+            1.011, 1.029, 1.024, 0.987, 0.948, 0.895, 0.878, 0.867, 0.878, 0.893,
+            0.877, 0.902, 0.917, 0.968, 1.049, 1.086, 1.081, 1.024, 0.973, 0.924,
+            0.896, 0.868, 0.877, 0.908, 0.891, 0.877, 0.871, 0.886, 0.953, 1.018,
+            1.043, 1.031, 1.049, 1.073, 1.097, 1.111, 1.068, 1.004, 0.948, 0.906,
+            0.860, 0.880, 0.906, 0.881, 0.867, 0.709, 0.877, 0.916, 0.936, 0.945,
+            0.957, 0.992, 1.034, 1.077, 1.098, 1.033, 0.994, 0.959, 0.910, 0.890,
+            0.906, 0.892, 0.866, 0.850, 0.838, 0.852, 0.870, 0.860, 0.835, 0.808,
+            0.813, 0.840, 0.822, 0.803, 0.782, 0.763, 0.768, 0.908, 0.970, 1.020,
+            1.070, 1.113, 1.142, 1.163, 1.187, 1.153, 1.066, 0.997, 0.966, 0.939,
+            0.953, 0.975, 0.991, 0.926, 0.899, 0.879, 0.874, 0.896, 0.908, 0.896,
+            0.880, 0.851, 0.828, 0.813, 0.827, 0.858, 0.877, 0.909, 0.927, 0.903,
+            0.867, 0.851, 0.874, 0.918, 0.971, 0.994, 1.046, 1.092, 1.125, 1.127,
+            1.118, 1.138, 1.148, 1.114, 1.077, 1.056, 1.074, 1.086, 1.067, 1.019,
+            0.985, 0.944, 0.920, 0.890, 0.893, 0.917, 0.878, 0.896, 0.891, 0.877,
+            0.852, 0.852, 0.843, 0.817, 0.797, 0.813, 0.834, 0.822, 0.812, 0.801,
+            0.792, 0.808, 0.825, 0.869, 0.884, 0.858, 0.845, 0.871, 0.880, 0.857,
+            0.876, 0.835, 0.847, 0.905, 0.912, 0.907, 0.895, 0.877, 0.867, 0.850
+        ]
+    }
+    
+    // Demo state
+    private var demoStartTime: Date?
+    private var demoBasePrice: Double = DemoConfig.entryPrice
+    private var demoTickIndex: Int = 0
+    
     // MARK: - Private State
     
     private var lastBalanceUpdate: Date = Date.distantPast
@@ -171,6 +226,18 @@ class SlotGameState: ObservableObject {
     
     func placeBet(userId: String? = nil) {
         guard !isSpinning && !hasActiveTrade else { return }
+        
+        // Demo mode: Skip backend balance check
+        if SlotGameState.demoMode {
+            // Set a nice demo balance if not already set
+            if balance < betAmount {
+                balance = 1000.00  // Demo starting balance
+            }
+            // Deduct bet amount
+            balance -= betAmount
+            proceedWithBet(userId: userId)
+            return
+        }
         
         Task {
             do {
@@ -238,10 +305,13 @@ class SlotGameState: ObservableObject {
         cancelUpdateTasks()
         LiveActivityManager.shared.endLiveActivity()
         
-        Task {
-            if let balanceResponse = try? await backend.fetchBalance() {
-                balance = balanceResponse.balance.available
-                print("💰 Balance refreshed for new spin: $\(String(format: "%.2f", balanceResponse.balance.available))")
+        // Skip backend balance fetch in demo mode
+        if !SlotGameState.demoMode {
+            Task {
+                if let balanceResponse = try? await backend.fetchBalance() {
+                    balance = balanceResponse.balance.available
+                    print("💰 Balance refreshed for new spin: $\(String(format: "%.2f", balanceResponse.balance.available))")
+                }
             }
         }
         
@@ -278,6 +348,12 @@ class SlotGameState: ObservableObject {
     // MARK: - Position Restoration
     
     func restoreOpenPosition() async {
+        // Skip position restoration in demo mode
+        if SlotGameState.demoMode {
+            print("🎬 DEMO: Skipping position restore")
+            return
+        }
+        
         guard currentTrade == nil && !isSpinning && spinProgress == .idle else {
             print("⏭️ Skip position restore - already have active trade or spinning")
             return
@@ -388,7 +464,11 @@ class SlotGameState: ObservableObject {
         HapticManager.shared.spinStart()
         
         Task {
-            await performSpin()
+            if SlotGameState.demoMode {
+                await performDemoSpin()
+            } else {
+                await performSpin()
+            }
         }
     }
     
@@ -462,6 +542,50 @@ class SlotGameState: ObservableObject {
         }
     }
     
+    // MARK: - Demo Mode Spin (for product videos)
+    private func performDemoSpin() async {
+        print("🎬 DEMO MODE: Simulating winning trade...")
+        
+        // Initialize demo state
+        demoStartTime = Date()
+        demoBasePrice = DemoConfig.entryPrice
+        
+        let asset = DemoConfig.asset
+        let entryPrice = DemoConfig.entryPrice
+        self.entryPrice = entryPrice
+        self.backendPositionId = "demo-\(UUID().uuidString.prefix(8))"
+        
+        let mysteryTrade = MysteryTrade(
+            betAmount: self.betAmount,
+            asset: asset,
+            leverage: DemoConfig.leverageDisplay,
+            actualLeverage: DemoConfig.leverage,
+            direction: DemoConfig.direction,
+            backendPositionId: self.backendPositionId
+        )
+        self.currentTrade = mysteryTrade
+        
+        let firstPosition = SubPosition(
+            principal: self.betAmount,
+            entryPrice: entryPrice,
+            timestamp: Date(),
+            coin: asset,
+            sizeMultiplier: 1.0
+        )
+        self.subPositions = [firstPosition]
+        self.currentPrincipal = self.betAmount
+        self.totalBuyAmount = self.betAmount
+        self.chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
+        
+        // Start with small initial PNL (slightly negative for tension)
+        self.currentPNL = -self.betAmount * 0.03  // Start -3%
+        self.currentPNLPercent = (self.currentPNL / self.betAmount) * 100.0
+        
+        print("🎬 DEMO SPIN: Replaying @_wabersky's \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → \(String(format: "%.0f", DemoConfig.finalPnlPercent))% in \(Int(DemoConfig.tradeDuration))s")
+        
+        await animateSlotLock()
+    }
+    
     private func animateSlotLock() async {
         try? await Task.sleep(for: .milliseconds(600))
         withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
@@ -501,7 +625,11 @@ class SlotGameState: ObservableObject {
             )
         }
         
-        startPNLUpdates()
+        if SlotGameState.demoMode {
+            startDemoPNLUpdates()
+        } else {
+            startPNLUpdates()
+        }
     }
     
     func startPNLUpdates() {
@@ -569,6 +697,65 @@ class SlotGameState: ObservableObject {
                 if self.currentPNL <= -self.currentPrincipal {
                     self.liquidate()
                 }
+            }
+        }
+    }
+    
+    // MARK: - Demo Mode PNL Updates (Real Trade Replay)
+    private func startDemoPNLUpdates() {
+        cancelUpdateTasks()
+        
+        let tickCount = DemoConfig.tickHistory.count
+        print("🎬 DEMO: Replaying REAL trade data (\(tickCount) ticks over \(DemoConfig.tradeDuration)s)...")
+        print("🎬 DEMO: \(DemoConfig.direction) \(DemoConfig.asset) @ \(DemoConfig.leverageDisplay) leverage")
+        
+        // The tick values are NORMALIZED P/L values (not price ratios)
+        // Last tick ~0.85 = 663% final profit, so scale factor ≈ 780
+        let lastTick = DemoConfig.tickHistory.last ?? 0.85
+        let pnlScaleFactor = DemoConfig.finalPnlPercent / lastTick
+        
+        // Single task handles PNL replay from real tick data
+        pnlUpdateTask = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50)) // 20fps for smooth playback
+                guard !Task.isCancelled else { break }
+                guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { continue }
+                
+                let elapsed = Date().timeIntervalSince(trade.timestamp)
+                
+                // Map elapsed time to tick index
+                let progress = min(elapsed / DemoConfig.tradeDuration, 1.0)
+                let tickIndex = min(Int(progress * Double(tickCount - 1)), tickCount - 1)
+                
+                // Get the real tick value (normalized P/L value)
+                let tickValue = DemoConfig.tickHistory[tickIndex]
+                
+                // Convert tick to actual P/L percentage
+                // tickValue * scaleFactor = P/L percent (e.g., 0.85 * 780 = 663%)
+                let pnlPercent = tickValue * pnlScaleFactor
+                let simulatedPNL = self.betAmount * (pnlPercent / 100.0)
+                
+                // Update state
+                self.currentPNL = simulatedPNL
+                self.currentPNLPercent = pnlPercent
+                
+                // Calculate price from PNL for chart display
+                // For SHORT: profit means price went down
+                let priceChange = pnlPercent / 100.0 / DemoConfig.leverage
+                let simulatedPrice = DemoConfig.direction == "SHORT"
+                    ? DemoConfig.entryPrice * (1 - priceChange)
+                    : DemoConfig.entryPrice * (1 + priceChange)
+                
+                self.priceHistory.append(simulatedPrice)
+                if self.priceHistory.count > 200 {
+                    self.priceHistory.removeFirst()
+                }
+                
+                // Update Live Activity
+                self.updateLiveActivity(
+                    currentPrice: simulatedPrice,
+                    elapsedTime: elapsed
+                )
             }
         }
     }
@@ -674,6 +861,29 @@ class SlotGameState: ObservableObject {
     }
     
     private func performClosePosition(trade: MysteryTrade, userId: String?) async {
+        // Demo mode: Skip backend, use real trade values
+        if SlotGameState.demoMode {
+            print("🎬 DEMO: Closing position with real trade data")
+            
+            // Use current PNL from tick replay, or the real final PNL if closed at end
+            // The real trade ended at 663% profit
+            let realFinalPnl = self.betAmount * (DemoConfig.finalPnlPercent / 100.0)
+            self.finalPNL = max(self.currentPNL, realFinalPnl * 0.8) // At least 80% of real outcome
+            
+            // Use real close price from the trade
+            self.closePrice = DemoConfig.closePrice
+            
+            // Update balance with profit (demo mode)
+            self.balance += self.betAmount + self.finalPNL
+            
+            print("🎬 DEMO CLOSE: Final PNL $\(String(format: "%.2f", self.finalPNL)) (\(String(format: "%.1f", (self.finalPNL / self.betAmount) * 100))%)")
+            
+            self.closeTime = Date()
+            await animateReveal(trade: trade, userId: userId)
+            return
+        }
+        
+        // Real mode: Call backend
         let positionId = backendPositionId ?? trade.backendPositionId
         
         if let posId = positionId {
