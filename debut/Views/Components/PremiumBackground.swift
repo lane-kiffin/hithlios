@@ -3,12 +3,27 @@ import SwiftUI
 // MARK: - Premium Background
 /// Reusable gradient background used throughout the app
 struct PremiumBackground: View {
+    
+    /// Determines which background image to use based on device and orientation
+    private var backgroundImageName: String {
+        // Use landscape gradient on iPad (always wider screen)
+        // or on iPhone in landscape orientation
+        if DeviceIdiom.isIPad {
+            return "gradient-1972-landscape"
+        }
+        // iPhone uses portrait gradient
+        return "gradient-1972"
+    }
+    
     var body: some View {
         GeometryReader { geo in
+            let isLandscape = geo.size.width > geo.size.height
+            
             ZStack {
                 Color.black
                 
-                Image("gradient-1972")
+                // Use landscape image on iPad, portrait on iPhone
+                Image(DeviceIdiom.isIPad ? "gradient-1972-landscape" : "gradient-1972")
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(width: geo.size.width, height: geo.size.height)

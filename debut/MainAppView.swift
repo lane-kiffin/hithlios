@@ -279,9 +279,10 @@ struct SlotMachineView: View {
         .fullScreenCover(isPresented: $showLeaderboard) {
             LeaderboardView(privyManager: privyManager)
         }
-        .fullScreenCover(isPresented: $showFeed) {
-            FeedView(privyManager: privyManager)
-        }
+        // TODO: FeedView not yet implemented
+        // .fullScreenCover(isPresented: $showFeed) {
+        //     FeedView(privyManager: privyManager)
+        // }
         .fullScreenCover(isPresented: $showHistory) {
             HistoryView(privyManager: privyManager)
         }
