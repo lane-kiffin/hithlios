@@ -146,65 +146,34 @@ struct FullscreenChartBackground: View {
                     }
                 }
                 .frame(width: width, height: chartHeight)
-                .contentShape(Rectangle())  // Make entire area tappable
-                            .offset(y: chartTop)
-                .gesture(
-                    // Simultaneous pan and pinch gestures
-                    SimultaneousGesture(
-                        // Pan gesture (scroll through time)
-                        DragGesture()
-                            .onChanged { value in
-                                isUserInteracting = true
-                                let delta = value.translation.width - lastScrollOffset
-                                lastScrollOffset = value.translation.width
-                                
-                                // Convert pixels to tick offset
-                                // Dragging right = scroll back in time (increase offset)
-                                let ticksPerPixel = CGFloat(visibleTickCount) / width
-                                scrollOffset = max(0, scrollOffset + delta * ticksPerPixel)
-                                
-                                // Clamp to available history
-                                let maxScroll = CGFloat(max(0, tickHistory.count - visibleTickCount))
-                                scrollOffset = min(scrollOffset, maxScroll)
-                            }
-                            .onEnded { _ in
-                                lastScrollOffset = 0
-                                
-                                // Auto-return to latest after delay if near edge
-                                if scrollOffset < 20 {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                        scrollOffset = 0
-                                    }
-                                }
-                                
-                                // Start auto-scroll timer
-                                startAutoScrollTimer()
-                            },
-                        
-                        // Pinch gesture (zoom time range)
-                        MagnificationGesture()
-                            .onChanged { value in
-                                isUserInteracting = true
-                                let delta = value / lastZoomLevel
-                                lastZoomLevel = value
-                                
-                                // Apply zoom with limits
-                                zoomLevel = max(0.3, min(3.0, zoomLevel * delta))
-                            }
-                            .onEnded { _ in
-                                lastZoomLevel = 1.0
-                                startAutoScrollTimer()
-                            }
-                    )
+                .offset(y: chartTop)
+                // Only pinch-to-zoom - no drag gestures to allow swipe-up for drawer
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { value in
+                            isUserInteracting = true
+                            let delta = value / lastZoomLevel
+                            lastZoomLevel = value
+                            
+                            // Apply zoom with limits
+                            zoomLevel = max(0.3, min(3.0, zoomLevel * delta))
+                        }
+                        .onEnded { _ in
+                            lastZoomLevel = 1.0
+                            startAutoScrollTimer()
+                        }
                 )
-                // Double tap to reset view
-                .onTapGesture(count: 2) {
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                        scrollOffset = 0
-                        zoomLevel = 1.0
-                    }
-                    HapticManager.shared.impact(style: .light, intensity: 0.5)
-                }
+                // Double tap to reset view - simultaneousGesture to not block other touches
+                .simultaneousGesture(
+                    TapGesture(count: 2)
+                        .onEnded {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                scrollOffset = 0
+                                zoomLevel = 1.0
+                            }
+                            HapticManager.shared.impact(style: .light, intensity: 0.5)
+                        }
+                )
                 .onChange(of: timeline.date) {
                     updateTick()
                     

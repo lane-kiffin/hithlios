@@ -124,58 +124,23 @@ class SlotGameState: ObservableObject {
     
     // MARK: - Demo Mode (for product videos)
     // Set to true to bypass backend and simulate a winning trade
-    static var demoMode: Bool = false  // DISABLED - live trading mode
+    static var demoMode: Bool = false
     
-    // Demo configuration - @_wabersky's winning SHORT trade (663% return)
-    // Replays ACTUAL tick data from the real trade, compressed to 25 seconds
+    // Demo configuration
     private struct DemoConfig {
         static let asset = "BTC"
-        static let direction = "SHORT"
-        static let leverage = 767.0
-        static let leverageDisplay = "767x"
-        static let entryPrice = 89188.26  // Entry price from real trade
-        static let closePrice = 88417.21  // Close price from real trade
-        static let tradeDuration: TimeInterval = 25.0  // Compress ~12.7 hour trade into 25 seconds
-        static let finalPnlPercent = 663.0  // Actual final profit: 663%
-        
-        // Real tick history from the trade (normalized P/L values)
-        // 0 = entry (no profit), higher = more profit, ~0.85 at end = 663%
-        // Includes ramp-up from entry (0) to capture the full trade journey
-        static let tickHistory: [Double] = [
-            // Entry ramp-up (first ~2 seconds of 25s = trade opening)
-            0.000, 0.005, 0.012, 0.025, 0.042, 0.065, 0.090, 0.115,
-            // Original trade data (sampled)
-            0.144, 0.497, 0.715, 0.872, 0.984, 1.060, 1.031, 0.938, 0.914, 0.876,
-            0.919, 0.936, 0.972, 0.943, 0.969, 0.927, 0.869, 0.874, 0.968, 1.056,
-            1.098, 1.131, 1.085, 1.056, 1.027, 0.987, 0.938, 0.896, 0.863, 0.854,
-            0.871, 0.863, 0.866, 0.855, 0.888, 0.887, 0.894, 0.948, 0.943, 0.951,
-            0.965, 0.951, 0.981, 1.038, 1.069, 1.074, 1.116, 1.149, 1.166, 1.175,
-            1.164, 1.129, 1.065, 1.047, 0.981, 0.906, 0.874, 0.892, 0.873, 0.899,
-            0.901, 0.881, 0.865, 0.850, 0.886, 0.899, 0.966, 1.045, 1.023, 0.969,
-            1.011, 1.029, 1.024, 0.987, 0.948, 0.895, 0.878, 0.867, 0.878, 0.893,
-            0.877, 0.902, 0.917, 0.968, 1.049, 1.086, 1.081, 1.024, 0.973, 0.924,
-            0.896, 0.868, 0.877, 0.908, 0.891, 0.877, 0.871, 0.886, 0.953, 1.018,
-            1.043, 1.031, 1.049, 1.073, 1.097, 1.111, 1.068, 1.004, 0.948, 0.906,
-            0.860, 0.880, 0.906, 0.881, 0.867, 0.709, 0.877, 0.916, 0.936, 0.945,
-            0.957, 0.992, 1.034, 1.077, 1.098, 1.033, 0.994, 0.959, 0.910, 0.890,
-            0.906, 0.892, 0.866, 0.850, 0.838, 0.852, 0.870, 0.860, 0.835, 0.808,
-            0.813, 0.840, 0.822, 0.803, 0.782, 0.763, 0.768, 0.908, 0.970, 1.020,
-            1.070, 1.113, 1.142, 1.163, 1.187, 1.153, 1.066, 0.997, 0.966, 0.939,
-            0.953, 0.975, 0.991, 0.926, 0.899, 0.879, 0.874, 0.896, 0.908, 0.896,
-            0.880, 0.851, 0.828, 0.813, 0.827, 0.858, 0.877, 0.909, 0.927, 0.903,
-            0.867, 0.851, 0.874, 0.918, 0.971, 0.994, 1.046, 1.092, 1.125, 1.127,
-            1.118, 1.138, 1.148, 1.114, 1.077, 1.056, 1.074, 1.086, 1.067, 1.019,
-            0.985, 0.944, 0.920, 0.890, 0.893, 0.917, 0.878, 0.896, 0.891, 0.877,
-            0.852, 0.852, 0.843, 0.817, 0.797, 0.813, 0.834, 0.822, 0.812, 0.801,
-            0.792, 0.808, 0.825, 0.869, 0.884, 0.858, 0.845, 0.871, 0.880, 0.857,
-            0.876, 0.835, 0.847, 0.905, 0.912, 0.907, 0.895, 0.877, 0.867, 0.850
-        ]
+        static let direction = "LONG"
+        static let leverage = 1000.0
+        static let leverageDisplay = "1000x"
+        static let entryPrice = 95100.00  // Starting BTC price
+        static let tradeDuration: TimeInterval = 20.0  // Seconds to hit target
+        static let targetProfitPercent = 200.0  // Target 3x (200% profit = 3x return)
     }
     
     // Demo state
     private var demoStartTime: Date?
     private var demoBasePrice: Double = DemoConfig.entryPrice
-    private var demoTickIndex: Int = 0
+    private var demoPriceNoise: [Double] = []
     
     // MARK: - Private State
     
@@ -279,6 +244,14 @@ class SlotGameState: ObservableObject {
         isAddingToPosition = true
         HapticManager.shared.spinStart()
         
+        // Demo mode: simulate add to position
+        if SlotGameState.demoMode {
+            Task { @MainActor in
+                await performDemoDoubleDown()
+            }
+            return
+        }
+        
         Task {
             await performDoubleDown(trade: trade, positionId: positionId)
         }
@@ -289,6 +262,14 @@ class SlotGameState: ObservableObject {
         
         isSellingHalf = true
         HapticManager.shared.positionClosed()
+        
+        // Demo mode: simulate sell half
+        if SlotGameState.demoMode {
+            Task { @MainActor in
+                await performDemoSellHalf()
+            }
+            return 0
+        }
         
         Task {
             await performSellHalf(positionId: positionId)
@@ -550,6 +531,9 @@ class SlotGameState: ObservableObject {
         demoStartTime = Date()
         demoBasePrice = DemoConfig.entryPrice
         
+        // Pre-generate noise for smooth price movement
+        demoPriceNoise = (0..<200).map { _ in Double.random(in: -0.3...0.3) }
+        
         let asset = DemoConfig.asset
         let entryPrice = DemoConfig.entryPrice
         self.entryPrice = entryPrice
@@ -581,7 +565,7 @@ class SlotGameState: ObservableObject {
         self.currentPNL = -self.betAmount * 0.03  // Start -3%
         self.currentPNLPercent = (self.currentPNL / self.betAmount) * 100.0
         
-        print("🎬 DEMO SPIN: Replaying @_wabersky's \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → \(String(format: "%.0f", DemoConfig.finalPnlPercent))% in \(Int(DemoConfig.tradeDuration))s")
+        print("🎬 DEMO SPIN: \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → targeting 3x in 10s")
         
         await animateSlotLock()
     }
@@ -701,50 +685,177 @@ class SlotGameState: ObservableObject {
         }
     }
     
-    // MARK: - Demo Mode PNL Updates (Real Trade Replay)
+    // MARK: - Demo Mode Add/Sell
+    private func performDemoDoubleDown() async {
+        print("🎬 DEMO: Adding to position...")
+        
+        // Deduct from balance
+        balance -= betAmount
+        
+        // Calculate new weighted average entry price
+        let currentPrice = entryPrice * (1 + currentPNL / (DemoConfig.leverage * currentPrincipal))
+        let totalOldValue = currentPrincipal
+        let newTotalPrincipal = currentPrincipal + betAmount
+        let newEntryPrice = ((entryPrice * totalOldValue) + (currentPrice * betAmount)) / newTotalPrincipal
+        
+        // Update position
+        let doubleAmount = betAmount
+        pendingOverlayText = "$\(String(format: "%.2f", doubleAmount))"
+        pendingOverlayType = .buy
+        
+        // Create consolidated position
+        let consolidatedPosition = SubPosition(
+            principal: newTotalPrincipal,
+            entryPrice: newEntryPrice,
+            timestamp: Date(),
+            coin: currentTrade?.asset ?? "BTC",
+            sizeMultiplier: 1.0
+        )
+        subPositions = [consolidatedPosition]
+        
+        currentPrincipal = newTotalPrincipal
+        totalBuys += 1
+        totalBuyAmount += betAmount
+        entryPrice = newEntryPrice
+        
+        // Add chart marker
+        let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
+        let marker = ChartMarker(type: .buy, tickIndex: chartTickCount, pnlValue: normalizedPNL)
+        chartMarkers.append(marker)
+        
+        HapticManager.shared.tradeComplete()
+        
+        // Short delay for visual feedback
+        try? await Task.sleep(for: .milliseconds(300))
+        isAddingToPosition = false
+        
+        print("🎬 DEMO: Position increased to $\(String(format: "%.2f", newTotalPrincipal)) @ $\(String(format: "%.2f", newEntryPrice))")
+    }
+    
+    private func performDemoSellHalf() async {
+        print("🎬 DEMO: Selling half position...")
+        
+        let totalPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
+        let halfAmount = totalPrincipal * 0.5
+        
+        // Calculate realized PNL for the sold half
+        let pnlPerDollar = currentPNL / currentPrincipal
+        let realizedFromSell = halfAmount * pnlPerDollar
+        
+        pendingOverlayText = "$\(String(format: "%.2f", halfAmount))"
+        pendingOverlayType = .sell
+        
+        // Update sub positions - halve each
+        var newSubPositions: [SubPosition] = []
+        for position in subPositions {
+            let newMultiplier = position.sizeMultiplier * 0.5
+            let updatedPosition = SubPosition(
+                principal: position.principal,
+                entryPrice: position.entryPrice,
+                timestamp: position.timestamp,
+                coin: position.coin,
+                sizeMultiplier: newMultiplier
+            )
+            newSubPositions.append(updatedPosition)
+        }
+        subPositions = newSubPositions
+        currentPrincipal = halfAmount
+        
+        // Update realized PNL
+        realizedPNL += realizedFromSell
+        realizedPrincipal += halfAmount
+        totalSells += 1
+        totalSellAmount += halfAmount
+        
+        // Add to balance (principal + profit from sold portion)
+        balance += halfAmount + realizedFromSell
+        
+        // Add chart marker
+        let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
+        let marker = ChartMarker(type: .sell, tickIndex: chartTickCount, pnlValue: normalizedPNL)
+        chartMarkers.append(marker)
+        
+        HapticManager.shared.impact(style: .heavy)
+        
+        // Short delay for visual feedback
+        try? await Task.sleep(for: .milliseconds(300))
+        isSellingHalf = false
+        
+        print("🎬 DEMO: Sold $\(String(format: "%.2f", halfAmount)), realized PNL: $\(String(format: "%.2f", realizedFromSell))")
+    }
+    
+    // MARK: - Demo Mode PNL Updates
     private func startDemoPNLUpdates() {
         cancelUpdateTasks()
         
-        let tickCount = DemoConfig.tickHistory.count
-        print("🎬 DEMO: Replaying REAL trade data (\(tickCount) ticks over \(DemoConfig.tradeDuration)s)...")
-        print("🎬 DEMO: \(DemoConfig.direction) \(DemoConfig.asset) @ \(DemoConfig.leverageDisplay) leverage")
+        print("🎬 DEMO: Starting simulated PNL updates (1000x leverage, targeting 3x in 20s)...")
         
-        // The tick values are NORMALIZED P/L values (not price ratios)
-        // Last tick ~0.85 = 663% final profit, so scale factor ≈ 780
-        let lastTick = DemoConfig.tickHistory.last ?? 0.85
-        let pnlScaleFactor = DemoConfig.finalPnlPercent / lastTick
-        
-        // Single task handles PNL replay from real tick data
+        // Single task handles both PNL simulation and UI updates
         pnlUpdateTask = Task { @MainActor in
+            var tickIndex = 0
+            
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(50)) // 20fps for smooth playback
+                try? await Task.sleep(for: .milliseconds(100))
                 guard !Task.isCancelled else { break }
                 guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { continue }
                 
                 let elapsed = Date().timeIntervalSince(trade.timestamp)
                 
-                // Map elapsed time to tick index
+                // Progress towards target (20 seconds to 3x)
                 let progress = min(elapsed / DemoConfig.tradeDuration, 1.0)
-                let tickIndex = min(Int(progress * Double(tickCount - 1)), tickCount - 1)
                 
-                // Get the real tick value (normalized P/L value)
-                let tickValue = DemoConfig.tickHistory[tickIndex]
+                // Base trajectory - gentle ease-out for overall upward trend
+                let baseProgress = 1 - pow(1 - progress, 1.8)
                 
-                // Convert tick to actual P/L percentage
-                // tickValue * scaleFactor = P/L percent (e.g., 0.85 * 780 = 663%)
-                let pnlPercent = tickValue * pnlScaleFactor
-                let simulatedPNL = self.betAmount * (pnlPercent / 100.0)
+                // Target PNL at full progress (200% = 3x return)
+                let targetPNL = self.betAmount * (DemoConfig.targetProfitPercent / 100.0)
+                
+                // Base PNL following the upward trajectory
+                var simulatedPNL = targetPNL * baseProgress
+                
+                // Add wave oscillation for natural up/down movement
+                // Multiple sine waves at different frequencies for organic feel
+                let wave1 = sin(elapsed * 0.8) * self.betAmount * 0.25  // Slow wave
+                let wave2 = sin(elapsed * 1.5) * self.betAmount * 0.15  // Medium wave
+                let wave3 = sin(elapsed * 2.8) * self.betAmount * 0.08  // Fast ripple
+                
+                // Waves diminish as we approach target (settle into profit)
+                let waveStrength = max(0.2, 1.0 - progress * 0.7)
+                simulatedPNL += (wave1 + wave2 + wave3) * waveStrength
+                
+                // Add small random noise for texture
+                let noiseIndex = tickIndex % demoPriceNoise.count
+                let noise = demoPriceNoise.indices.contains(noiseIndex)
+                    ? demoPriceNoise[noiseIndex] * self.betAmount * 0.05
+                    : 0
+                simulatedPNL += noise
+                
+                // Early phase: allow dips into negative for drama (first 5 seconds)
+                if elapsed < 5.0 {
+                    // Can go negative early, but trend upward
+                    let earlyBoost = (elapsed / 5.0) * self.betAmount * 0.3
+                    simulatedPNL = simulatedPNL - self.betAmount * 0.15 + earlyBoost
+                }
+                
+                // Mid phase (5-15s): ensure we stay positive but allow pullbacks
+                if elapsed >= 5.0 && elapsed < 15.0 {
+                    let minPNL = self.betAmount * 0.05 * ((elapsed - 5.0) / 10.0)
+                    simulatedPNL = max(simulatedPNL, minPNL)
+                }
+                
+                // Final phase (15-20s): lock in gains, reduce volatility
+                if elapsed >= 15.0 {
+                    let lockInProgress = (elapsed - 15.0) / 5.0
+                    let minPNL = targetPNL * (0.5 + 0.5 * lockInProgress)
+                    simulatedPNL = max(simulatedPNL, minPNL)
+                }
                 
                 // Update state
                 self.currentPNL = simulatedPNL
-                self.currentPNLPercent = pnlPercent
+                self.currentPNLPercent = (simulatedPNL / self.betAmount) * 100.0
                 
-                // Calculate price from PNL for chart display
-                // For SHORT: profit means price went down
-                let priceChange = pnlPercent / 100.0 / DemoConfig.leverage
-                let simulatedPrice = DemoConfig.direction == "SHORT"
-                    ? DemoConfig.entryPrice * (1 - priceChange)
-                    : DemoConfig.entryPrice * (1 + priceChange)
+                // Simulate price based on PNL (for chart)
+                let simulatedPrice = self.entryPrice * (1 + simulatedPNL / (DemoConfig.leverage * self.betAmount))
                 
                 self.priceHistory.append(simulatedPrice)
                 if self.priceHistory.count > 200 {
@@ -756,6 +867,8 @@ class SlotGameState: ObservableObject {
                     currentPrice: simulatedPrice,
                     elapsedTime: elapsed
                 )
+                
+                tickIndex += 1
             }
         }
     }
@@ -861,22 +974,25 @@ class SlotGameState: ObservableObject {
     }
     
     private func performClosePosition(trade: MysteryTrade, userId: String?) async {
-        // Demo mode: Skip backend, use real trade values
+        // Demo mode: Skip backend, use simulated values
         if SlotGameState.demoMode {
-            print("🎬 DEMO: Closing position with real trade data")
+            print("🎬 DEMO: Closing position with simulated profit")
             
-            // Use current PNL from tick replay, or the real final PNL if closed at end
-            // The real trade ended at 663% profit
-            let realFinalPnl = self.betAmount * (DemoConfig.finalPnlPercent / 100.0)
-            self.finalPNL = max(self.currentPNL, realFinalPnl * 0.8) // At least 80% of real outcome
+            // Calculate final unrealized PNL based on remaining position
+            // Use current PNL scaled to remaining principal
+            let remainingPNL = currentPNL * (currentPrincipal / max(totalBuyAmount - totalSellAmount, 1))
+            self.finalPNL = remainingPNL
             
-            // Use real close price from the trade
-            self.closePrice = DemoConfig.closePrice
+            // Calculate close price from PNL
+            self.closePrice = self.entryPrice * (1 + self.finalPNL / (DemoConfig.leverage * currentPrincipal))
             
-            // Update balance with profit (demo mode)
-            self.balance += self.betAmount + self.finalPNL
+            // Update balance with remaining principal + remaining PNL
+            self.balance += currentPrincipal + self.finalPNL
             
-            print("🎬 DEMO CLOSE: Final PNL $\(String(format: "%.2f", self.finalPNL)) (\(String(format: "%.1f", (self.finalPNL / self.betAmount) * 100))%)")
+            // Total PNL includes realized from sells
+            let totalPNL = self.finalPNL + self.realizedPNL
+            
+            print("🎬 DEMO CLOSE: Final PNL $\(String(format: "%.2f", self.finalPNL)), Realized $\(String(format: "%.2f", self.realizedPNL)), Total $\(String(format: "%.2f", totalPNL))")
             
             self.closeTime = Date()
             await animateReveal(trade: trade, userId: userId)

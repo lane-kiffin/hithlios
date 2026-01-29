@@ -208,6 +208,55 @@ class BackendAPIManager: ObservableObject {
         return try JSONDecoder().decode(LeaderboardResponse.self, from: data)
     }
     
+    /// GET /api/feed - Get live feed of all open trades (public endpoint)
+    /// Returns anonymized trade data (no asset, leverage, or direction)
+    func fetchLiveFeed(limit: Int = 50, offset: Int = 0) async throws -> [FeedEntry] {
+        // TODO: Replace with real API endpoint when backend supports it
+        // For now, use mock data to demonstrate the UI
+        // let data = try await makeRequest(endpoint: "/api/feed?limit=\(limit)&offset=\(offset)")
+        // return try JSONDecoder().decode(LiveFeedResponse.self, from: data).trades
+        
+        // Mock data for UI development
+        return generateMockFeedData()
+    }
+    
+    private func generateMockFeedData() -> [FeedEntry] {
+        let mockUsers: [(String?, String)] = [
+            ("cryptowhale", "0x1234567890abcdef1234567890abcdef12345678"),
+            ("degen_trader", "0xabcdef1234567890abcdef1234567890abcdef12"),
+            (nil, "0x9876543210fedcba9876543210fedcba98765432"),
+            ("moonshot_mike", "0xfedcba9876543210fedcba9876543210fedcba98"),
+            ("diamond_hands", "0x0123456789abcdef0123456789abcdef01234567"),
+            (nil, "0x456789abcdef0123456789abcdef012345678901"),
+            ("btc_maxi", "0x789abcdef0123456789abcdef01234567890123"),
+            ("eth_lover", "0xcdef0123456789abcdef0123456789abcdef0123"),
+            ("solana_sam", "0x23456789abcdef0123456789abcdef0123456789"),
+            (nil, "0x6789abcdef0123456789abcdef012345678901234"),
+            ("pepe_king", "0x89abcdef0123456789abcdef01234567890123456"),
+            ("whale_watcher", "0xabcdef0123456789abcdef01234567890123456789"),
+        ]
+        
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        
+        return mockUsers.enumerated().map { index, user in
+            let timeOffset = Int64.random(in: 60_000...7_200_000) // 1 min to 2 hours ago
+            let collateral = Double.random(in: 10...500)
+            let pnlPercent = Double.random(in: -50...100)
+            let unrealizedPnl = collateral * (pnlPercent / 100)
+            
+            return FeedEntry(
+                id: UUID().uuidString,
+                username: user.0,
+                walletAddress: user.1,
+                unrealizedPnl: unrealizedPnl,
+                pnlPercent: pnlPercent,
+                collateral: collateral,
+                openedAt: now - timeOffset,
+                profileImageUrl: nil
+            )
+        }.sorted { $0.openedAt > $1.openedAt } // Sort by most recent first
+    }
+    
     /// GET /api/user/history - Get trade history (closed positions)
     func fetchHistory(limit: Int = 20, offset: Int = 0) async throws -> HistoryResponse {
         let data = try await makeRequest(endpoint: "/api/user/history?limit=\(limit)&offset=\(offset)", requiresAuth: true)

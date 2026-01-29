@@ -123,10 +123,6 @@ struct DepositWithdrawView: View {
                     .foregroundColor(.white)
                 
                 Spacer()
-                
-                Text("Solana")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundColor(.white.opacity(0.5))
             }
             
             // Amount input
@@ -211,7 +207,6 @@ struct DepositWithdrawView: View {
     // MARK: - Compact Info Row
     private var compactInfoRow: some View {
         HStack(spacing: 16) {
-            infoItem(icon: "network", label: "Solana")
             infoItem(icon: "clock", label: "~30s")
             infoItem(icon: "dollarsign.circle", label: isDeposit ? "Free" : "~$0.01")
         }

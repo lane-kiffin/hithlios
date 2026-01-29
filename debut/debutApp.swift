@@ -277,6 +277,11 @@ class AppDelegate: NSObject, UIApplicationDelegate {
                      didFailToRegisterForRemoteNotificationsWithError error: Error) {
         print("❌ Failed to register for remote notifications: \(error.localizedDescription)")
     }
+    
+    // Control supported orientations based on settings
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        return OrientationManager.shared.currentSupportedOrientations()
+    }
 }
 
 // MARK: - Splash Screen View (video on black)

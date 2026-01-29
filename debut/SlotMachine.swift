@@ -190,10 +190,15 @@ struct FloatingPNLDisplay: View {
     private var accentColor: Color {
         let magnitude = abs(pnlPercent)
         if isProfitable {
-            let saturation = min(0.85 + magnitude * 0.003, 1.0)
-            return Color(hue: 0.38 - magnitude * 0.001, saturation: saturation, brightness: 0.95)
+            // Early trade → neutral green, Big win → shifts through blue to purple
+            // Spectrum spans 0% → 1000%: Green (0.38) → Cyan (0.5) → Blue (0.6) → Purple (0.75)
+            let hue = min(0.38 + magnitude * 0.00037, 0.75)  // Full spectrum at 1000%
+            let saturation = min(0.85 + magnitude * 0.00015, 1.0)
+            let brightness = min(0.9 + magnitude * 0.0001, 1.0)
+            return Color(hue: hue, saturation: saturation, brightness: brightness)
         } else {
-            let saturation = max(0.9 - magnitude * 0.005, 0.5)
+            // Loss: Red
+            let saturation = max(0.9 - magnitude * 0.0005, 0.5)
             return Color(hue: 0.02, saturation: saturation, brightness: 0.95)
         }
     }
@@ -353,10 +358,7 @@ struct UnifiedTradeCard: View {
     @State private var pulseScale: CGFloat = 1.0
     @State private var breathingGlow: CGFloat = 0.6
     
-    // Milestone celebration state
-    @State private var milestoneGlowScale: CGFloat = 1.0
-    @State private var milestoneRingScale: CGFloat = 0.8
-    @State private var milestoneRingOpacity: Double = 0
+    // Milestone celebration state (edge glow only - no scale/ring to prevent expansion)
     @State private var edgeGlowIntensity: CGFloat = 0
     
     // Position change glow
@@ -378,6 +380,8 @@ struct UnifiedTradeCard: View {
     @State private var lastScrollOffset: CGFloat = 0
     @State private var lastZoomLevel: CGFloat = 1.0
     @State private var isUserInteracting: Bool = false
+    @State private var isPanningHorizontally: Bool = false  // Track if current gesture is horizontal pan
+    @State private var gestureDirectionLocked: Bool = false  // Lock direction once determined
     
     // PNL change animation
     @State private var pnlBounce: CGFloat = 1.0
@@ -389,13 +393,15 @@ struct UnifiedTradeCard: View {
     private var accentColor: Color {
         let magnitude = abs(pnlPercent)
         if isProfitable {
-            // Early trade → neutral green, Big win → warmer neon
-            let saturation = min(0.85 + magnitude * 0.003, 1.0)
-            let brightness = min(0.9 + magnitude * 0.002, 1.0)
-            return Color(hue: 0.38 - magnitude * 0.001, saturation: saturation, brightness: brightness)
+            // Early trade → neutral green, Big win → shifts through blue to purple
+            // Spectrum spans 0% → 1000%: Green (0.38) → Cyan (0.5) → Blue (0.6) → Purple (0.75)
+            let hue = min(0.38 + magnitude * 0.00037, 0.75)  // Full spectrum at 1000%
+            let saturation = min(0.85 + magnitude * 0.00015, 1.0)
+            let brightness = min(0.9 + magnitude * 0.0001, 1.0)
+            return Color(hue: hue, saturation: saturation, brightness: brightness)
         } else {
-            // Small loss → warm red, Approaching liquidation → cold desaturated
-            let saturation = max(0.9 - magnitude * 0.005, 0.5)
+            // Loss: Red
+            let saturation = max(0.9 - magnitude * 0.0005, 0.5)
             return Color(hue: 0.02, saturation: saturation, brightness: 0.95)
         }
     }
@@ -474,25 +480,15 @@ struct UnifiedTradeCard: View {
                 .padding(.top, 14)
                 .padding(.bottom, 8)
                 
-                // HERO: Giant PNL Amount - Friendly rounded design
-                ZStack {
-                    // Milestone celebration ring (radiates outward)
-                    if milestoneRingOpacity > 0 {
-                        Circle()
-                            .stroke(accentColor.opacity(milestoneRingOpacity * 0.6), lineWidth: 3)
-                            .frame(width: 180, height: 180)
-                            .scaleEffect(milestoneRingScale)
-                    }
-                    
-                    Text("\(displayedPNL >= 0 ? "+" : "-")$\(String(format: "%.2f", abs(displayedPNL)))")
-                        .font(.system(size: AdaptiveLayout.prominentScaled(54), weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(accentColor)
-                        .scaleEffect(pnlBounce * milestoneGlowScale)
-                        .shadow(color: accentColor.opacity(breathingGlow + edgeGlowIntensity * 0.5), radius: isProfitable ? 20 + edgeGlowIntensity * 15 : 12)
-                        .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
-                        .contentTransition(.numericText())
-                }
+                // HERO: Giant PNL Amount - Friendly rounded design (no scale effects)
+                Text("\(displayedPNL >= 0 ? "+" : "-")$\(String(format: "%.2f", abs(displayedPNL)))")
+                    .font(.system(size: AdaptiveLayout.prominentScaled(54), weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundColor(accentColor)
+                    .scaleEffect(pnlBounce)  // Only subtle bounce on value change
+                    .shadow(color: accentColor.opacity(breathingGlow + edgeGlowIntensity * 0.3), radius: 16)
+                    .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                    .contentTransition(.numericText())
                 
                 // Percentage - friendly rounded
                 HStack(spacing: 4) {
@@ -557,27 +553,46 @@ struct UnifiedTradeCard: View {
                 .blur(radius: chartEmphasis.blur)
                 .contentShape(Rectangle())
                 .gesture(
-                    // Same gesture system as fullscreen chart
+                    // Same gesture system as fullscreen chart - HORIZONTAL ONLY
+                    // Vertical swipes pass through for drawer control
                     SimultaneousGesture(
-                        // Pan gesture (scroll through time)
-                        DragGesture()
+                        // Pan gesture (scroll through time) - horizontal only
+                        DragGesture(minimumDistance: 10)
                             .onChanged { value in
-                                isUserInteracting = true
-                                let delta = value.translation.width - lastScrollOffset
-                                lastScrollOffset = value.translation.width
+                                // Determine direction on first significant movement
+                                if !gestureDirectionLocked {
+                                    let horizontal = abs(value.translation.width)
+                                    let vertical = abs(value.translation.height)
+                                    
+                                    // Need some movement to determine direction
+                                    if horizontal > 15 || vertical > 15 {
+                                        // Lock to horizontal pan only if drag is more horizontal
+                                        isPanningHorizontally = horizontal > vertical * 1.2
+                                        gestureDirectionLocked = true
+                                    }
+                                }
                                 
-                                // Convert pixels to tick offset (same as Pro)
-                                let width = UIScreen.main.bounds.width - 32
-                                let visibleTickCount = Int(60.0 / zoomLevel)
-                                let ticksPerPixel = CGFloat(visibleTickCount) / width
-                                scrollOffset = max(0, scrollOffset + delta * ticksPerPixel)
-                                
-                                // Clamp to available history
-                                let maxScroll = CGFloat(max(0, tickHistory.count - visibleTickCount))
-                                scrollOffset = min(scrollOffset, maxScroll)
+                                // Only pan if confirmed horizontal
+                                if isPanningHorizontally {
+                                    isUserInteracting = true
+                                    let delta = value.translation.width - lastScrollOffset
+                                    lastScrollOffset = value.translation.width
+                                    
+                                    // Convert pixels to tick offset (same as Pro)
+                                    let width = UIScreen.main.bounds.width - 32
+                                    let visibleTickCount = Int(60.0 / zoomLevel)
+                                    let ticksPerPixel = CGFloat(visibleTickCount) / width
+                                    scrollOffset = max(0, scrollOffset + delta * ticksPerPixel)
+                                    
+                                    // Clamp to available history
+                                    let maxScroll = CGFloat(max(0, tickHistory.count - visibleTickCount))
+                                    scrollOffset = min(scrollOffset, maxScroll)
+                                }
                             }
                             .onEnded { _ in
                                 lastScrollOffset = 0
+                                gestureDirectionLocked = false
+                                isPanningHorizontally = false
                                 
                                 // Auto-return to latest if near edge
                                 if scrollOffset < 20 {
@@ -744,30 +759,14 @@ struct UnifiedTradeCard: View {
     
     // MARK: - Milestone Glow Burst Animation
     private func triggerMilestoneGlowBurst() {
-        // P&L scales up with glow
-        withAnimation(.spring(response: 0.2, dampingFraction: 0.5)) {
-            milestoneGlowScale = 1.15
+        // Edge glow only - no scale or ring animation to prevent expansion
+        withAnimation(.easeOut(duration: 0.15)) {
             edgeGlowIntensity = 1.0
         }
         
-        // Ring radiates outward
-        milestoneRingScale = 0.8
-        milestoneRingOpacity = 1.0
-        withAnimation(.easeOut(duration: 0.6)) {
-            milestoneRingScale = 2.0
-            milestoneRingOpacity = 0
-        }
-        
-        // Scale back down
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                milestoneGlowScale = 1.0
-            }
-        }
-        
-        // Edge glow fades
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            withAnimation(.easeOut(duration: 0.4)) {
+        // Edge glow fades smoothly
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            withAnimation(.easeOut(duration: 0.5)) {
                 edgeGlowIntensity = 0
             }
         }
@@ -1629,14 +1628,19 @@ struct InlineTradeControls: View {
     
     private var isProfitable: Bool { currentPNL >= 0 }
     
-    // Dynamic color temperature
+    // Dynamic color temperature based on magnitude
     private var accentColor: Color {
         let magnitude = abs((currentPNL / max(currentPrincipal, 1)) * 100)
         if isProfitable {
-            let saturation = min(0.85 + magnitude * 0.003, 1.0)
-            return Color(hue: 0.38 - magnitude * 0.001, saturation: saturation, brightness: 0.95)
+            // Early trade → neutral green, Big win → shifts through blue to purple
+            // Spectrum spans 0% → 1000%: Green (0.38) → Cyan (0.5) → Blue (0.6) → Purple (0.75)
+            let hue = min(0.38 + magnitude * 0.00037, 0.75)  // Full spectrum at 1000%
+            let saturation = min(0.85 + magnitude * 0.00015, 1.0)
+            let brightness = min(0.9 + magnitude * 0.0001, 1.0)
+            return Color(hue: hue, saturation: saturation, brightness: brightness)
         } else {
-            let saturation = max(0.9 - magnitude * 0.005, 0.5)
+            // Loss: Red
+            let saturation = max(0.9 - magnitude * 0.0005, 0.5)
             return Color(hue: 0.02, saturation: saturation, brightness: 0.95)
         }
     }

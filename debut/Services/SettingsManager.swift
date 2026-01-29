@@ -1,6 +1,11 @@
 import SwiftUI
 import Combine
 
+// MARK: - Notification Names
+extension Notification.Name {
+    static let iPadLandscapeModeChanged = Notification.Name("iPadLandscapeModeChanged")
+}
+
 // MARK: - Settings Manager
 /// Centralized settings and preferences management
 /// Uses UserDefaults for persistence
@@ -31,6 +36,8 @@ class SettingsManager: ObservableObject {
         static let betPreset1 = "settings.betPreset1"
         static let betPreset2 = "settings.betPreset2"
         static let betPreset3 = "settings.betPreset3"
+        // iPad landscape mode
+        static let iPadLandscapeEnabled = "settings.iPadLandscapeEnabled"
     }
     
     // MARK: - Published Settings (from original SettingsView.swift)
@@ -137,6 +144,17 @@ class SettingsManager: ObservableObject {
         didSet { defaults.set(betPreset3, forKey: Keys.betPreset3) }
     }
     
+    // MARK: - iPad Settings
+    
+    /// Enable landscape mode on iPad
+    @Published var iPadLandscapeEnabled: Bool {
+        didSet {
+            defaults.set(iPadLandscapeEnabled, forKey: Keys.iPadLandscapeEnabled)
+            // Post notification for orientation update (OrientationManager observes this)
+            NotificationCenter.default.post(name: .iPadLandscapeModeChanged, object: nil)
+        }
+    }
+    
     // MARK: - Initialization
     
     private init() {
@@ -156,7 +174,8 @@ class SettingsManager: ObservableObject {
             Keys.betPresetsUsePercent: false,  // Default to fixed dollar amounts
             Keys.betPreset1: 10.0,   // $10
             Keys.betPreset2: 50.0,   // $50
-            Keys.betPreset3: 100.0   // $100
+            Keys.betPreset3: 100.0,  // $100
+            Keys.iPadLandscapeEnabled: false  // Default to portrait on iPad
         ])
         
         // Load original SettingsView values
@@ -193,6 +212,9 @@ class SettingsManager: ObservableObject {
         self.betPreset2 = defaults.object(forKey: Keys.betPreset2) as? Double ?? 50.0
         self.betPreset3 = defaults.object(forKey: Keys.betPreset3) as? Double ?? 100.0
         
+        // iPad settings
+        self.iPadLandscapeEnabled = defaults.object(forKey: Keys.iPadLandscapeEnabled) as? Bool ?? false
+        
         // Sync global configs
         AppConfig.hapticsEnabled = self.hapticsEnabled
     }
@@ -217,6 +239,7 @@ class SettingsManager: ObservableObject {
         betPreset1 = 10.0
         betPreset2 = 50.0
         betPreset3 = 100.0
+        iPadLandscapeEnabled = false
         // Note: hasSeenOnboarding is intentionally not reset
     }
     
@@ -240,7 +263,8 @@ class SettingsManager: ObservableObject {
             Keys.betPresetsUsePercent,
             Keys.betPreset1,
             Keys.betPreset2,
-            Keys.betPreset3
+            Keys.betPreset3,
+            Keys.iPadLandscapeEnabled
         ]
         
         for key in keys {

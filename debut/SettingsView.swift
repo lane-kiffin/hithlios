@@ -83,6 +83,19 @@ struct SettingsView: View {
                             BetPresetsSettingsRow(settings: settings)
                         }
                         
+                        // iPad Display Section (only shown on iPad)
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            settingsSection(title: "DISPLAY") {
+                                SettingsToggleRow(
+                                    icon: "rectangle.landscape.rotate",
+                                    iconColor: Color(red: 0.4, green: 0.6, blue: 1.0),
+                                    title: "Landscape Mode",
+                                    subtitle: "Allow rotating to landscape orientation",
+                                    isOn: $settings.iPadLandscapeEnabled
+                                )
+                            }
+                        }
+                        
                         // Info text
                         Text("Some features may require app restart to take effect.")
                             .font(.system(size: 12, weight: .medium, design: .rounded))
