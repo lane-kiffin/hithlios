@@ -131,6 +131,12 @@ class BackendAPIManager: ObservableObject {
     
     // MARK: - Public API Endpoints
     
+    /// GET /api/health - Get server health status and announcements
+    func fetchHealth() async throws -> HealthResponse {
+        let data = try await makeRequest(endpoint: "/api/health")
+        return try JSONDecoder().decode(HealthResponse.self, from: data)
+    }
+    
     /// GET /api/prices - Get current market prices
     /// Returns prices with keys like "ETH-PERP", "BTC-PERP", etc.
     func fetchPrices() async throws -> [String: Double] {

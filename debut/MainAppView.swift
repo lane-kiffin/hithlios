@@ -98,6 +98,11 @@ struct SlotMachineView: View {
     // Pull to spin state
     @State private var pullOffset: CGFloat = 0
     @State private var isPulling: Bool = false
+    
+    // Announcement popup state
+    @State private var showAnnouncement = false
+    @State private var announcementMessage: String = ""
+    @State private var announcementType: String = "info"  // "info", "warning", "urgent"
     @State private var pullTriggered: Bool = false
     @State private var lastHapticStep: Int = 0  // Track which haptic step we're at (0-10)
     private let pullThreshold: CGFloat = 120
@@ -367,6 +372,11 @@ struct SlotMachineView: View {
             // Check daily streak (shows punch card on first daily login)
             checkDailyStreak()
             
+            // Check for server announcements
+            Task {
+                await checkForAnnouncements()
+            }
+            
             // Load balance immediately if authenticated (don't wait for profile)
             // This ensures balance is displayed correctly on app start
             if privyManager.userId != nil {
@@ -426,6 +436,13 @@ struct SlotMachineView: View {
             priceFeed.disconnect()
             motionManager.stop()
             NotificationCenter.default.removeObserver(self, name: Notification.Name("positionClosed"), object: nil)
+        }
+        // Server announcement popup
+        .alert(announcementType == "urgent" ? "⚠️ Important" : (announcementType == "warning" ? "Notice" : "Announcement"),
+               isPresented: $showAnnouncement) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(announcementMessage)
         }
         // Screen shake on trade close (reveal phase)
         .onChange(of: gameState.spinProgress) { oldValue, newValue in
@@ -1462,6 +1479,24 @@ struct SlotMachineView: View {
                     showStreakPunchCard = true
                 }
             }
+        }
+    }
+    
+    // MARK: - Server Announcements
+    private func checkForAnnouncements() async {
+        do {
+            let health = try await BackendAPIManager.shared.fetchHealth()
+            if let announcement = health.announcement {
+                await MainActor.run {
+                    announcementMessage = announcement.message
+                    announcementType = announcement.type
+                    showAnnouncement = true
+                }
+                print("📢 Server announcement (\(announcement.type)): \(announcement.message)")
+            }
+        } catch {
+            // Non-critical - just log and continue
+            print("⚠️ Failed to check for announcements: \(error.localizedDescription)")
         }
     }
     

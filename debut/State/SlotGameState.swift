@@ -133,8 +133,8 @@ class SlotGameState: ObservableObject {
         static let leverage = 1000.0
         static let leverageDisplay = "1000x"
         static let entryPrice = 95100.00  // Starting BTC price
-        static let tradeDuration: TimeInterval = 20.0  // Seconds to hit target
-        static let targetProfitPercent = 200.0  // Target 3x (200% profit = 3x return)
+        static let tradeDuration: TimeInterval = 30.0  // Seconds to hit target (more gradual)
+        static let targetProfitPercent = 60.0  // Target 60% profit - realistic but still impressive
     }
     
     // Demo state
@@ -565,7 +565,7 @@ class SlotGameState: ObservableObject {
         self.currentPNL = -self.betAmount * 0.03  // Start -3%
         self.currentPNLPercent = (self.currentPNL / self.betAmount) * 100.0
         
-        print("🎬 DEMO SPIN: \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → targeting 3x in 10s")
+        print("🎬 DEMO SPIN: \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → targeting +60% in 30s")
         
         await animateSlotLock()
     }

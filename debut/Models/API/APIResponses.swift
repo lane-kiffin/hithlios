@@ -1,5 +1,39 @@
 import Foundation
 
+// MARK: - Health Check Models
+
+/// Announcement from health check (optional)
+struct Announcement: Codable {
+    let message: String
+    let type: String  // "info", "warning", "urgent"
+    let dismissible: Bool
+}
+
+/// Market price health status
+struct MarketPriceHealth: Codable {
+    let market: String
+    let price: Double
+    let healthy: Bool
+    let stale: Bool
+    let ageMs: Int64
+}
+
+/// Prices health info
+struct PricesHealth: Codable {
+    let healthy: Bool
+    let markets: [MarketPriceHealth]
+}
+
+/// Response from GET /api/health
+struct HealthResponse: Codable {
+    let status: String  // "ok", "degraded", "error"
+    let message: String
+    let version: String
+    let environment: String  // "testnet", "mainnet"
+    let prices: PricesHealth?
+    let announcement: Announcement?
+}
+
 // MARK: - Position Models
 
 /// Position from /api/user/positions (matches backend API)
