@@ -169,11 +169,14 @@ struct TradePill: View {
 }
 
 // MARK: - Floating PNL Display (Focus Mode - large, no container) - LEGACY
+
 struct FloatingPNLDisplay: View {
     let pnl: Double
     let pnlPercent: Double
     let elapsedTime: TimeInterval
     var betAmount: Double = 100
+    
+    @ObservedObject private var settings = SettingsManager.shared
     
     // Smooth interpolated display value
     @State private var displayedPNL: Double = 0
@@ -246,7 +249,7 @@ struct FloatingPNLDisplay: View {
                 }
             }
             
-                // PNL - Friendly rounded design
+                // PNL - Friendly rounded design (blurred in Holy Fuck Mode)
                 Text("\(displayedPNL >= 0 ? "+" : "-")$\(String(format: "%.2f", abs(displayedPNL)))")
                     .font(.system(size: AdaptiveLayout.prominentScaled(50), weight: .black, design: .rounded))
                     .monospacedDigit()
@@ -254,19 +257,21 @@ struct FloatingPNLDisplay: View {
                     .scaleEffect(pnlBounce)
                     .shadow(color: accentColor.opacity(breathingGlow * 0.6), radius: 16)
                     .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                    .blur(radius: settings.holyFuckModeEnabled ? 15 : 0)
                     .contentTransition(.numericText())
             
-            // Percentage - friendly rounded
+            // Percentage - friendly rounded (blurred in Holy Fuck Mode)
                 HStack(spacing: 4) {
                 Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
                         .font(.system(size: 14, weight: .bold))
                 Text(String(format: "%.1f%%", abs(pnlPercent)))
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                    .contentTransition(.numericText())
+                        .contentTransition(.numericText())
             }
             .foregroundColor(accentColor.opacity(0.85))
             .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+            .blur(radius: settings.holyFuckModeEnabled ? 15 : 0)
         }
             .onChange(of: timeline.date) { _, _ in
                 updateDisplay()
@@ -348,6 +353,8 @@ struct UnifiedTradeCard: View {
     var isCelebratingMilestone: Bool = false
     var positionChangeType: ChartOverlayType? = nil  // .buy or .sell for card glow
     var positionChangeAmount: String? = nil  // Amount text to show on chart overlay
+    
+    @ObservedObject private var settings = SettingsManager.shared
     
     @State private var displayedPNL: Double = 0
     @State private var showAmountOverlay: Bool = false
@@ -481,6 +488,7 @@ struct UnifiedTradeCard: View {
                 .padding(.bottom, 8)
                 
                 // HERO: Giant PNL Amount - Friendly rounded design (no scale effects)
+                // Blurred in Holy Fuck Mode
                 Text("\(displayedPNL >= 0 ? "+" : "-")$\(String(format: "%.2f", abs(displayedPNL)))")
                     .font(.system(size: AdaptiveLayout.prominentScaled(54), weight: .black, design: .rounded))
                     .monospacedDigit()
@@ -488,9 +496,10 @@ struct UnifiedTradeCard: View {
                     .scaleEffect(pnlBounce)  // Only subtle bounce on value change
                     .shadow(color: accentColor.opacity(breathingGlow + edgeGlowIntensity * 0.3), radius: 16)
                     .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                    .blur(radius: settings.holyFuckModeEnabled ? 15 : 0)
                     .contentTransition(.numericText())
                 
-                // Percentage - friendly rounded
+                // Percentage - friendly rounded (blurred in Holy Fuck Mode)
                 HStack(spacing: 4) {
                     Image(systemName: isProfitable ? "arrow.up.right" : "arrow.down.right")
                         .font(.system(size: 14, weight: .bold))
@@ -501,6 +510,7 @@ struct UnifiedTradeCard: View {
                 }
                 .foregroundColor(accentColor.opacity(0.85))
                 .padding(.bottom, 10)
+                .blur(radius: settings.holyFuckModeEnabled ? 15 : 0)
                 
                 // INTEGRATED CHART - same mechanics as Pro fullscreen chart
                 ZStack {
@@ -550,7 +560,7 @@ struct UnifiedTradeCard: View {
                 .frame(height: 180)
                 .padding(.horizontal, 8)
                 .opacity(chartEmphasis.opacity)
-                .blur(radius: chartEmphasis.blur)
+                .blur(radius: settings.holyFuckModeEnabled ? 20 : chartEmphasis.blur)  // Heavy blur in Holy Fuck Mode
                 .contentShape(Rectangle())
                 .gesture(
                     // Same gesture system as fullscreen chart - HORIZONTAL ONLY
@@ -1063,6 +1073,7 @@ struct SwipeUpControlsDrawer: View {
     
     // External control for expansion state
     @Binding var isExpanded: Bool
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var dragOffset: CGFloat = 0
     @State private var isDragging: Bool = false
     @State private var lastHapticStep: Int = 0  // Track haptic steps during drag
@@ -1338,10 +1349,12 @@ struct SwipeUpControlsDrawer: View {
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .opacity(0.7)
                     
-                    // P&L - Friendly rounded
-                    Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(currentPNL)))")
-                        .font(.system(size: 26, weight: .black, design: .rounded))
-                        .monospacedDigit()
+                    // P&L - Hidden in Holy Fuck Mode
+                    if !settings.holyFuckModeEnabled {
+                        Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(currentPNL)))")
+                            .font(.system(size: 26, weight: .black, design: .rounded))
+                            .monospacedDigit()
+                    }
                 }
             }
             .foregroundColor(.black)
@@ -1535,9 +1548,12 @@ struct SwipeUpControlsDrawer: View {
                             Text("CLOSE")
                                 .font(.system(size: 16, weight: .bold, design: .rounded))
                             
-                            Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", currentPNL))")
-                                .font(.system(size: 20, weight: .black, design: .rounded))
-                                .contentTransition(.numericText())
+                            // P&L - Hidden in Holy Fuck Mode
+                            if !settings.holyFuckModeEnabled {
+                                Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", currentPNL))")
+                                    .font(.system(size: 20, weight: .black, design: .rounded))
+                                    .contentTransition(.numericText())
+                            }
                         }
                     }
                     .foregroundColor(.black)
@@ -1622,6 +1638,7 @@ struct InlineTradeControls: View {
     let onClose: () -> Void
     let onShare: () -> Void
     
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var doublePressed = false
     @State private var halfPressed = false
     @State private var closePressed = false
@@ -1770,12 +1787,14 @@ struct InlineTradeControls: View {
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundColor(.white.opacity(0.6))
                         
-                        // P&L - Friendly rounded
-                        Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(currentPNL)))")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundColor(accentColor)
-                            .contentTransition(.numericText())
+                        // P&L - Hidden in Holy Fuck Mode
+                        if !settings.holyFuckModeEnabled {
+                            Text("\(isProfitable ? "+" : "-")$\(String(format: "%.2f", abs(currentPNL)))")
+                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundColor(accentColor)
+                                .contentTransition(.numericText())
+                        }
                     }
                 }
                     .frame(maxWidth: .infinity)
@@ -1957,6 +1976,7 @@ struct GlassCloseButton: View {
     let glowPulse: CGFloat
     let action: () -> Void
     
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var isPressed = false
     
     var body: some View {
@@ -2003,11 +2023,14 @@ struct GlassCloseButton: View {
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundColor(.white.opacity(0.8))
                         
-                        Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", pnl))")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
-                            .foregroundColor(accentColor)
-                            .shadow(color: accentColor.opacity(0.4), radius: 6)
-                            .contentTransition(.numericText())
+                        // P&L - Hidden in Holy Fuck Mode
+                        if !settings.holyFuckModeEnabled {
+                            Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", pnl))")
+                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .foregroundColor(accentColor)
+                                .shadow(color: accentColor.opacity(0.4), radius: 6)
+                                .contentTransition(.numericText())
+                        }
                     }
                 }
             }

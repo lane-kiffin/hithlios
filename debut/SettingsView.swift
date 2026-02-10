@@ -76,6 +76,17 @@ struct SettingsView: View {
                                 subtitle: "Take a screenshot to instantly close your trade",
                                 isOn: $settings.screenshotToCloseEnabled
                             )
+                            
+                            Divider()
+                                .background(Color.white.opacity(0.1))
+                            
+                            SettingsToggleRow(
+                                icon: "bolt.fill",
+                                iconColor: Color(red: 1.0, green: 0.3, blue: 0.3),
+                                title: "Holy Fuck Mode",
+                                subtitle: "Maximum intensity: enhanced haptics, effects & celebrations",
+                                isOn: $settings.holyFuckModeEnabled
+                            )
                         }
                         
                         // Bet Presets Section

@@ -38,6 +38,8 @@ class SettingsManager: ObservableObject {
         static let betPreset3 = "settings.betPreset3"
         // iPad landscape mode
         static let iPadLandscapeEnabled = "settings.iPadLandscapeEnabled"
+        // Holy Fuck Mode
+        static let holyFuckModeEnabled = "settings.holyFuckModeEnabled"
     }
     
     // MARK: - Published Settings (from original SettingsView.swift)
@@ -60,6 +62,10 @@ class SettingsManager: ObservableObject {
     
     @Published var proModeEnabled: Bool {
         didSet { defaults.set(proModeEnabled, forKey: Keys.proModeEnabled) }
+    }
+    
+    @Published var holyFuckModeEnabled: Bool {
+        didSet { defaults.set(holyFuckModeEnabled, forKey: Keys.holyFuckModeEnabled) }
     }
     
     // MARK: - Additional Settings
@@ -175,7 +181,8 @@ class SettingsManager: ObservableObject {
             Keys.betPreset1: 10.0,   // $10
             Keys.betPreset2: 50.0,   // $50
             Keys.betPreset3: 100.0,  // $100
-            Keys.iPadLandscapeEnabled: false  // Default to portrait on iPad
+            Keys.iPadLandscapeEnabled: false,  // Default to portrait on iPad
+            Keys.holyFuckModeEnabled: false  // Default to normal mode
         ])
         
         // Load original SettingsView values
@@ -184,6 +191,7 @@ class SettingsManager: ObservableObject {
         self.screenshotToCloseEnabled = defaults.object(forKey: Keys.screenshotToCloseEnabled) as? Bool ?? true
         self.pullToSpinEnabled = defaults.object(forKey: Keys.pullToSpinEnabled) as? Bool ?? false
         self.proModeEnabled = defaults.object(forKey: Keys.proModeEnabled) as? Bool ?? false
+        self.holyFuckModeEnabled = defaults.object(forKey: Keys.holyFuckModeEnabled) as? Bool ?? false
         
         // Load additional values
         self.hapticsEnabled = defaults.bool(forKey: Keys.hapticsEnabled)
@@ -230,6 +238,7 @@ class SettingsManager: ObservableObject {
         screenshotToCloseEnabled = true
         pullToSpinEnabled = false
         proModeEnabled = false
+        holyFuckModeEnabled = false
         lastBetAmount = AppConfig.defaultBetAmount
         preferredLeverage = 10
         autoCloseEnabled = false
@@ -264,7 +273,8 @@ class SettingsManager: ObservableObject {
             Keys.betPreset1,
             Keys.betPreset2,
             Keys.betPreset3,
-            Keys.iPadLandscapeEnabled
+            Keys.iPadLandscapeEnabled,
+            Keys.holyFuckModeEnabled
         ]
         
         for key in keys {

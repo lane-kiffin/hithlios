@@ -46,6 +46,8 @@ struct FullscreenChartBackground: View {
     var positionChangeType: ChartOverlayType? = nil
     var positionChangeAmount: String? = nil
     
+    @ObservedObject private var settings = SettingsManager.shared
+    
     @State private var tickHistory: [CGFloat] = []
     @State private var lastPNL: CGFloat = 0
     @State private var microNoise: CGFloat = 0
@@ -147,6 +149,7 @@ struct FullscreenChartBackground: View {
                 }
                 .frame(width: width, height: chartHeight)
                 .offset(y: chartTop)
+                .blur(radius: settings.holyFuckModeEnabled ? 20 : 0)  // Heavy blur in Holy Fuck Mode
                 // Only pinch-to-zoom - no drag gestures to allow swipe-up for drawer
                 .simultaneousGesture(
                     MagnificationGesture()
