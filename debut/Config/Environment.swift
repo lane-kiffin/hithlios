@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 // MARK: - App Environment
 /// Determines the current build environment for configuration
@@ -135,6 +136,25 @@ struct AppConfig {
     /// Haptic feedback enabled (can be toggled at runtime)
     static var hapticsEnabled: Bool = true
     
+    // MARK: - Referral Configuration
+    
+    /// Base URL for referral links
+    static let refLinkBaseURL = "https://app.hit.one/r/"
+    
+    /// Status polling interval on waitlist screen (seconds)
+    static let waitlistPollInterval: TimeInterval = 10.0
+    
+    // MARK: - Geo Restriction Configuration
+    
+    /// ISO country codes restricted to demo mode
+    static let restrictedRegions: Set<String> = ["US"]
+    
+    /// Initial virtual balance for demo mode users
+    static let demoInitialBalance: Double = 500.0
+    
+    /// Available demo markets (used when WebSocket prices aren't available)
+    static let demoMarkets: [String] = ["BTC", "ETH", "SOL", "DOGE", "PEPE", "SUI", "LINK", "AAVE"]
+    
     // MARK: - Trading Limits
     
     /// Minimum bet amount
@@ -149,6 +169,62 @@ struct AppConfig {
     /// Bet amount step for quick adjustment
     static let betAmountStep: Double = 5.0
     
+    // MARK: - On-Chain Deposit Limits (deposit-per-spin model)
+    
+    /// Minimum deposit per spin (whole dollars)
+    static let minDepositAmount: Int = 1
+    
+    /// Maximum deposit per spin (whole dollars)
+    static let maxDepositAmount: Int = 100
+    
+    /// USDM token decimals
+    static let usdmDecimals: Int = 18
+    
+    // MARK: - Chain Configuration
+    
+    /// Known chain configurations
+    enum ChainConfig {
+        case megaethMainnet
+        case megaethTestnet
+        case sonicTestnet
+        
+        var chainId: Int {
+            switch self {
+            case .megaethMainnet: return 4326
+            case .megaethTestnet: return 6342
+            case .sonicTestnet: return 64165
+            }
+        }
+        
+        var name: String {
+            switch self {
+            case .megaethMainnet: return "MegaETH Mainnet"
+            case .megaethTestnet: return "MegaETH Testnet"
+            case .sonicTestnet: return "Sonic Testnet"
+            }
+        }
+        
+        var rpcUrl: String {
+            switch self {
+            case .megaethMainnet: return "https://mainnet.megaeth.com/rpc"
+            case .megaethTestnet: return "https://carrot.megaeth.com/rpc"
+            case .sonicTestnet: return "https://rpc.blaze.soniclabs.com"
+            }
+        }
+        
+        var nativeCurrency: String { "ETH" }
+    }
+    
+    /// Get RPC URL for a chain ID
+    static func rpcUrl(for chainId: Int) -> String {
+        switch chainId {
+        case 4326: return ChainConfig.megaethMainnet.rpcUrl
+        case 6342: return ChainConfig.megaethTestnet.rpcUrl
+        case 64165: return ChainConfig.sonicTestnet.rpcUrl
+        default: return ChainConfig.megaethMainnet.rpcUrl
+        }
+    }
+    
     // MARK: - Debug
     
     /// Enable mock data for SwiftUI previews
@@ -159,5 +235,24 @@ struct AppConfig {
         return false
         #endif
     }
+}
+
+// MARK: - App Colors
+/// Centralized color definitions matching PWA
+extension Color {
+    /// Dark blue background for menu pages (matches PWA #16161d)
+    static let menuBackground = Color(red: 0.086, green: 0.086, blue: 0.114)
+    
+    /// Pure black background (main game screen)
+    static let appBackground = Color.black
+    
+    /// Profit green
+    static let profitGreen = Color(red: 0.2, green: 0.95, blue: 0.5)
+    
+    /// Loss red
+    static let lossRed = Color(red: 1.0, green: 0.35, blue: 0.35)
+    
+    /// Accent cyan
+    static let accentCyan = Color(red: 0.3, green: 0.85, blue: 1.0)
 }
 

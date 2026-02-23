@@ -19,6 +19,11 @@ class AppState: ObservableObject {
     @Published var hasCheckedNewUser = false
     @Published var isCheckingProfile = false
     
+    // User status from backend (waitlist / active / banned)
+    @Published var userStatus: String = "active"
+    @Published var refCode: String? = nil
+    @Published var referralStats: ReferralStats? = nil
+    
     // Convenience accessors that delegate to PrivyManager (read-only)
     // These are deprecated - prefer using PrivyManager directly
     var isAuthenticated: Bool { PrivyManager.shared.isAuthenticated }
@@ -30,11 +35,13 @@ class AppState: ObservableObject {
 struct debutApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var privyManager = PrivyManager.shared
+    @StateObject private var geoManager = GeoRestrictionManager.shared
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var showSplash = true
     @State private var minimumSplashTimeElapsed = false
     @State private var checksComplete = false
     @State private var speedrunMode = false
+    @State private var showGeoRestrictionAlert = false
 
     var body: some Scene {
         WindowGroup {
@@ -46,7 +53,13 @@ struct debutApp: App {
                 // Main app content (splash handles all loading states)
                 Group {
                     if privyManager.isAuthenticated {
-                        if appState.needsProfileSetup {
+                        if appState.userStatus == "waitlist" {
+                            WaitlistView(appState: appState)
+                                .environmentObject(privyManager)
+                        } else if appState.userStatus == "banned" {
+                            BannedView()
+                                .environmentObject(privyManager)
+                        } else if appState.needsProfileSetup {
                             ProfileSetupView {
                                 withAnimation(.easeInOut(duration: 0.3)) {
                                     appState.needsProfileSetup = false
@@ -56,6 +69,16 @@ struct debutApp: App {
                         } else {
                             MainAppView(appState: appState)
                                 .environmentObject(privyManager)
+                                .environmentObject(geoManager)
+                                .sheet(isPresented: $showGeoRestrictionAlert) {
+                                    GeoRestrictionAlertView {
+                                        showGeoRestrictionAlert = false
+                                        geoManager.hasShownAlert = true
+                                    }
+                                    .presentationDetents([.medium])
+                                    .presentationDragIndicator(.visible)
+                                    .interactiveDismissDisabled(false)
+                                }
                         }
                     } else {
                         LoginView {
@@ -91,6 +114,17 @@ struct debutApp: App {
                 // Check if we can dismiss splash after minimum time
                 checkSplashDismissal()
             }
+            .onChange(of: showSplash) { oldValue, newValue in
+                // When splash dismisses, show geo restriction alert if needed (active users only)
+                if oldValue == true && newValue == false {
+                    if appState.userStatus == "active" && geoManager.isRestricted && !geoManager.hasShownAlert {
+                        // Small delay so MainAppView has time to render
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            showGeoRestrictionAlert = true
+                        }
+                    }
+                }
+            }
             .task {
                 // Start minimum splash timer (3 seconds)
                 Task {
@@ -98,6 +132,12 @@ struct debutApp: App {
                     await MainActor.run {
                         minimumSplashTimeElapsed = true
                     }
+                }
+                
+                // Check geo restriction in parallel with Privy init
+                // (result is applied later, only for active users, after profile fetch)
+                Task {
+                    await GeoRestrictionManager.shared.checkRegion()
                 }
 
                 // Initialize Privy AFTER first frame renders (non-blocking)
@@ -190,19 +230,36 @@ struct debutApp: App {
                         appState.isCheckingProfile = false
                         
                         if let profile = profileResponse {
+                            let status = profile.status ?? "active"
+                            appState.userStatus = status
+                            appState.refCode = profile.refCode
+                            appState.referralStats = profile.referralStats
+                            
+                            print("   status: '\(status)'")
+                            print("   refCode: '\(profile.refCode ?? "nil")'")
                             print("   isNewUser: \(profile.user.isNewUser?.description ?? "nil")")
                             print("   username: '\(profile.user.username ?? "nil")'")
                             
-                            // Check if user hasn't set up profile (no username)
-                            let username = profile.user.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            let hasNoUsername = username.isEmpty
-                            
-                            // Show profile setup if user has no username
-                            if hasNoUsername {
-                                print("📝 Showing profile setup - username is empty")
-                                appState.needsProfileSetup = true
+                            if status == "waitlist" || status == "banned" {
+                                // Waitlisted or banned - skip username check, go to status screen
+                                print("🚫 User status: \(status) - showing \(status) screen")
                             } else {
-                                print("⏭️ Skipping profile setup - username exists: '\(username)'")
+                                // Active user - check username and apply geo restriction
+                                let username = profile.user.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                                let hasNoUsername = username.isEmpty
+                                
+                                if hasNoUsername {
+                                    print("📝 Showing profile setup - username is empty")
+                                    appState.needsProfileSetup = true
+                                } else {
+                                    print("⏭️ Skipping profile setup - username exists: '\(username)'")
+                                }
+                                
+                                // Apply geo restriction only for active users
+                                if GeoRestrictionManager.shared.isRestricted {
+                                    SlotGameState.demoMode = true
+                                    print("🌍 Geo restriction active for active user — demo mode enabled")
+                                }
                             }
                         } else {
                             print("⚠️ Could not fetch profile after retries: \(lastError?.localizedDescription ?? "unknown error")")
@@ -214,10 +271,16 @@ struct debutApp: App {
                 }
             } else {
                 // PrivyManager handles clearing auth state
-                // Just reset AppState's profile flow state
+                // Reset all AppState
                 appState.needsProfileSetup = false
                 appState.hasCheckedNewUser = false
                 appState.isCheckingProfile = false
+                appState.userStatus = "active"
+                appState.refCode = nil
+                appState.referralStats = nil
+                
+                // Reset demo mode on logout
+                SlotGameState.demoMode = false
                 
                 // Disconnect WebSocket when logged out
                 PriceFeedManager.shared.disconnect()

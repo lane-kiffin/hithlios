@@ -16,8 +16,8 @@ struct HistoryView: View {
     
     var body: some View {
         ZStack {
-            // Background
-            Color(red: 0.04, green: 0.04, blue: 0.06)
+            // Menu background (matches PWA #16161d)
+            Color.menuBackground
                 .ignoresSafeArea()
             
             VStack(spacing: 0) {

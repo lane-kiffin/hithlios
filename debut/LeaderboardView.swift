@@ -24,8 +24,8 @@ struct LeaderboardView: View {
     
     var body: some View {
         ZStack {
-            // Clean dark background
-            Color(red: 0.04, green: 0.04, blue: 0.06)
+            // Menu background (matches PWA #16161d)
+            Color.menuBackground
                 .ignoresSafeArea()
             
             VStack(spacing: 0) {
@@ -56,7 +56,7 @@ struct LeaderboardView: View {
                                     yourRankHeader(entry: entry)
                                         .padding(.horizontal, 16)
                                         .padding(.bottom, 8)
-                                        .background(Color(red: 0.04, green: 0.04, blue: 0.06))
+                                        .background(Color.menuBackground)
                                 }
                             }
                             
@@ -592,7 +592,7 @@ struct TraderDetailSheet: View {
     
     var body: some View {
         ZStack {
-            Color(red: 0.06, green: 0.06, blue: 0.08)
+            Color.menuBackground
                 .ignoresSafeArea()
             
             ScrollView(showsIndicators: false) {

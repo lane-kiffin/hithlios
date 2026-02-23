@@ -24,7 +24,7 @@ struct PricesHealth: Codable {
     let markets: [MarketPriceHealth]
 }
 
-/// Response from GET /api/health
+/// Response from GET /api/health or GET / (includes network config)
 struct HealthResponse: Codable {
     let status: String  // "ok", "degraded", "error"
     let message: String
@@ -32,6 +32,77 @@ struct HealthResponse: Codable {
     let environment: String  // "testnet", "mainnet"
     let prices: PricesHealth?
     let announcement: Announcement?
+    
+    // Network config (from root endpoint)
+    let chainId: Int?
+    let usdmAddress: String?
+    let depositAddress: String?
+}
+
+/// Network configuration for on-chain operations
+struct NetworkConfig {
+    let chainId: Int
+    let usdmAddress: String
+    let depositAddress: String
+    let rpcUrl: String
+    
+    init(from health: HealthResponse) throws {
+        guard let chainId = health.chainId,
+              let usdmAddress = health.usdmAddress,
+              let depositAddress = health.depositAddress else {
+            throw WalletError.missingNetworkConfig
+        }
+        self.chainId = chainId
+        self.usdmAddress = usdmAddress
+        self.depositAddress = depositAddress
+        self.rpcUrl = NetworkConfig.rpcUrl(for: chainId)
+    }
+    
+    /// Get RPC URL for a given chain ID
+    static func rpcUrl(for chainId: Int) -> String {
+        switch chainId {
+        case 4326:  // MegaETH Mainnet
+            return "https://mainnet.megaeth.com/rpc"
+        case 6342:  // MegaETH Testnet (carrot)
+            return "https://carrot.megaeth.com/rpc"
+        case 6343:  // MegaETH alternate
+            return "https://mainnet.megaeth.com/rpc"
+        case 64165: // Sonic Testnet
+            return "https://rpc.blaze.soniclabs.com"
+        default:
+            return "https://mainnet.megaeth.com/rpc"
+        }
+    }
+}
+
+/// Wallet-related errors
+enum WalletError: LocalizedError {
+    case missingNetworkConfig
+    case insufficientBalance
+    case transactionRejected
+    case invalidAmount
+    case signingFailed(String)
+    case networkError(String)
+    case walletNotConnected
+    
+    var errorDescription: String? {
+        switch self {
+        case .missingNetworkConfig:
+            return "Network configuration not available"
+        case .insufficientBalance:
+            return "Insufficient USDM balance"
+        case .transactionRejected:
+            return "Transaction cancelled"
+        case .invalidAmount:
+            return "Amount must be between $1 and $100 (whole dollars only)"
+        case .signingFailed(let message):
+            return "Transaction signing failed: \(message)"
+        case .networkError(let message):
+            return "Network error: \(message)"
+        case .walletNotConnected:
+            return "Wallet not connected"
+        }
+    }
 }
 
 // MARK: - Position Models
@@ -225,12 +296,21 @@ struct UserStats: Codable {
     let totalVolume: Double
 }
 
+/// Referral stats from /api/user/profile
+struct ReferralStats: Codable {
+    let directReferralCount: Int?
+    let networkReferralCount: Int?
+}
+
 /// Response from GET /api/user/profile
 struct UserProfileResponse: Codable {
     let success: Bool
     let user: UserInfo
     let balance: BalanceInfo
     let stats: UserStats
+    let refCode: String?           // User's 6-char referral code
+    let status: String?            // "waitlist", "active", "banned"
+    let referralStats: ReferralStats?  // Direct + network referral counts
 }
 
 /// Response from PATCH /api/user/profile (username update)
@@ -354,5 +434,50 @@ struct HistoryResponse: Codable {
     let total: Int
     let offset: Int
     let limit: Int
+}
+
+// MARK: - Withdrawal Models
+
+/// Request body for POST /api/user/withdraw
+struct WithdrawRequest: Codable {
+    let amount: Int  // Whole dollars only
+    let recipientAddress: String
+}
+
+/// Response from POST /api/user/withdraw
+struct WithdrawResponse: Codable {
+    let success: Bool
+    let message: String?
+    let txHash: String?
+    let error: String?
+}
+
+// MARK: - Wallet Transaction Models
+
+/// Transaction type for wallet history
+enum WalletTransactionType: String, Codable {
+    case deposit = "deposit"
+    case withdrawal = "withdrawal"
+    case spinDeposit = "spin_deposit"
+    case tradePayout = "trade_payout"
+}
+
+/// Wallet transaction entry
+struct WalletTransaction: Codable, Identifiable {
+    let id: String
+    let type: WalletTransactionType
+    let amount: Double
+    let txHash: String?
+    let status: String  // "pending", "confirmed", "failed"
+    let timestamp: Int64
+    let relatedPositionId: String?
+    
+    var date: Date {
+        Date(timeIntervalSince1970: Double(timestamp) / 1000.0)
+    }
+    
+    var isDeposit: Bool {
+        type == .deposit || type == .spinDeposit
+    }
 }
 

@@ -381,6 +381,10 @@ struct UnifiedTradeCard: View {
     @State private var pnlNoiseVelocity: Double = 0
     @State private var trimmedTickCount: Int = 0  // Track trimmed ticks for marker index offset
     
+    // Liveline-style Y-axis range (lerps smoothly, snaps outward)
+    @State private var displayedYAxisMax: Double = 0.10  // In dollars
+    @State private var displayedYAxisMin: Double = -0.10 // In dollars
+    
     // Chart scroll/pan state (matching Pro mode mechanics)
     @State private var scrollOffset: CGFloat = 0  // Tick-based offset (not pixels)
     @State private var zoomLevel: CGFloat = 1.0
@@ -877,47 +881,60 @@ struct UnifiedTradeCard: View {
         }
     }
     
-    // MARK: - Integrated Chart (emotional telemetry, not TradingView)
-    // No axes, no labels - just trajectory + dot + glow
+    // MARK: - Integrated Chart (Liveline-inspired with Y-axis labels)
     private func integratedChart(width: CGFloat, height: CGFloat) -> some View {
-        // Calculate visible range based on scroll and zoom (same as Pro)
-        let visibleTickCount = Int(60.0 / zoomLevel)
+        // Liveline-style: show 30 seconds of data at default zoom (at 60fps = 1800 ticks)
+        let baseVisibleTicks: Int = 1800  // 30 seconds at 60fps
+        let visibleTickCount = Int(CGFloat(baseVisibleTicks) / zoomLevel)
         let startIndex = max(0, tickHistory.count - visibleTickCount - Int(scrollOffset))
         let endIndex = min(tickHistory.count, startIndex + visibleTickCount)
         let ticks = Array(tickHistory[startIndex..<endIndex])
         
-        let rightPadding: CGFloat = 20
+        // Right padding for Y-axis labels (Liveline-style)
+        let yAxisWidth: CGFloat = 55
+        let rightPadding: CGFloat = yAxisWidth + 4
         let usableWidth = width - rightPadding
         let pointCount = max(ticks.count, 1)
         let stepX = pointCount > 1 ? usableWidth / CGFloat(pointCount - 1) : usableWidth
         
-        // Dynamic scaling based on visible ticks
-        let minTick = ticks.min() ?? 0
-        let maxTick = ticks.max() ?? 0
+        // Use Liveline-style lerped Y-axis range
         let padding: CGFloat = 0.15
         let usableHeight = height * (0.5 - padding)
-        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
-        let scaleFactor = usableHeight / maxAbsTick
+        
+        // Convert displayed Y-axis range (dollars) to normalized tick scale
+        // Must match the normalization in updateChartTick (betAmount * 0.15)
+        let yAxisRangeDollars = max(abs(displayedYAxisMin), abs(displayedYAxisMax), 0.01)
+        let normalizedRange = yAxisRangeDollars / (betAmount * 0.15)
+        let scaleFactor = usableHeight / CGFloat(normalizedRange)
         let centerY = height * 0.5
         
         return ZStack {
-            // Subtle zero line - no label, just a faint reference
+            // Y-axis grid lines (Liveline-style)
+            yAxisGridLines(width: width, height: height, centerY: centerY, yAxisWidth: yAxisWidth)
+            
+            // Zero line (slightly more visible than other grid lines)
             Path { path in
                 path.move(to: CGPoint(x: 0, y: centerY))
-                path.addLine(to: CGPoint(x: width, y: centerY))
+                path.addLine(to: CGPoint(x: width - yAxisWidth, y: centerY))
             }
-            .stroke(Color.white.opacity(0.06), lineWidth: 1)
+            .stroke(Color.white.opacity(0.12), lineWidth: 1)
             
-            // Gradient fill under trajectory
-            if ticks.count > 1 {
+            // Build points for Catmull-Rom spline (Liveline-inspired smooth curves)
+            let chartPoints = ChartUtils.buildChartPoints(
+                ticks: ticks,
+                stepX: stepX,
+                centerY: centerY,
+                scaleFactor: scaleFactor
+            )
+            
+            // Gradient fill under trajectory (using smooth Catmull-Rom curve)
+            if chartPoints.count > 1 {
                 Path { path in
-                    path.move(to: CGPoint(x: 0, y: centerY))
-                    for (index, tick) in ticks.enumerated() {
-                        let x = CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                    path.addLine(to: CGPoint(x: CGFloat(ticks.count - 1) * stepX, y: centerY))
+                    path.move(to: CGPoint(x: chartPoints[0].x, y: centerY))
+                    let splinePath = ChartUtils.catmullRomPath(from: chartPoints, tension: 0.3)
+                    path.addPath(splinePath)
+                    path.addLine(to: CGPoint(x: chartPoints.last!.x, y: centerY))
+                    path.addLine(to: CGPoint(x: chartPoints[0].x, y: centerY))
                     path.closeSubpath()
                 }
                 .fill(
@@ -928,39 +945,26 @@ struct UnifiedTradeCard: View {
                     )
                 )
                 
-                // Main trajectory line - thicker toward current
-                Path { path in
-                    for (index, tick) in ticks.enumerated() {
-                        let x = CGFloat(index) * stepX
-                        let y = centerY - (tick * scaleFactor)
-                        if index == 0 {
-                            path.move(to: CGPoint(x: x, y: y))
-                        } else {
-                            path.addLine(to: CGPoint(x: x, y: y))
-                        }
-                    }
-                }
-                .stroke(
-                    LinearGradient(
-                        colors: [accentColor.opacity(0.2), accentColor.opacity(0.9)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
-                )
+                // Main trajectory line - smooth Catmull-Rom spline
+                ChartUtils.catmullRomPath(from: chartPoints, tension: 0.3)
+                    .stroke(
+                        LinearGradient(
+                            colors: [accentColor.opacity(0.2), accentColor.opacity(0.9)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                    )
                 
                 // Current position dot with breathing glow
-                if let lastTick = ticks.last {
-                    let x = CGFloat(ticks.count - 1) * stepX
-                    let y = centerY - (lastTick * scaleFactor)
-                    
+                if let lastPoint = chartPoints.last {
                     // Outer breathing glow
                     Circle()
                         .fill(accentColor)
                         .frame(width: 24, height: 24)
                         .blur(radius: 10)
                         .opacity(breathingGlow * 0.7)
-                        .position(x: x, y: y)
+                        .position(x: lastPoint.x, y: lastPoint.y)
                     
                     // Inner glow
                     Circle()
@@ -968,14 +972,14 @@ struct UnifiedTradeCard: View {
                         .frame(width: 14, height: 14)
                         .blur(radius: 5)
                         .opacity(0.8)
-                        .position(x: x, y: y)
+                        .position(x: lastPoint.x, y: lastPoint.y)
                     
                     // Core dot
                     Circle()
                         .fill(accentColor)
                         .frame(width: 8, height: 8)
                         .shadow(color: accentColor, radius: 4)
-                        .position(x: x, y: y)
+                        .position(x: lastPoint.x, y: lastPoint.y)
                 }
             }
             
@@ -1005,6 +1009,61 @@ struct UnifiedTradeCard: View {
         }
     }
     
+    // MARK: - Y-Axis Grid Lines (Liveline-style)
+    @ViewBuilder
+    private func yAxisGridLines(width: CGFloat, height: CGFloat, centerY: CGFloat, yAxisWidth: CGFloat) -> some View {
+        let maxDollarValue = max(abs(displayedYAxisMin), abs(displayedYAxisMax), 0.05)
+        
+        // Simple approach: show 3 labels - top, center, bottom
+        let topValue = maxDollarValue
+        let bottomValue = -maxDollarValue
+        
+        // Calculate Y positions
+        let padding: CGFloat = 0.15
+        let usableHeight = height * (0.5 - padding)
+        
+        // Top label (positive)
+        Text(formatYAxisLabel(topValue))
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundColor(Color(red: 0.2, green: 0.95, blue: 0.5))
+            .position(x: width - yAxisWidth / 2, y: centerY - usableHeight)
+        
+        // Center label (zero)
+        Text("$0")
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundColor(Color.white.opacity(0.6))
+            .position(x: width - yAxisWidth / 2, y: centerY)
+        
+        // Bottom label (negative)
+        Text(formatYAxisLabel(bottomValue))
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundColor(Color(red: 1.0, green: 0.35, blue: 0.35))
+            .position(x: width - yAxisWidth / 2, y: centerY + usableHeight)
+        
+        // Grid lines
+        Path { path in
+            // Top grid line
+            path.move(to: CGPoint(x: 0, y: centerY - usableHeight))
+            path.addLine(to: CGPoint(x: width - yAxisWidth - 4, y: centerY - usableHeight))
+            // Bottom grid line
+            path.move(to: CGPoint(x: 0, y: centerY + usableHeight))
+            path.addLine(to: CGPoint(x: width - yAxisWidth - 4, y: centerY + usableHeight))
+        }
+        .stroke(Color.white.opacity(0.06), lineWidth: 0.5)
+    }
+    
+    // Format Y-axis label (Liveline-style compact)
+    private func formatYAxisLabel(_ value: Double) -> String {
+        if value == 0 {
+            return "$0"
+        } else if abs(value) >= 1 {
+            return String(format: "%@$%.0f", value >= 0 ? "+" : "-", abs(value))
+        } else {
+            return String(format: "%@$%.2f", value >= 0 ? "+" : "-", abs(value))
+        }
+    }
+    
+    
     // MARK: - Update PNL Display
     private func updatePNLDisplay() {
         let basePNL = displayedPNL + (targetPNL - displayedPNL) * 0.20
@@ -1013,43 +1072,66 @@ struct UnifiedTradeCard: View {
         displayedPNL = basePNL + microNoise
     }
     
-    // MARK: - Update Chart Tick
+    // MARK: - Update Chart Tick (Liveline-style: smooth, story-driven)
     private func updateChartTick() {
-        // Chart shows REAL price movement with minimal smoothing
-        // Reduced fake noise, increased sensitivity to actual PNL changes
+        // Liveline approach: NO fake noise. Let the actual data tell the story.
+        // The chart should show real PnL movement, not random jitter.
         
-        // Very subtle noise just to keep it alive (minimal fake movement)
-        let fluctuationAmount = betAmount * 0.0008  // Small, subtle
-        pnlNoisePhase += 0.08
-        let subtleNoise = sin(pnlNoisePhase) * fluctuationAmount * 0.5
-        let chartPNL = pnl + subtleNoise
+        // Normalize PnL to chart scale (wider range for better visibility)
+        let normalizedPNL = CGFloat(pnl / (betAmount * 0.15))  // Wider range = less extreme swings
         
-        // MORE SENSITIVE scaling - smaller moves show more clearly
-        // Reduced divisor = more vertical movement for same PNL change
-        let normalizedPNL = CGFloat(max(-1, min(1, chartPNL / (betAmount * 0.06))))
+        // Smooth lerp toward actual value (Liveline uses 0.08, we use slightly faster for responsiveness)
+        lastPNL = ChartUtils.lerp(lastPNL, normalizedPNL, 0.12)
         
-        // LESS smoothing = more responsive to real changes
-        lastPNL += (normalizedPNL - lastPNL) * 0.35  // Was 0.2, now faster tracking
+        // Only add imperceptible breathing if completely flat (prevents dead line)
+        let isFlat = abs(normalizedPNL - lastPNL) < 0.001
+        var newTick = lastPNL
+        if isFlat {
+            pnlNoisePhase += 0.05
+            let breath = sin(pnlNoisePhase) * 0.002  // Tiny, imperceptible
+            newTick += CGFloat(breath)
+        }
         
-        // Minimal micro-noise (just enough to feel alive)
-        let randomAccel = CGFloat.random(in: -0.08...0.08)
-        noiseVelocity = noiseVelocity * 0.9 + randomAccel
-        noiseVelocity = max(-0.12, min(0.12, noiseVelocity))
-        microNoise += noiseVelocity
-        microNoise = microNoise * 0.92
-        
-        let newTick = lastPNL + microNoise * 0.08  // Minimal noise influence
         tickHistory.append(newTick)
         
-        // Keep last 300 ticks for smooth scrolling
-        if tickHistory.count > 300 {
+        // Keep last 1800 ticks (30 seconds at 60fps) for Liveline-style history
+        if tickHistory.count > 1800 {
             tickHistory.removeFirst()
             trimmedTickCount += 1  // Track how many ticks we've removed
         }
         
+        // Update Y-axis range (Liveline-style: snap outward, lerp inward)
+        updateYAxisRange()
+        
         // Report global tick count (array count + trimmed ticks)
         onTickUpdate?(tickHistory.count + trimmedTickCount)
         onHistoryUpdate?(tickHistory)
+    }
+    
+    // MARK: - Update Y-Axis Range (Liveline-style)
+    private func updateYAxisRange() {
+        // Calculate actual range needed based on current PnL (with padding)
+        let actualMax = max(abs(pnl) * 1.5, 0.10)  // At least $0.10 range, 50% padding
+        let actualMin = -actualMax  // Symmetric around zero
+        
+        // Snap OUTWARD instantly (never clip the line)
+        if actualMax > displayedYAxisMax {
+            displayedYAxisMax = actualMax
+        }
+        if actualMin < displayedYAxisMin {
+            displayedYAxisMin = actualMin
+        }
+        
+        // Lerp INWARD slowly (smooth contraction) - Liveline uses slow lerp for range
+        displayedYAxisMax = ChartUtils.lerp(CGFloat(displayedYAxisMax), CGFloat(actualMax), ChartAnimationConfig.rangeLerpSpeed)
+        displayedYAxisMin = ChartUtils.lerp(CGFloat(displayedYAxisMin), CGFloat(actualMin), ChartAnimationConfig.rangeLerpSpeed)
+        
+        // Ensure minimum range to prevent tiny movements dominating
+        let minRange: Double = 0.10
+        if displayedYAxisMax < minRange {
+            displayedYAxisMax = minRange
+            displayedYAxisMin = -minRange
+        }
     }
 }
 

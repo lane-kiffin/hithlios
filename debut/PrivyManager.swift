@@ -459,6 +459,188 @@ class PrivyManager: ObservableObject {
         }
     }
     
+    // MARK: - Transaction Signing
+    
+    /// Get the embedded Ethereum wallet for transaction signing
+    func getEmbeddedWallet() async -> EmbeddedEthereumWallet? {
+        var user: (any PrivyUser)? = currentUser
+        if user == nil {
+            user = await getUser()
+        }
+        
+        guard let authenticatedUser = user else {
+            print("❌ No authenticated user for wallet access")
+            return nil
+        }
+        
+        return authenticatedUser.embeddedEthereumWallets.first
+    }
+    
+    /// Sign an ERC20 transfer transaction using the embedded wallet
+    /// - Parameters:
+    ///   - to: Contract address (USDM token)
+    ///   - data: Encoded transfer call data
+    ///   - chainId: Chain ID (integer)
+    /// - Returns: Signed transaction hex string
+    func signTransaction(_ transactionParams: [String: Any]) async throws -> String {
+        guard let wallet = await getEmbeddedWallet() else {
+            throw WalletError.walletNotConnected
+        }
+        
+        print("🔐 Signing transaction with embedded wallet...")
+        print("   Wallet address: \(wallet.address)")
+        print("   Transaction params: \(transactionParams)")
+        
+        do {
+            let provider = wallet.provider
+            
+            guard let to = transactionParams["to"] as? String,
+                  let data = transactionParams["data"] as? String else {
+                throw WalletError.signingFailed("Missing required transaction parameters")
+            }
+            
+            let chainIdHex = (transactionParams["chainId"] as? String) ?? "0x10e6"
+            let chainIdInt = Int(chainIdHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 4326
+            
+            let nonceHex = (transactionParams["nonce"] as? String) ?? "0x0"
+            let nonceInt = Int(nonceHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            
+            let gasLimitHex = (transactionParams["gas"] as? String) ?? "0x30d40"
+            let gasLimitInt = Int(gasLimitHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 200_000
+            
+            let maxFeeHex = (transactionParams["maxFeePerGas"] as? String) ?? "0x0"
+            let maxFeeInt = Int(maxFeeHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            
+            let maxPriorityFeeHex = (transactionParams["maxPriorityFeePerGas"] as? String) ?? "0x0"
+            let maxPriorityFeeInt = Int(maxPriorityFeeHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
+            
+            // Explicit type annotation avoids "cannot infer contextual base" on older SDKs.
+            let nonceQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(nonceInt)
+            let valueQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(0)
+            let chainIdQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(chainIdInt)
+            let gasLimitQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(gasLimitInt)
+            let maxFeeQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(maxFeeInt)
+            let maxPriorityFeeQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(maxPriorityFeeInt)
+            
+            print("🔐 Typed tx fields: chainId=\(chainIdInt), nonce=\(nonceInt), gasLimit=\(gasLimitInt)")
+            
+            // Use typed API so gasLimit is actually encoded in the signed tx.
+            let tx = EthereumRpcRequest.UnsignedEthTransaction(
+                from: wallet.address,
+                to: to,
+                nonce: nonceQuantity,
+                gasLimit: gasLimitQuantity,
+                gasPrice: nil,
+                data: data,
+                value: valueQuantity,
+                chainId: chainIdQuantity,
+                type: 2,
+                maxFeePerGas: maxFeeQuantity,
+                maxPriorityFeePerGas: maxPriorityFeeQuantity
+            )
+            
+            let signedTx = try await provider.request(.ethSignTransaction(transaction: tx))
+            
+            print("✅ Transaction signed successfully")
+            return signedTx
+            
+        } catch {
+            print("❌ Transaction signing failed: \(error)")
+            
+            let errorMessage = error.localizedDescription.lowercased()
+            
+            if errorMessage.contains("reject") || errorMessage.contains("denied") || errorMessage.contains("cancel") {
+                throw WalletError.transactionRejected
+            }
+            
+            if errorMessage.contains("insufficient") {
+                throw WalletError.insufficientBalance
+            }
+            
+            throw WalletError.signingFailed(error.localizedDescription)
+        }
+    }
+    
+    /// Sign and submit a deposit transaction for spinning
+    /// - Parameters:
+    ///   - amount: Amount in whole dollars (1-100)
+    ///   - side: Optional side preference (LONG/SHORT)
+    /// - Returns: SpinResponse from backend
+    func signAndSubmitSpin(amount: Int, side: String? = nil) async throws -> SpinResponse {
+        guard let walletAddress = embeddedWalletAddress else {
+            throw WalletError.walletNotConnected
+        }
+        
+        // Validate amount
+        guard amount >= AppConfig.minDepositAmount && amount <= AppConfig.maxDepositAmount else {
+            throw WalletError.invalidAmount
+        }
+        
+        print("💫 Starting deposit-to-spin flow...")
+        print("   Amount: $\(amount)")
+        print("   Wallet: \(walletAddress.prefix(10))...")
+        
+        // 1. Build transaction parameters
+        let txParams = try await WalletService.shared.buildTransactionParams(
+            amount: amount,
+            walletAddress: walletAddress
+        )
+        
+        // 2. Sign the transaction
+        let signedTx = try await signTransaction(txParams)
+        
+        // 3. Submit to backend
+        print("📤 Submitting signed transaction to backend...")
+        let response = try await BackendAPIManager.shared.spin(signedTx: signedTx, side: side)
+        
+        // 4. Refresh on-chain balance
+        Task {
+            await WalletService.shared.refreshBalance(for: walletAddress)
+        }
+        
+        return response
+    }
+    
+    /// Sign and submit a double-down transaction
+    /// - Parameters:
+    ///   - positionId: The position to add to
+    ///   - amount: Amount in whole dollars (1-100)
+    /// - Returns: AddToPositionResponse from backend
+    func signAndAddToPosition(positionId: String, amount: Int) async throws -> AddToPositionResponse {
+        guard let walletAddress = embeddedWalletAddress else {
+            throw WalletError.walletNotConnected
+        }
+        
+        // Validate amount
+        guard amount >= AppConfig.minDepositAmount && amount <= AppConfig.maxDepositAmount else {
+            throw WalletError.invalidAmount
+        }
+        
+        print("💫 Starting double-down flow...")
+        print("   Position: \(positionId.prefix(8))...")
+        print("   Amount: $\(amount)")
+        
+        // 1. Build transaction parameters
+        let txParams = try await WalletService.shared.buildTransactionParams(
+            amount: amount,
+            walletAddress: walletAddress
+        )
+        
+        // 2. Sign the transaction
+        let signedTx = try await signTransaction(txParams)
+        
+        // 3. Submit to backend
+        print("📤 Submitting signed transaction for double-down...")
+        let response = try await BackendAPIManager.shared.addToPosition(positionId: positionId, signedTx: signedTx)
+        
+        // 4. Refresh on-chain balance
+        Task {
+            await WalletService.shared.refreshBalance(for: walletAddress)
+        }
+        
+        return response
+    }
+    
     /// Log out the current user
     /// This clears the user state and deletes the persisted user session
     func logout() {

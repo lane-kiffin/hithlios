@@ -51,7 +51,7 @@ struct LoginView: View {
                 VStack(spacing: AdaptiveLayout.sectionSpacing) {
                     // Tagline - small, elegant, just above CTAs
                     if !showEmailForm {
-                        Text("one hit can change your life")
+                        Text("Welcome to Arcade Finance")
                             .font(.system(size: AdaptiveLayout.sectionTitleSize + 1, weight: .medium))
                             .foregroundColor(.white.opacity(0.9))
                             .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)

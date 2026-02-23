@@ -19,9 +19,14 @@ struct DepositWithdrawView: View {
     
     var body: some View {
         ZStack {
-            // Background
-            Color(red: 0.04, green: 0.04, blue: 0.06)
+            // Menu background (matches PWA #16161d)
+            Color.menuBackground
                 .ignoresSafeArea()
+            
+            // Geo-restricted: show "not available" instead of the form
+            if GeoRestrictionManager.shared.isRestricted {
+                geoRestrictedContent
+            } else {
             
             VStack(spacing: 0) {
                 // Header
@@ -75,6 +80,57 @@ struct DepositWithdrawView: View {
             if showSuccess {
                 successOverlay
             }
+            
+            } // end else (not geo-restricted)
+        }
+    }
+    
+    // MARK: - Geo Restricted Content
+    private var geoRestrictedContent: some View {
+        VStack(spacing: 24) {
+            // Close button
+            HStack {
+                Button(action: {
+                    HapticManager.shared.buttonPress()
+                    dismiss()
+                }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                        .frame(width: 40, height: 40)
+                        .background(
+                            Circle()
+                                .fill(Color.white.opacity(0.1))
+                        )
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            
+            Spacer()
+            
+            Image(systemName: "globe.americas")
+                .font(.system(size: 48))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [.orange, .red],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            
+            Text("Not Available")
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+            
+            Text("\(isDeposit ? "Deposits are" : "Withdrawals are") not available in your region.\n\nYou're currently in Demo Mode.")
+                .font(.system(size: 15))
+                .foregroundColor(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+            
+            Spacer()
         }
     }
     

@@ -122,25 +122,112 @@ class SlotGameState: ObservableObject {
     // Backend Sync
     @Published var lastBackendPNLUpdate: Date?
     
-    // MARK: - Demo Mode (for product videos)
-    // Set to true to bypass backend and simulate a winning trade
+    // MARK: - Demo Mode
+    // Set to true to bypass backend and simulate trades locally.
+    // Used for geo-restricted users AND product videos.
     static var demoMode: Bool = false
     
-    // Demo configuration
-    private struct DemoConfig {
+    // Video demo configuration (hardcoded for product videos)
+    private struct VideoDemoConfig {
         static let asset = "BTC"
         static let direction = "LONG"
         static let leverage = 1000.0
         static let leverageDisplay = "1000x"
-        static let entryPrice = 95100.00  // Starting BTC price
-        static let tradeDuration: TimeInterval = 30.0  // Seconds to hit target (more gradual)
-        static let targetProfitPercent = 60.0  // Target 60% profit - realistic but still impressive
+        static let entryPrice = 95100.00
+        static let tradeDuration: TimeInterval = 30.0
+        static let targetProfitPercent = 60.0
     }
+    
+    // Geo demo: randomized per spin
+    private struct GeoDemoConfig {
+        static let markets = AppConfig.demoMarkets
+        static let directions = ["LONG", "SHORT"]
+        static let minLeverage: Double = 500
+        static let maxLeverage: Double = 1000
+        static let tradeDuration: TimeInterval = 25.0
+        // Outcome range: -80% to +120% (realistic, can lose)
+        static let minTargetPercent: Double = -80.0
+        static let maxTargetPercent: Double = 120.0
+        // Fallback prices when WebSocket is unavailable
+        static let fallbackPrices: [String: Double] = [
+            "BTC": 97000, "ETH": 2700, "SOL": 180, "DOGE": 0.25,
+            "PEPE": 0.000012, "SUI": 3.5, "LINK": 18, "AAVE": 260
+        ]
+    }
+    
+    // Current spin's demo parameters (set at spin time)
+    private var activeDemoAsset: String = "BTC"
+    private var activeDemoDirection: String = "LONG"
+    private var activeDemoLeverage: Double = 1000.0
+    private var activeDemoEntryPrice: Double = 95100.0
+    private var activeDemoTargetPercent: Double = 60.0
+    private var activeDemoTradeDuration: TimeInterval = 30.0
     
     // Demo state
     private var demoStartTime: Date?
-    private var demoBasePrice: Double = DemoConfig.entryPrice
+    private var demoBasePrice: Double = 95100.0
     private var demoPriceNoise: [Double] = []
+    
+    // MARK: - Demo Balance Persistence
+    
+    private static let demoBalanceKey = "demo_mode_balance"
+    
+    /// Load persisted demo balance or use default
+    func loadDemoBalance() {
+        let saved = UserDefaults.standard.double(forKey: Self.demoBalanceKey)
+        if saved > 0 {
+            balance = saved
+        } else {
+            balance = AppConfig.demoInitialBalance
+            saveDemoBalance()
+        }
+    }
+    
+    /// Persist demo balance to UserDefaults
+    private func saveDemoBalance() {
+        guard SlotGameState.demoMode else { return }
+        UserDefaults.standard.set(balance, forKey: Self.demoBalanceKey)
+    }
+    
+    /// Reset demo balance to initial amount
+    func resetDemoBalance() {
+        balance = AppConfig.demoInitialBalance
+        saveDemoBalance()
+    }
+    
+    /// Whether this is a geo-restricted demo (vs product video demo)
+    static var isGeoDemoMode: Bool {
+        return demoMode && GeoRestrictionManager.shared.isRestricted
+    }
+    
+    /// Randomize demo parameters for a geo-restricted spin
+    private func randomizeGeoDemoParams() {
+        let priceFeed = PriceFeedManager.shared
+        
+        // Pick random asset
+        activeDemoAsset = GeoDemoConfig.markets.randomElement() ?? "BTC"
+        
+        // Pick random direction
+        activeDemoDirection = GeoDemoConfig.directions.randomElement() ?? "LONG"
+        
+        // Pick random leverage (round to nearest 50)
+        let rawLeverage = Double.random(in: GeoDemoConfig.minLeverage...GeoDemoConfig.maxLeverage)
+        activeDemoLeverage = (rawLeverage / 50).rounded() * 50
+        
+        // Use live price if available, otherwise fallback
+        let livePrice = priceFeed.getPrice(for: activeDemoAsset)
+        if livePrice > 0 {
+            activeDemoEntryPrice = livePrice
+        } else {
+            activeDemoEntryPrice = GeoDemoConfig.fallbackPrices[activeDemoAsset] ?? 1000.0
+        }
+        
+        // Random target outcome (-80% to +120%)
+        activeDemoTargetPercent = Double.random(in: GeoDemoConfig.minTargetPercent...GeoDemoConfig.maxTargetPercent)
+        activeDemoTradeDuration = GeoDemoConfig.tradeDuration
+        
+        print("🎲 Geo demo randomized: \(activeDemoDirection) \(activeDemoAsset) @ $\(String(format: "%.2f", activeDemoEntryPrice)) \(Int(activeDemoLeverage))x → target \(String(format: "%.0f", activeDemoTargetPercent))%")
+    }
     
     // MARK: - Private State
     
@@ -194,25 +281,46 @@ class SlotGameState: ObservableObject {
         
         // Demo mode: Skip backend balance check
         if SlotGameState.demoMode {
-            // Set a nice demo balance if not already set
-            if balance < betAmount {
-                balance = 1000.00  // Demo starting balance
+            // Ensure balance is loaded
+            if balance <= 0 {
+                loadDemoBalance()
+            }
+            guard balance >= betAmount else {
+                tradeError = "Insufficient demo balance. Available: $\(String(format: "%.2f", balance))"
+                return
             }
             // Deduct bet amount
             balance -= betAmount
+            saveDemoBalance()
             proceedWithBet(userId: userId)
             return
         }
         
+        // Real mode: Check on-chain USDM balance before spinning
         Task {
             do {
-                let balanceResponse = try await backend.fetchBalance()
-                let availableBalance = balanceResponse.balance.available
-                guard availableBalance >= betAmount else {
-                    tradeError = "Insufficient balance. Available: $\(String(format: "%.2f", availableBalance))"
+                // Get wallet address from PrivyManager
+                guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else {
+                    tradeError = "Wallet not connected"
                     return
                 }
-                balance = balanceResponse.balance.available
+                
+                // Validate bet amount is within deposit limits
+                let betAmountInt = Int(betAmount)
+                guard betAmountInt >= AppConfig.minDepositAmount && betAmountInt <= AppConfig.maxDepositAmount else {
+                    tradeError = "Bet amount must be between $\(AppConfig.minDepositAmount) and $\(AppConfig.maxDepositAmount)"
+                    return
+                }
+                
+                // Fetch on-chain USDM balance
+                let onChainBalance = try await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress)
+                
+                guard onChainBalance >= betAmount else {
+                    tradeError = "Insufficient USDM balance. Available: $\(String(format: "%.2f", onChainBalance))"
+                    return
+                }
+                
+                balance = onChainBalance
                 proceedWithBet(userId: userId)
             } catch {
                 tradeError = "Failed to check balance: \(error.localizedDescription)"
@@ -236,23 +344,50 @@ class SlotGameState: ObservableObject {
     
     func doubleDown() {
         guard let trade = currentTrade, let positionId = backendPositionId else { return }
-        guard balance >= betAmount else {
-            tradeError = "Insufficient balance for double"
-            return
-        }
-        
-        isAddingToPosition = true
-        HapticManager.shared.spinStart()
         
         // Demo mode: simulate add to position
         if SlotGameState.demoMode {
+            guard balance >= betAmount else {
+                tradeError = "Insufficient balance for double"
+                return
+            }
+            isAddingToPosition = true
+            HapticManager.shared.spinStart()
             Task { @MainActor in
                 await performDemoDoubleDown()
             }
             return
         }
         
+        // Real mode: check on-chain balance before double down
+        isAddingToPosition = true
+        HapticManager.shared.spinStart()
+        
         Task {
+            // Validate bet amount
+            let betAmountInt = Int(betAmount)
+            guard betAmountInt >= AppConfig.minDepositAmount && betAmountInt <= AppConfig.maxDepositAmount else {
+                tradeError = "Amount must be between $\(AppConfig.minDepositAmount) and $\(AppConfig.maxDepositAmount)"
+                isAddingToPosition = false
+                return
+            }
+            
+            // Check on-chain balance
+            if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
+                do {
+                    let onChainBalance = try await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress)
+                    guard onChainBalance >= betAmount else {
+                        tradeError = "Insufficient USDM balance for double. Available: $\(String(format: "%.2f", onChainBalance))"
+                        isAddingToPosition = false
+                        return
+                    }
+                } catch {
+                    tradeError = "Failed to check balance: \(error.localizedDescription)"
+                    isAddingToPosition = false
+                    return
+                }
+            }
+            
             await performDoubleDown(trade: trade, positionId: positionId)
         }
     }
@@ -286,12 +421,17 @@ class SlotGameState: ObservableObject {
         cancelUpdateTasks()
         LiveActivityManager.shared.endLiveActivity()
         
-        // Skip backend balance fetch in demo mode
-        if !SlotGameState.demoMode {
+        // Skip balance fetch in demo mode
+        if SlotGameState.demoMode {
+            saveDemoBalance()
+        } else {
+            // Refresh on-chain balance for next spin
             Task {
-                if let balanceResponse = try? await backend.fetchBalance() {
-                    balance = balanceResponse.balance.available
-                    print("💰 Balance refreshed for new spin: $\(String(format: "%.2f", balanceResponse.balance.available))")
+                if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
+                    if let newBalance = try? await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress) {
+                        balance = newBalance
+                        print("💰 On-chain balance refreshed for new spin: $\(String(format: "%.2f", newBalance))")
+                    }
                 }
             }
         }
@@ -455,7 +595,9 @@ class SlotGameState: ObservableObject {
     
     private func performSpin() async {
         do {
-            let response = try await backend.spin(collateral: self.betAmount)
+            // Use deposit-to-spin: sign USDM transfer transaction and submit to backend
+            let betAmountInt = Int(self.betAmount)
+            let response = try await PrivyManager.shared.signAndSubmitSpin(amount: betAmountInt, side: nil)
             
             guard response.success, let trade = response.tradeOrPosition else {
                 throw NSError(domain: "SlotGameState", code: 1, userInfo: [NSLocalizedDescriptionKey: response.error ?? "Spin failed"])
@@ -506,16 +648,15 @@ class SlotGameState: ObservableObject {
                 }
             }
             
-            if let balanceResponse = try? await backend.fetchBalance() {
-                self.balance = balanceResponse.balance.available
-            }
+            // Refresh balance after successful spin (funds were deposited)
+            await refreshBalanceAfterClose()
             
-            print("✅ Backend SPIN: \(trade.direction) \(asset) @ $\(trade.price) with \(leverageInt)x leverage")
+            print("✅ Deposit-to-Spin: \(trade.direction) \(asset) @ $\(trade.price) with \(leverageInt)x leverage")
             
             await animateSlotLock()
             
         } catch {
-            print("❌ Backend trade failed: \(error.localizedDescription)")
+            print("❌ Spin failed: \(error.localizedDescription)")
             self.tradeError = error.localizedDescription
             self.isSpinning = false
             self.spinProgress = .idle
@@ -523,28 +664,45 @@ class SlotGameState: ObservableObject {
         }
     }
     
-    // MARK: - Demo Mode Spin (for product videos)
+    // MARK: - Demo Mode Spin
     private func performDemoSpin() async {
-        print("🎬 DEMO MODE: Simulating winning trade...")
+        // For geo-restricted users: randomize parameters
+        // For video demo: use hardcoded VideoDemoConfig
+        if SlotGameState.isGeoDemoMode {
+            randomizeGeoDemoParams()
+        } else {
+            activeDemoAsset = VideoDemoConfig.asset
+            activeDemoDirection = VideoDemoConfig.direction
+            activeDemoLeverage = VideoDemoConfig.leverage
+            activeDemoEntryPrice = VideoDemoConfig.entryPrice
+            activeDemoTargetPercent = VideoDemoConfig.targetProfitPercent
+            activeDemoTradeDuration = VideoDemoConfig.tradeDuration
+        }
+        
+        let isGeo = SlotGameState.isGeoDemoMode
+        print(isGeo ? "🎲 GEO DEMO: Simulating trade..." : "🎬 VIDEO DEMO: Simulating winning trade...")
         
         // Initialize demo state
         demoStartTime = Date()
-        demoBasePrice = DemoConfig.entryPrice
+        demoBasePrice = activeDemoEntryPrice
         
         // Pre-generate noise for smooth price movement
         demoPriceNoise = (0..<200).map { _ in Double.random(in: -0.3...0.3) }
         
-        let asset = DemoConfig.asset
-        let entryPrice = DemoConfig.entryPrice
+        let asset = activeDemoAsset
+        let entryPrice = activeDemoEntryPrice
         self.entryPrice = entryPrice
         self.backendPositionId = "demo-\(UUID().uuidString.prefix(8))"
+        
+        let leverageInt = Int(activeDemoLeverage)
+        let leverageDisplay = "\(leverageInt)x"
         
         let mysteryTrade = MysteryTrade(
             betAmount: self.betAmount,
             asset: asset,
-            leverage: DemoConfig.leverageDisplay,
-            actualLeverage: DemoConfig.leverage,
-            direction: DemoConfig.direction,
+            leverage: leverageDisplay,
+            actualLeverage: activeDemoLeverage,
+            direction: activeDemoDirection,
             backendPositionId: self.backendPositionId
         )
         self.currentTrade = mysteryTrade
@@ -565,7 +723,7 @@ class SlotGameState: ObservableObject {
         self.currentPNL = -self.betAmount * 0.03  // Start -3%
         self.currentPNLPercent = (self.currentPNL / self.betAmount) * 100.0
         
-        print("🎬 DEMO SPIN: \(DemoConfig.direction) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(DemoConfig.leverageDisplay) leverage → targeting +60% in 30s")
+        print("🎲 DEMO SPIN: \(activeDemoDirection) \(asset) @ $\(String(format: "%.2f", entryPrice)) with \(leverageDisplay) leverage → targeting \(String(format: "%.0f", activeDemoTargetPercent))% in \(Int(activeDemoTradeDuration))s")
         
         await animateSlotLock()
     }
@@ -687,13 +845,14 @@ class SlotGameState: ObservableObject {
     
     // MARK: - Demo Mode Add/Sell
     private func performDemoDoubleDown() async {
-        print("🎬 DEMO: Adding to position...")
+        print("🎲 DEMO: Adding to position...")
         
         // Deduct from balance
         balance -= betAmount
+        saveDemoBalance()
         
         // Calculate new weighted average entry price
-        let currentPrice = entryPrice * (1 + currentPNL / (DemoConfig.leverage * currentPrincipal))
+        let currentPrice = entryPrice * (1 + currentPNL / (activeDemoLeverage * currentPrincipal))
         let totalOldValue = currentPrincipal
         let newTotalPrincipal = currentPrincipal + betAmount
         let newEntryPrice = ((entryPrice * totalOldValue) + (currentPrice * betAmount)) / newTotalPrincipal
@@ -733,7 +892,7 @@ class SlotGameState: ObservableObject {
     }
     
     private func performDemoSellHalf() async {
-        print("🎬 DEMO: Selling half position...")
+        print("🎲 DEMO: Selling half position...")
         
         let totalPrincipal = subPositions.reduce(0.0) { $0 + ($1.principal * $1.sizeMultiplier) }
         let halfAmount = totalPrincipal * 0.5
@@ -769,6 +928,7 @@ class SlotGameState: ObservableObject {
         
         // Add to balance (principal + profit from sold portion)
         balance += halfAmount + realizedFromSell
+        saveDemoBalance()
         
         // Add chart marker
         let normalizedPNL = CGFloat(max(-1, min(1, currentPNL / max(currentPrincipal * 0.25, 1))))
@@ -781,14 +941,19 @@ class SlotGameState: ObservableObject {
         try? await Task.sleep(for: .milliseconds(300))
         isSellingHalf = false
         
-        print("🎬 DEMO: Sold $\(String(format: "%.2f", halfAmount)), realized PNL: $\(String(format: "%.2f", realizedFromSell))")
+        print("🎲 DEMO: Sold $\(String(format: "%.2f", halfAmount)), realized PNL: $\(String(format: "%.2f", realizedFromSell))")
     }
     
     // MARK: - Demo Mode PNL Updates
     private func startDemoPNLUpdates() {
         cancelUpdateTasks()
         
-        print("🎬 DEMO: Starting simulated PNL updates (1000x leverage, targeting 3x in 20s)...")
+        let leverage = activeDemoLeverage
+        let targetPercent = activeDemoTargetPercent
+        let duration = activeDemoTradeDuration
+        let isGeo = SlotGameState.isGeoDemoMode
+        
+        print("🎲 DEMO: Starting PNL updates (\(Int(leverage))x leverage, targeting \(String(format: "%.0f", targetPercent))% in \(Int(duration))s)...")
         
         // Single task handles both PNL simulation and UI updates
         pnlUpdateTask = Task { @MainActor in
@@ -801,53 +966,58 @@ class SlotGameState: ObservableObject {
                 
                 let elapsed = Date().timeIntervalSince(trade.timestamp)
                 
-                // Progress towards target (20 seconds to 3x)
-                let progress = min(elapsed / DemoConfig.tradeDuration, 1.0)
+                // Progress towards target
+                let progress = min(elapsed / duration, 1.0)
                 
-                // Base trajectory - gentle ease-out for overall upward trend
+                // Base trajectory - gentle ease-out
                 let baseProgress = 1 - pow(1 - progress, 1.8)
                 
-                // Target PNL at full progress (200% = 3x return)
-                let targetPNL = self.betAmount * (DemoConfig.targetProfitPercent / 100.0)
+                // Target PNL at full progress
+                let targetPNL = self.betAmount * (targetPercent / 100.0)
                 
-                // Base PNL following the upward trajectory
+                // Base PNL following the trajectory
                 var simulatedPNL = targetPNL * baseProgress
                 
                 // Add wave oscillation for natural up/down movement
-                // Multiple sine waves at different frequencies for organic feel
-                let wave1 = sin(elapsed * 0.8) * self.betAmount * 0.25  // Slow wave
-                let wave2 = sin(elapsed * 1.5) * self.betAmount * 0.15  // Medium wave
-                let wave3 = sin(elapsed * 2.8) * self.betAmount * 0.08  // Fast ripple
+                let wave1 = sin(elapsed * 0.8) * self.betAmount * 0.25
+                let wave2 = sin(elapsed * 1.5) * self.betAmount * 0.15
+                let wave3 = sin(elapsed * 2.8) * self.betAmount * 0.08
                 
-                // Waves diminish as we approach target (settle into profit)
+                // Waves diminish as we approach target
                 let waveStrength = max(0.2, 1.0 - progress * 0.7)
                 simulatedPNL += (wave1 + wave2 + wave3) * waveStrength
                 
                 // Add small random noise for texture
-                let noiseIndex = tickIndex % demoPriceNoise.count
-                let noise = demoPriceNoise.indices.contains(noiseIndex)
-                    ? demoPriceNoise[noiseIndex] * self.betAmount * 0.05
+                let noiseIndex = tickIndex % self.demoPriceNoise.count
+                let noise = self.demoPriceNoise.indices.contains(noiseIndex)
+                    ? self.demoPriceNoise[noiseIndex] * self.betAmount * 0.05
                     : 0
                 simulatedPNL += noise
                 
-                // Early phase: allow dips into negative for drama (first 5 seconds)
-                if elapsed < 5.0 {
-                    // Can go negative early, but trend upward
-                    let earlyBoost = (elapsed / 5.0) * self.betAmount * 0.3
-                    simulatedPNL = simulatedPNL - self.betAmount * 0.15 + earlyBoost
-                }
-                
-                // Mid phase (5-15s): ensure we stay positive but allow pullbacks
-                if elapsed >= 5.0 && elapsed < 15.0 {
-                    let minPNL = self.betAmount * 0.05 * ((elapsed - 5.0) / 10.0)
-                    simulatedPNL = max(simulatedPNL, minPNL)
-                }
-                
-                // Final phase (15-20s): lock in gains, reduce volatility
-                if elapsed >= 15.0 {
-                    let lockInProgress = (elapsed - 15.0) / 5.0
-                    let minPNL = targetPNL * (0.5 + 0.5 * lockInProgress)
-                    simulatedPNL = max(simulatedPNL, minPNL)
+                if isGeo {
+                    // Geo demo: realistic — allow negative, clamp to -90% (near-liquidation)
+                    let maxLoss = -self.currentPrincipal * 0.9
+                    simulatedPNL = max(simulatedPNL, maxLoss)
+                } else {
+                    // Video demo: always trend positive (original behavior)
+                    // Early phase: allow dips into negative for drama (first 5 seconds)
+                    if elapsed < 5.0 {
+                        let earlyBoost = (elapsed / 5.0) * self.betAmount * 0.3
+                        simulatedPNL = simulatedPNL - self.betAmount * 0.15 + earlyBoost
+                    }
+                    
+                    // Mid phase (5-15s): ensure we stay positive but allow pullbacks
+                    if elapsed >= 5.0 && elapsed < 15.0 {
+                        let minPNL = self.betAmount * 0.05 * ((elapsed - 5.0) / 10.0)
+                        simulatedPNL = max(simulatedPNL, minPNL)
+                    }
+                    
+                    // Final phase (15-20s): lock in gains, reduce volatility
+                    if elapsed >= 15.0 {
+                        let lockInProgress = (elapsed - 15.0) / 5.0
+                        let minPNL = targetPNL * (0.5 + 0.5 * lockInProgress)
+                        simulatedPNL = max(simulatedPNL, minPNL)
+                    }
                 }
                 
                 // Update state
@@ -855,7 +1025,7 @@ class SlotGameState: ObservableObject {
                 self.currentPNLPercent = (simulatedPNL / self.betAmount) * 100.0
                 
                 // Simulate price based on PNL (for chart)
-                let simulatedPrice = self.entryPrice * (1 + simulatedPNL / (DemoConfig.leverage * self.betAmount))
+                let simulatedPrice = self.entryPrice * (1 + simulatedPNL / (leverage * self.betAmount))
                 
                 self.priceHistory.append(simulatedPrice)
                 if self.priceHistory.count > 200 {
@@ -867,6 +1037,11 @@ class SlotGameState: ObservableObject {
                     currentPrice: simulatedPrice,
                     elapsedTime: elapsed
                 )
+                
+                // Check for simulated liquidation in geo demo
+                if isGeo && self.currentPNL <= -self.currentPrincipal * 0.95 {
+                    self.liquidate()
+                }
                 
                 tickIndex += 1
             }
@@ -939,20 +1114,14 @@ class SlotGameState: ObservableObject {
     
     private func updateBalanceFromBackend() async {
         guard Date().timeIntervalSince(lastBalanceUpdate) >= 4.0 else { return }
+        guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else { return }
         
         do {
-            let balanceResponse = try await backend.fetchBalance()
-            self.balance = balanceResponse.balance.available
+            let onChainBalance = try await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress)
+            self.balance = onChainBalance
             self.lastBalanceUpdate = Date()
-            consecutiveBackendErrors = 0
-            backendCircuitBreakerOpen = false
-            backendCircuitBreakerOpenTime = nil
         } catch {
-            consecutiveBackendErrors += 1
-            if consecutiveBackendErrors >= AppConfig.maxConsecutiveErrors && !backendCircuitBreakerOpen {
-                backendCircuitBreakerOpen = true
-                backendCircuitBreakerOpenTime = Date()
-            }
+            print("⚠️ Balance update failed: \(error)")
         }
     }
     
@@ -976,23 +1145,24 @@ class SlotGameState: ObservableObject {
     private func performClosePosition(trade: MysteryTrade, userId: String?) async {
         // Demo mode: Skip backend, use simulated values
         if SlotGameState.demoMode {
-            print("🎬 DEMO: Closing position with simulated profit")
+            print("🎲 DEMO: Closing position")
             
             // Calculate final unrealized PNL based on remaining position
-            // Use current PNL scaled to remaining principal
             let remainingPNL = currentPNL * (currentPrincipal / max(totalBuyAmount - totalSellAmount, 1))
             self.finalPNL = remainingPNL
             
             // Calculate close price from PNL
-            self.closePrice = self.entryPrice * (1 + self.finalPNL / (DemoConfig.leverage * currentPrincipal))
+            self.closePrice = self.entryPrice * (1 + self.finalPNL / (activeDemoLeverage * currentPrincipal))
             
             // Update balance with remaining principal + remaining PNL
             self.balance += currentPrincipal + self.finalPNL
+            // Don't let balance go below zero
+            if self.balance < 0 { self.balance = 0 }
+            saveDemoBalance()
             
-            // Total PNL includes realized from sells
             let totalPNL = self.finalPNL + self.realizedPNL
             
-            print("🎬 DEMO CLOSE: Final PNL $\(String(format: "%.2f", self.finalPNL)), Realized $\(String(format: "%.2f", self.realizedPNL)), Total $\(String(format: "%.2f", totalPNL))")
+            print("🎲 DEMO CLOSE: Final PNL $\(String(format: "%.2f", self.finalPNL)), Realized $\(String(format: "%.2f", self.realizedPNL)), Total $\(String(format: "%.2f", totalPNL))")
             
             self.closeTime = Date()
             await animateReveal(trade: trade, userId: userId)
@@ -1026,16 +1196,14 @@ class SlotGameState: ObservableObject {
                     self.finalPNL = self.currentPNL
                 }
                 
-                if let balanceResponse = try? await backend.fetchBalance() {
-                    self.balance = balanceResponse.balance.available
-                }
+                // Refresh balance after close (payout will be sent)
+                await refreshBalanceAfterClose()
                 
             } catch {
                 self.closePrice = getLivePrice(for: trade.asset)
                 self.finalPNL = self.currentPNL
-                if let balanceResponse = try? await backend.fetchBalance() {
-                    self.balance = balanceResponse.balance.available
-                }
+                // Refresh balance after close (payout will be sent)
+                await refreshBalanceAfterClose()
             }
         } else {
             self.closePrice = getLivePrice(for: trade.asset)
@@ -1093,6 +1261,8 @@ class SlotGameState: ObservableObject {
     }
     
     private func saveTradeRecapToSupabase(trade: MysteryTrade, userId: String?) async {
+        // Don't save demo trades to Supabase
+        guard !SlotGameState.demoMode else { return }
         guard let userId = userId else { return }
         
         let (username, profileImageUrl) = await fetchProfileDataForRecap(userId: userId)
@@ -1147,7 +1317,9 @@ class SlotGameState: ObservableObject {
     
     private func performDoubleDown(trade: MysteryTrade, positionId: String) async {
         do {
-            let response = try await backend.addToPosition(positionId: positionId, collateral: self.betAmount)
+            // Use deposit-to-spin: sign USDM transfer and submit to backend
+            let betAmountInt = Int(self.betAmount)
+            let response = try await PrivyManager.shared.signAndAddToPosition(positionId: positionId, amount: betAmountInt)
             
             if response.success, let updatedPosition = response.position {
                 let doubleAmount = self.betAmount
@@ -1181,9 +1353,8 @@ class SlotGameState: ObservableObject {
                 let marker = ChartMarker(type: .buy, tickIndex: self.chartTickCount, pnlValue: normalizedPNL)
                 self.chartMarkers.append(marker)
                 
-                if let balanceResponse = try? await self.backend.fetchBalance() {
-                    self.balance = balanceResponse.balance.available
-                }
+                // Refresh balance after double down (funds were deposited)
+                await refreshBalanceAfterClose()
             } else {
                 self.tradeError = response.error ?? "Failed to add to position"
                 HapticManager.shared.positionClosed()
@@ -1239,9 +1410,8 @@ class SlotGameState: ObservableObject {
                         self.chartMarkers.append(marker)
                     }
                     
-                    if let balanceResponse = try? await self.backend.fetchBalance() {
-                        self.balance = balanceResponse.balance.available
-                    }
+                    // Refresh balance after partial close (payout will be sent)
+                    await refreshBalanceAfterClose()
                 }
             } else {
                 self.tradeError = response.error ?? "Failed to sell half"
@@ -1253,5 +1423,14 @@ class SlotGameState: ObservableObject {
         }
         
         self.isSellingHalf = false
+    }
+    
+    // MARK: - Balance Refresh Helper
+    
+    private func refreshBalanceAfterClose() async {
+        guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else { return }
+        if let newBalance = try? await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress) {
+            self.balance = newBalance
+        }
     }
 }

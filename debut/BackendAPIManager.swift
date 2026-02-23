@@ -101,6 +101,21 @@ class BackendAPIManager: ObservableObject {
                 }
             }
             throw BackendError.serverError(401, "Authentication failed - check Privy token")
+        case 403:
+            // Parse waitlist/banned response
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let code = json["code"] as? String, code == "WAITLISTED" {
+                let refCode = json["refCode"] as? String
+                let refLink = json["refLink"] as? String
+                print("🚫 403 WAITLISTED - refCode: \(refCode ?? "nil")")
+                throw BackendError.waitlisted(refCode: refCode, refLink: refLink)
+            }
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errorMsg = json["error"] as? String, errorMsg == "Account banned" {
+                print("🚫 403 Banned")
+                throw BackendError.banned
+            }
+            throw BackendError.forbidden
         case 404:
             throw BackendError.notFound
         case 502, 503, 504:
@@ -130,6 +145,13 @@ class BackendAPIManager: ObservableObject {
     }
     
     // MARK: - Public API Endpoints
+    
+    /// GET / - Get server config including network info (chainId, usdmAddress, depositAddress)
+    /// This is the root endpoint that returns the full health response with config
+    func fetchConfig() async throws -> HealthResponse {
+        let data = try await makeRequest(endpoint: "/")
+        return try JSONDecoder().decode(HealthResponse.self, from: data)
+    }
     
     /// GET /api/health - Get server health status and announcements
     func fetchHealth() async throws -> HealthResponse {
@@ -271,7 +293,27 @@ class BackendAPIManager: ObservableObject {
     
     // MARK: - Trading Endpoints
     
-    /// POST /api/user/trade/random - Open a random position (SPIN)
+    /// POST /api/user/spin - Open a random position with signed USDM transfer (deposit-per-spin)
+    /// - Parameters:
+    ///   - signedTx: Signed USDM transfer transaction hex string
+    ///   - side: Optional side preference (LONG/SHORT)
+    /// - Returns: SpinResponse with position details
+    func spin(signedTx: String, side: String? = nil) async throws -> SpinResponse {
+        var body: [String: Any] = ["signedTx": signedTx]
+        if let side = side {
+            body["side"] = side
+        }
+        
+        let data = try await makeRequest(
+            endpoint: "/api/user/spin",
+            method: "POST",
+            body: body,
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(SpinResponse.self, from: data)
+    }
+    
+    /// POST /api/user/trade/random - Open a random position (legacy/demo mode)
     /// Backend picks random market and direction
     func spin(collateral: Double) async throws -> SpinResponse {
         let data = try await makeRequest(
@@ -311,7 +353,22 @@ class BackendAPIManager: ObservableObject {
         return try JSONDecoder().decode(CloseResponse.self, from: data)
     }
     
-    /// POST /api/user/trade/position/:positionId/add - Add collateral to an existing position
+    /// POST /api/user/trade/position/:positionId/add - Add collateral with signed transaction (deposit-per-spin)
+    /// - Parameters:
+    ///   - positionId: The position to add to
+    ///   - signedTx: Signed USDM transfer transaction hex string
+    /// - Returns: AddToPositionResponse with updated position
+    func addToPosition(positionId: String, signedTx: String) async throws -> AddToPositionResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(positionId)/add",
+            method: "POST",
+            body: ["signedTx": signedTx],
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(AddToPositionResponse.self, from: data)
+    }
+    
+    /// POST /api/user/trade/position/:positionId/add - Add collateral to an existing position (legacy/demo)
     /// Uses the same leverage as the original position and calculates weighted average entry price
     func addToPosition(positionId: String, collateral: Double) async throws -> AddToPositionResponse {
         let data = try await makeRequest(
@@ -333,6 +390,26 @@ class BackendAPIManager: ObservableObject {
             requiresAuth: true
         )
         return try JSONDecoder().decode(SellHalfResponse.self, from: data)
+    }
+    
+    // MARK: - Withdrawal Endpoints
+    
+    /// POST /api/user/withdraw - Request a withdrawal
+    /// - Parameters:
+    ///   - amount: Amount in whole dollars
+    ///   - recipientAddress: Destination wallet address
+    /// - Returns: WithdrawResponse with transaction details
+    func withdraw(amount: Int, recipientAddress: String) async throws -> WithdrawResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/withdraw",
+            method: "POST",
+            body: [
+                "amount": amount,
+                "recipientAddress": recipientAddress
+            ],
+            requiresAuth: true
+        )
+        return try JSONDecoder().decode(WithdrawResponse.self, from: data)
     }
     
     // MARK: - Push Notifications
@@ -413,6 +490,9 @@ enum BackendError: LocalizedError {
     case badRequest
     case validationError(String)
     case notFound
+    case forbidden
+    case waitlisted(refCode: String?, refLink: String?)
+    case banned
     case serverError(Int, String?)
     
     var errorDescription: String? {
@@ -427,6 +507,12 @@ enum BackendError: LocalizedError {
             return message
         case .notFound:
             return "Resource not found"
+        case .forbidden:
+            return "Access denied"
+        case .waitlisted:
+            return "Account pending activation"
+        case .banned:
+            return "Account banned"
         case .serverError(let code, let message):
             if let msg = message {
                 return "Server error: \(msg)"

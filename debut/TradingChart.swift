@@ -54,6 +54,13 @@ struct FullscreenChartBackground: View {
     @State private var noiseVelocity: CGFloat = 0
     @State private var glowIntensity: CGFloat = 0.5
     
+    // Liveline-inspired Y-axis range lerping (snap outward, lerp inward)
+    @State private var displayedMinTick: CGFloat = -0.1
+    @State private var displayedMaxTick: CGFloat = 0.1
+    
+    // Momentum tracking (Liveline-inspired directional awareness)
+    @State private var displayedMomentum: CGFloat = 0
+    
     // Micro PNL fluctuation between price updates
     @State private var displayedPNL: Double = 0
     @State private var pnlNoisePhase: Double = 0
@@ -433,119 +440,95 @@ struct FullscreenChartBackground: View {
         let pointCount = max(ticks.count, minTicksForDisplay)
         let stepX = usableWidth / CGFloat(pointCount - 1)
         
-        // Calculate dynamic scaling to fit visible data with padding
-        let minTick = ticks.min() ?? 0
-        let maxTick = ticks.max() ?? 0
+        // Use Liveline-style lerped Y-axis range (smooth scaling transitions)
         let padding: CGFloat = 0.15
         let usableHeight = height * (0.5 - padding)
-        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let maxAbsTick = max(abs(displayedMinTick), abs(displayedMaxTick), 0.01)
         let scaleFactor = usableHeight / maxAbsTick
         
         // Center Y is the entry line (0 point)
         let centerY = height * 0.5
         
         // Calculate volatility for dynamic glow (std dev of visible ticks)
-        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let volatility = ChartUtils.calculateVolatility(Array(ticks.suffix(30)))
         let normalizedVolatility = min(volatility / 0.3, 1.0)
         
-        return ZStack {
-            // Gradient fill under line
-            Path { path in
-                guard ticks.count > 1 else { return }
-                
-                path.move(to: CGPoint(x: 0, y: centerY))
-                
-                for (index, tick) in ticks.enumerated() {
-                    let x = CGFloat(index) * stepX
-                    let y = centerY - (tick * scaleFactor)
-                    path.addLine(to: CGPoint(x: x, y: y))
-                }
-                
-                path.addLine(to: CGPoint(x: CGFloat(ticks.count - 1) * stepX, y: centerY))
-                path.addLine(to: CGPoint(x: 0, y: centerY))
-                path.closeSubpath()
-            }
-            .fill(
-                LinearGradient(
-                    colors: [
-                        accentColor.opacity(0.05),
-                        accentColor.opacity(0.15),
-                        accentColor.opacity(0.35 + normalizedVolatility * 0.15)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-            .frame(width: width, height: height)
-            
-            // Main line with gradient thickness
-            Canvas { context, size in
-                guard ticks.count > 1 else { return }
-                
-                for i in 1..<ticks.count {
-                    let progress = CGFloat(i) / CGFloat(ticks.count - 1)
-                    
-                    // Gradient thickness: 1.5pt → 5pt
-                    let lineWidth = 1.5 + progress * 3.5
-                    
-                    // Gradient opacity: 25% → 100%
-                    let opacity = 0.25 + progress * 0.75
-                    
-                    let x1 = CGFloat(i - 1) * stepX
-                    let y1 = centerY - (ticks[i - 1] * scaleFactor)
-                    let x2 = CGFloat(i) * stepX
-                    let y2 = centerY - (ticks[i] * scaleFactor)
-                    
-                    var segment = Path()
-                    segment.move(to: CGPoint(x: x1, y: y1))
-                    segment.addLine(to: CGPoint(x: x2, y: y2))
-                    
-                    context.stroke(
-                        segment,
-                        with: .color(accentColor.opacity(opacity)),
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                    )
-                }
-            }
-            .frame(width: width, height: height)
-            
-            // Dynamic volatility glow (stronger when volatile)
-            if normalizedVolatility > 0.2 {
-            Path { path in
-                guard ticks.count > 1 else { return }
-                
-                    let glowStart = max(0, ticks.count - 40)
-                    for i in glowStart..<ticks.count {
-                        let x = CGFloat(i) * stepX
-                        let y = centerY - (ticks[i] * scaleFactor)
-                    
-                        if i == glowStart {
-                        path.move(to: CGPoint(x: x, y: y))
-                    } else {
-                        path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                }
-            }
-            .stroke(
-                    accentColor,
-                    style: StrokeStyle(lineWidth: 6 + normalizedVolatility * 4, lineCap: .round)
-            )
-                .blur(radius: 8 + normalizedVolatility * 8)
-                .opacity(normalizedVolatility * 0.6)
-            .frame(width: width, height: height)
-        }
-        }
-    }
-    
-    
-    // MARK: - Calculate Volatility (standard deviation)
-    private func calculateVolatility(_ ticks: [CGFloat]) -> CGFloat {
-        guard ticks.count > 1 else { return 0 }
+        // Build points for Catmull-Rom spline (Liveline-inspired smooth curves)
+        let chartPoints = ChartUtils.buildChartPoints(
+            ticks: ticks,
+            stepX: stepX,
+            centerY: centerY,
+            scaleFactor: scaleFactor
+        )
         
-        let mean = ticks.reduce(0, +) / CGFloat(ticks.count)
-        let squaredDiffs = ticks.map { pow($0 - mean, 2) }
-        let variance = squaredDiffs.reduce(0, +) / CGFloat(ticks.count)
-        return sqrt(variance)
+        return ZStack {
+            // Gradient fill under line (using smooth Catmull-Rom curve)
+            if chartPoints.count > 1 {
+                Path { path in
+                    path.move(to: CGPoint(x: chartPoints[0].x, y: centerY))
+                    
+                    // Use Catmull-Rom spline for smooth fill edge
+                    let splinePath = ChartUtils.catmullRomPath(from: chartPoints, tension: 0.3)
+                    path.addPath(splinePath)
+                    
+                    path.addLine(to: CGPoint(x: chartPoints.last!.x, y: centerY))
+                    path.addLine(to: CGPoint(x: chartPoints[0].x, y: centerY))
+                    path.closeSubpath()
+                }
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            accentColor.opacity(0.05),
+                            accentColor.opacity(0.15),
+                            accentColor.opacity(0.35 + normalizedVolatility * 0.15)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(width: width, height: height)
+            }
+            
+            // Main smooth line (Catmull-Rom spline with gradient stroke)
+            if chartPoints.count > 1 {
+                ChartUtils.catmullRomPath(from: chartPoints, tension: 0.3)
+                    .stroke(
+                        LinearGradient(
+                            colors: [accentColor.opacity(0.25), accentColor],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        ),
+                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: width, height: height)
+            }
+            
+            // Enhanced trailing glow (thicker at end for emphasis)
+            if chartPoints.count > 20 {
+                let trailPoints = Array(chartPoints.suffix(20))
+                ChartUtils.catmullRomPath(from: trailPoints, tension: 0.3)
+                    .stroke(
+                        accentColor,
+                        style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                    )
+                    .blur(radius: 4)
+                    .opacity(0.6)
+                    .frame(width: width, height: height)
+            }
+            
+            // Dynamic volatility glow (stronger when volatile, using smooth spline)
+            if normalizedVolatility > 0.2 && chartPoints.count > 40 {
+                let glowPoints = Array(chartPoints.suffix(40))
+                ChartUtils.catmullRomPath(from: glowPoints, tension: 0.3)
+                    .stroke(
+                        accentColor,
+                        style: StrokeStyle(lineWidth: 6 + normalizedVolatility * 4, lineCap: .round)
+                    )
+                    .blur(radius: 8 + normalizedVolatility * 8)
+                    .opacity(normalizedVolatility * 0.6)
+                    .frame(width: width, height: height)
+            }
+        }
     }
     
     // MARK: - Markers (uses downsampled data for positioning)
@@ -560,17 +543,15 @@ struct FullscreenChartBackground: View {
         let pointCount = max(ticks.count, minTicksForDisplay)
         let stepX = usableWidth / CGFloat(pointCount - 1)
         
-        // Same scaling as chart line
-        let minTick = ticks.min() ?? 0
-        let maxTick = ticks.max() ?? 0
+        // Use Liveline-style lerped Y-axis range (same as chart line)
         let padding: CGFloat = 0.15
         let usableHeight = height * (0.5 - padding)
-        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let maxAbsTick = max(abs(displayedMinTick), abs(displayedMaxTick), 0.01)
         let scaleFactor = usableHeight / maxAbsTick
         let centerY = height * 0.5
         
         // Calculate volatility for marker glow
-        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let volatility = ChartUtils.calculateVolatility(Array(ticks.suffix(30)))
         let normalizedVolatility = min(volatility / 0.3, 1.0)
         
         return ZStack {
@@ -616,28 +597,47 @@ struct FullscreenChartBackground: View {
         let pointCount = max(ticks.count, minTicksForDisplay)
         let stepX = usableWidth / CGFloat(pointCount - 1)
         
-        let minTick = ticks.min() ?? 0
-        let maxTick = ticks.max() ?? 0
+        // Use Liveline-style lerped Y-axis range (same as chart line)
         let padding: CGFloat = 0.15
         let usableHeight = height * (0.5 - padding)
-        let maxAbsTick = max(abs(minTick), abs(maxTick), 0.01)
+        let maxAbsTick = max(abs(displayedMinTick), abs(displayedMaxTick), 0.01)
         let scaleFactor = usableHeight / maxAbsTick
         
         let centerY = height * 0.5
         
         // Calculate volatility for dynamic glow
-        let volatility = calculateVolatility(Array(ticks.suffix(30)))
+        let volatility = ChartUtils.calculateVolatility(Array(ticks.suffix(30)))
         let normalizedVolatility = min(volatility / 0.3, 1.0)
+        
+        // Normalize momentum for visual effects (-1 to 1 range)
+        let normalizedMomentum = max(-1, min(1, displayedMomentum * 5))
+        
+        // Momentum-based colors (Liveline-inspired directional awareness)
+        let upColor = Color(red: 0.2, green: 0.95, blue: 0.5)    // Green
+        let downColor = Color(red: 1.0, green: 0.35, blue: 0.35)  // Red
+        let momentumColor = normalizedMomentum > 0 ? upColor : downColor
+        let momentumIntensity = abs(normalizedMomentum) * 0.3  // Subtle blend
         
         // Dot at end of visible line (current position)
         let x = CGFloat(ticks.count - 1) * stepX
         let y = centerY - (currentTick * scaleFactor)
         
-        // Dynamic glow size based on volatility
-        let baseGlowSize: CGFloat = 16 + normalizedVolatility * 12
-        let glowOpacity = 0.4 + normalizedVolatility * 0.4
+        // Dynamic glow size based on volatility + momentum boost
+        let momentumBoost = abs(normalizedMomentum) * 4
+        let baseGlowSize: CGFloat = 16 + normalizedVolatility * 12 + momentumBoost
+        let glowOpacity = 0.4 + normalizedVolatility * 0.4 + abs(normalizedMomentum) * 0.15
         
         return ZStack {
+            // Momentum directional streak (Liveline-inspired)
+            if abs(normalizedMomentum) > 0.2 {
+                Capsule()
+                    .fill(momentumColor.opacity(momentumIntensity))
+                    .frame(width: 3, height: 8 + abs(normalizedMomentum) * 12)
+                    .blur(radius: 2)
+                    .offset(y: normalizedMomentum > 0 ? -10 : 10)  // Arrow direction
+                    .position(x: x, y: y)
+            }
+            
             // Particle trail (more particles when volatile)
             ForEach(cometTrailParticles) { particle in
                 Circle()
@@ -653,6 +653,16 @@ struct FullscreenChartBackground: View {
                     .position(x: particle.x, y: particle.y)
                     .opacity(particle.opacity)
                     .blur(radius: particle.size * 0.2)
+            }
+            
+            // Momentum-tinted outer glow (subtle directional hint)
+            if momentumIntensity > 0.05 {
+                Circle()
+                    .fill(momentumColor)
+                    .frame(width: baseGlowSize * 1.8, height: baseGlowSize * 1.8)
+                    .blur(radius: 12)
+                    .opacity(momentumIntensity * 0.5)
+                    .position(x: x, y: y)
             }
             
             // Volatility-based outer glow (bigger when volatile)
@@ -755,6 +765,34 @@ struct FullscreenChartBackground: View {
         }
     }
     
+    // MARK: - Update Y-Axis Range (snap outward, lerp inward - Liveline-style)
+    private func updateYAxisRange() {
+        guard !tickHistory.isEmpty else { return }
+        
+        let actualMin = tickHistory.min() ?? -0.1
+        let actualMax = tickHistory.max() ?? 0.1
+        
+        // Snap OUTWARD instantly (never clip the line)
+        if actualMin < displayedMinTick {
+            displayedMinTick = actualMin
+        }
+        if actualMax > displayedMaxTick {
+            displayedMaxTick = actualMax
+        }
+        
+        // Lerp INWARD slowly using ChartAnimationConfig
+        displayedMinTick = ChartUtils.lerp(displayedMinTick, actualMin, ChartAnimationConfig.rangeLerpSpeed)
+        displayedMaxTick = ChartUtils.lerp(displayedMaxTick, actualMax, ChartAnimationConfig.rangeLerpSpeed)
+        
+        // Ensure minimum range to prevent division issues
+        let minRange: CGFloat = 0.05
+        if displayedMaxTick - displayedMinTick < minRange {
+            let center = (displayedMaxTick + displayedMinTick) / 2
+            displayedMinTick = center - minRange / 2
+            displayedMaxTick = center + minRange / 2
+        }
+    }
+    
     // MARK: - Update Tick
     private func updateTick() {
         // Detect if we got a new real price point (PNL changed significantly)
@@ -786,7 +824,7 @@ struct FullscreenChartBackground: View {
         // Normalize for chart (use displayedPNL with noise)
         // Reduced divisor (0.12 instead of 0.2) to make movements more visible in larger vertical space
         let normalizedPNL = CGFloat(max(-1, min(1, displayedPNL / (betAmount * 0.12))))
-        lastPNL += (normalizedPNL - lastPNL) * 0.14 // Slightly faster tracking for responsiveness
+        lastPNL = ChartUtils.lerp(lastPNL, normalizedPNL, ChartAnimationConfig.valueLerpSpeed)
         
         // Additional chart micro-noise for visual texture (enhanced for larger vertical space)
         let randomAccel = CGFloat.random(in: -0.15...0.15)
@@ -797,6 +835,13 @@ struct FullscreenChartBackground: View {
         
         let newTick = lastPNL + microNoise * 0.18
         tickHistory.append(newTick)
+        
+        // Update Y-axis range with Liveline-style lerping
+        updateYAxisRange()
+        
+        // Update momentum with smooth lerping (Liveline-inspired directional awareness)
+        let rawMomentum = ChartUtils.calculateMomentum(tickHistory, lookback: 15)
+        displayedMomentum = ChartUtils.lerp(displayedMomentum, rawMomentum, ChartAnimationConfig.lerpSpeed)
         
         // Static camera shows ALL history (no tail limiting)
         // Scaling is calculated per-frame in chart line to fit all data

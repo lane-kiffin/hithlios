@@ -117,6 +117,7 @@
 				Services/SpatialAudioManager.swift,
 				Services/StreakManager.swift,
 				Services/TimerManager.swift,
+				Services/WalletService.swift,
 				SettingsView.swift,
 				SkeletonView.swift,
 				SlotMachine.swift,
@@ -126,10 +127,14 @@
 				TradeRecapView.swift,
 				TradeReplayView.swift,
 				TradingChart.swift,
+				Views/BannedView.swift,
 				Views/Components/LiquidMetalNumbers.swift,
 				Views/Components/PremiumEffects.swift,
+				Views/ReferralsView.swift,
 				Views/ShareCard/ShareCardViews.swift,
 				Views/StreakPunchCardView.swift,
+				Views/WaitlistView.swift,
+				Views/WalletView.swift,
 			);
 			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
 		};

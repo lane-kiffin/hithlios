@@ -30,14 +30,16 @@ struct MainAppView: View {
 struct SlotMachineView: View {
     @ObservedObject var appState: AppState
     @EnvironmentObject var privyManager: PrivyManager
+    @EnvironmentObject var geoManager: GeoRestrictionManager
     @Environment(\.scenePhase) var scenePhase
     @StateObject private var gameState = SlotGameState()
     @StateObject private var priceFeed = PriceFeedManager.shared
     @State private var showMenu = false
+    @State private var showGeoInfoAlert = false
+    @State private var showReferrals = false
     @State private var showScreenshotFlash = false
     @State private var showProfile = false
-    @State private var showDeposit = false
-    @State private var showWithdraw = false
+    @State private var showWallet = false
     @State private var showLeaderboard = false
     @State private var showFeed = false
     @State private var showHistory = false
@@ -259,9 +261,9 @@ struct SlotMachineView: View {
                 isPresented: $showMenu,
                 privyManager: privyManager,
                 onProfile: { showProfile = true },
-                onDeposit: { showDeposit = true },
-                onWithdraw: { showWithdraw = true },
+                onWallet: { showWallet = true },
                 onLeaderboard: { showLeaderboard = true },
+                onReferrals: { showReferrals = true },
                 onFeed: { showFeed = true },
                 onHistory: { showHistory = true },
                 onSettings: { showSettings = true }
@@ -275,11 +277,8 @@ struct SlotMachineView: View {
         .fullScreenCover(isPresented: $showProfile) {
             ProfileView(privyManager: privyManager)
         }
-        .fullScreenCover(isPresented: $showDeposit) {
-            DepositWithdrawView(transactionType: .deposit, privyManager: privyManager)
-        }
-        .fullScreenCover(isPresented: $showWithdraw) {
-            DepositWithdrawView(transactionType: .withdraw, privyManager: privyManager)
+        .fullScreenCover(isPresented: $showWallet) {
+            WalletView(privyManager: privyManager, gameState: gameState)
         }
         .fullScreenCover(isPresented: $showLeaderboard) {
             LeaderboardView(privyManager: privyManager)
@@ -293,6 +292,9 @@ struct SlotMachineView: View {
         }
         .fullScreenCover(isPresented: $showSettings) {
             SettingsView()
+        }
+        .fullScreenCover(isPresented: $showReferrals) {
+            ReferralsView(appState: appState)
         }
         // Share card modal - new TradePnLCardView with custom backgrounds
         .fullScreenCover(isPresented: $showShareCard) {
@@ -379,7 +381,10 @@ struct SlotMachineView: View {
             
             // Load balance immediately if authenticated (don't wait for profile)
             // This ensures balance is displayed correctly on app start
-            if privyManager.userId != nil {
+            if SlotGameState.demoMode {
+                // In demo mode, load persisted demo balance
+                gameState.loadDemoBalance()
+            } else if privyManager.userId != nil {
                 Task { @MainActor in
                     await loadBalanceImmediately()
                     
@@ -1701,33 +1706,19 @@ struct SlotMachineView: View {
     // MARK: - Load Balance Immediately
     @MainActor
     private func loadBalanceImmediately() async {
-        guard privyManager.userId != nil else {
-            print("⚠️ Cannot load balance: userId is nil")
+        guard let walletAddress = privyManager.embeddedWalletAddress else {
+            print("⚠️ Cannot load balance: wallet address is nil")
             return
         }
         
-        // Fetch balance from backend
+        print("🔄 Fetching on-chain USDM balance for \(walletAddress)...")
+        
         do {
-            // Fetch balance immediately on app start
-            let balanceResponse = try await BackendAPIManager.shared.fetchBalance()
-            // Use available balance for display (what user can bet with)
-            // Function is already @MainActor, so this update happens on main thread
-            gameState.balance = balanceResponse.balance.available
-            print("✅ Balance loaded immediately: Available=$\(String(format: "%.2f", balanceResponse.balance.available)), Total=$\(String(format: "%.2f", balanceResponse.balance.total)), Locked=$\(String(format: "%.2f", balanceResponse.balance.locked)), UnrealizedPnl=$\(String(format: "%.2f", balanceResponse.balance.unrealizedPnl))")
+            let onChainBalance = try await WalletService.shared.fetchOnChainBalance(walletAddress: walletAddress)
+            gameState.balance = onChainBalance
+            print("✅ On-chain USDM balance: $\(String(format: "%.2f", onChainBalance))")
         } catch {
-            print("⚠️ Failed to load balance: \(error.localizedDescription)")
-            // Don't set balance to 0 on error - keep existing value
-            // But if balance is still 0, try again after a short delay
-            if gameState.balance == 0.0 {
-                print("🔄 Balance is 0, retrying in 1 second...")
-                try? await Task.sleep(for: .seconds(1))
-                if privyManager.userId != nil {
-                    if let balanceResponse = try? await BackendAPIManager.shared.fetchBalance() {
-                        gameState.balance = balanceResponse.balance.available
-                        print("✅ Balance loaded on retry: $\(String(format: "%.2f", balanceResponse.balance.available))")
-                    }
-                }
-            }
+            print("❌ Failed to load on-chain balance: \(error)")
         }
     }
     
@@ -1746,10 +1737,9 @@ struct SlotMachineView: View {
                     _ = try? await BackendAPIManager.shared.fetchPositions()
                     
                     await MainActor.run {
-                        // Update balance from profile (in case it changed)
-                        // Use available balance for display (what user can bet with)
-                        gameState.balance = profileResponse.balance.available
-                        print("✅ Profile loaded - Balance: Available=$\(profileResponse.balance.available), Total=$\(profileResponse.balance.total), Positions: \(BackendAPIManager.shared.positions.count)")
+                        // Profile loaded - balance comes from on-chain USDM, not backend
+                        // Profile fetch is used for stats/username/positions only
+                        print("✅ Profile loaded - Positions: \(BackendAPIManager.shared.positions.count)")
                     }
                 } catch {
                     print("⚠️ Backend profile fetch failed: \(error.localizedDescription)")
@@ -1805,6 +1795,42 @@ struct SlotMachineView: View {
                     .foregroundColor(.white.opacity(0.8))
             }
             .frame(width: buttonSize, height: buttonSize)
+            
+            // Demo mode badge (tappable to re-show info)
+            if geoManager.isRestricted {
+                Button(action: {
+                    HapticManager.shared.lightTap()
+                    showGeoInfoAlert = true
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("DEMO")
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .tracking(0.5)
+                    }
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [.orange, .yellow],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    )
+                }
+                .sheet(isPresented: $showGeoInfoAlert) {
+                    GeoRestrictionAlertView {
+                        showGeoInfoAlert = false
+                    }
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+                }
+            }
             
             Spacer()
             
@@ -1870,9 +1896,9 @@ struct SidebarMenu: View {
     @Binding var isPresented: Bool
     @ObservedObject var privyManager: PrivyManager
     var onProfile: () -> Void
-    var onDeposit: () -> Void
-    var onWithdraw: () -> Void
+    var onWallet: () -> Void
     var onLeaderboard: () -> Void
+    var onReferrals: () -> Void
     var onFeed: () -> Void
     var onHistory: () -> Void
     var onSettings: () -> Void
@@ -1941,17 +1967,10 @@ struct SidebarMenu: View {
                                 }
                             }
                             
-                            MenuItemButton(icon: "arrow.down.circle.fill", title: "Deposit") {
+                            MenuItemButton(icon: "wallet.pass.fill", title: "Wallet") {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    onDeposit()
-                                }
-                            }
-                            
-                            MenuItemButton(icon: "arrow.up.circle.fill", title: "Withdraw") {
-                                closeMenu()
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    onWithdraw()
+                                    onWallet()
                                 }
                             }
                             
@@ -1959,6 +1978,13 @@ struct SidebarMenu: View {
                                 closeMenu()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                                     onLeaderboard()
+                                }
+                            }
+                            
+                            MenuItemButton(icon: "person.2.fill", title: "Referrals") {
+                                closeMenu()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    onReferrals()
                                 }
                             }
                             

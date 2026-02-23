@@ -18,8 +18,9 @@ struct ProfileView: View {
     @State private var wins: Int = 0
     @State private var losses: Int = 0
     @State private var copiedWallet = false
+    @State private var showSettings = false
     
-    // New stats
+    // Stats (some used for future expansion)
     @State private var mostTradedAsset: String = "—"
     @State private var averageLeverage: Double = 0
     @State private var doubleDownCount: Int = 0
@@ -45,8 +46,8 @@ struct ProfileView: View {
     
     var body: some View {
         ZStack {
-            // Clean dark background (matches leaderboard)
-            Color(red: 0.04, green: 0.04, blue: 0.06)
+            // Menu background (matches PWA #16161d)
+            Color.menuBackground
                 .ignoresSafeArea()
             
             VStack(spacing: 0) {
@@ -59,36 +60,19 @@ struct ProfileView: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: .white.opacity(0.5)))
                     Spacer()
                 } else {
-                    // Content - scrollable for all stats
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 16) {
-                            // Profile identity section
+                        VStack(spacing: 20) {
                             profileIdentity
-                            
-                            // Points display (prominent)
                             pointsSection
-                            
-                            // Main numbers: Balance + P&L
-                            mainStats
-                            
-                            // Stats grid (4 items)
-                            statsGrid
-                            
-                            // Additional stats row
-                            additionalStatsGrid
-                            
-                            // Win/Loss bar
+                            financialOverview
+                            tradingStats
                             winLossBar
-                            
-                            // Member since
                             memberSinceSection
-                            
-                            // Wallet footer
                             walletFooter
                         }
                         .padding(.horizontal, 20)
-                        .padding(.top, 16)
-                        .padding(.bottom, 24)
+                        .padding(.top, 20)
+                        .padding(.bottom, 32)
                     }
                 }
             }
@@ -100,6 +84,9 @@ struct ProfileView: View {
             Task {
                 await loadImage(from: newItem)
             }
+        }
+        .fullScreenCover(isPresented: $showSettings) {
+            SettingsView()
         }
     }
     
@@ -123,16 +110,14 @@ struct ProfileView: View {
             Spacer()
             
             Text("PROFILE")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .tracking(2)
-                .foregroundColor(.white.opacity(0.4))
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
             
             Spacer()
             
-            // Settings button
             Button(action: {
                 HapticManager.shared.buttonPress()
-                // Could link to settings
+                showSettings = true
             }) {
                 Image(systemName: "gearshape")
                     .font(.system(size: 14, weight: .bold))
@@ -159,10 +144,6 @@ struct ProfileView: View {
                         .scaledToFill()
                         .frame(width: 80, height: 80)
                         .clipShape(Circle())
-                        .overlay(
-                            Circle()
-                                .stroke(pnlColor.opacity(0.4), lineWidth: 3)
-                        )
                 } else {
                     Circle()
                         .fill(Color.white.opacity(0.1))
@@ -246,220 +227,104 @@ struct ProfileView: View {
         .padding(.vertical, 8)
     }
     
-    // MARK: - Main Stats (Balance + P&L)
-    private var mainStats: some View {
+    // MARK: - Financial Overview (Balance + Total P&L)
+    private var financialOverview: some View {
         HStack(spacing: 12) {
-            // Balance
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("BALANCE")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.35))
-                
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.5))
                 Text("$\(formatNumber(balance))")
-                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.white.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                    )
-            )
             
-            // Total P&L
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("TOTAL P&L")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.35))
-                
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.5))
                 Text("\(isProfitable ? "+" : "")$\(formatNumber(totalPnL))")
-                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundColor(pnlColor)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(pnlColor.opacity(0.08))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(pnlColor.opacity(0.15), lineWidth: 1)
-                    )
-            )
         }
     }
     
-    // MARK: - Stats Grid
-    private var statsGrid: some View {
-        LazyVGrid(columns: [
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10),
-            GridItem(.flexible(), spacing: 10)
-        ], spacing: 10) {
-            statCell(label: "Trades", value: "\(totalTrades)", color: .white)
-            statCell(label: "Win Rate", value: "\(Int(winRate))%", color: winRate >= 50 ? profitGreen : lossRed)
-            statCell(label: "Volume", value: formatVolume(tradingVolume), color: accentCyan)
-            statCell(label: "Best", value: "+$\(formatNumber(bestTrade))", color: Color(red: 1.0, green: 0.8, blue: 0.3))
+    // MARK: - Trading Stats (Trades, Win Rate, Volume)
+    private var tradingStats: some View {
+        HStack(spacing: 12) {
+            tradingStatCell(label: "TRADES", value: "\(totalTrades)")
+            tradingStatCell(label: "WIN RATE", value: "\(Int(winRate))%")
+            tradingStatCell(label: "VOLUME", value: formatVolumeDisplay(tradingVolume))
         }
     }
     
-    private func statCell(label: String, value: String, color: Color) -> some View {
-        VStack(spacing: 6) {
-            Text(value)
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .foregroundColor(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            
+    private func tradingStatCell(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 9, weight: .medium, design: .rounded))
-                .foregroundColor(.white.opacity(0.35))
-                .textCase(.uppercase)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.5))
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.white.opacity(0.03))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
-                )
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
     
     // MARK: - Points Section
+    private let goldColor = Color(red: 0.85, green: 0.7, blue: 0.25)
+    
     private var pointsSection: some View {
         VStack(spacing: 6) {
-            Text("POINTS")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundColor(.white.opacity(0.35))
-            
             Text(formatPoints(points))
-                .font(.system(size: 36, weight: .black, design: .rounded))
-                .foregroundColor(Color(red: 1.0, green: 0.75, blue: 0.2))
-            
-            Text("0.15% of trading volume")
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .foregroundColor(.white.opacity(0.3))
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundColor(goldColor)
+            Text("POINTS")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundColor(goldColor.opacity(0.7))
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+        .padding(.vertical, 20)
         .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color(red: 1.0, green: 0.75, blue: 0.2).opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color(red: 1.0, green: 0.75, blue: 0.2).opacity(0.2), lineWidth: 1)
-                )
+            RoundedRectangle(cornerRadius: 12)
+                .fill(goldColor.opacity(0.12))
         )
-    }
-    
-    // MARK: - Additional Stats Grid
-    private var additionalStatsGrid: some View {
-        VStack(spacing: 10) {
-            // Row 1: Most traded asset + Average leverage + Double downs
-            LazyVGrid(columns: [
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10)
-            ], spacing: 10) {
-                statCell(label: "Top Asset", value: mostTradedAsset, color: .white)
-                statCell(label: "Avg Lev", value: "\(Int(averageLeverage))x", color: accentCyan)
-                statCell(label: "Doubles", value: "\(doubleDownCount)", color: profitGreen)
-            }
-            
-            // Row 2: This week P&L (full width)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("THIS WEEK")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.35))
-                    
-                    Text("\(weekPnL >= 0 ? "+" : "")$\(formatNumber(weekPnL))")
-                        .font(.system(size: 22, weight: .black, design: .rounded))
-                        .foregroundColor(weekPnL >= 0 ? profitGreen : lossRed)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill((weekPnL >= 0 ? profitGreen : lossRed).opacity(0.08))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke((weekPnL >= 0 ? profitGreen : lossRed).opacity(0.15), lineWidth: 1)
-                        )
-                )
-            }
-        }
     }
     
     // MARK: - Member Since Section
     private var memberSinceSection: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemName: "calendar")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundColor(.white.opacity(0.4))
-            
-            Text("Member since")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundColor(.white.opacity(0.5))
-            
-            Spacer()
-            
-            Text(formatMemberSince())
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+            Text("Member since \(formatMemberSince())")
+                .font(.system(size: 14, weight: .medium))
                 .foregroundColor(.white.opacity(0.7))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color.white.opacity(0.03))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
-                )
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
     
     // MARK: - Win/Loss Bar
     private var winLossBar: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             HStack {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(profitGreen)
-                        .frame(width: 8, height: 8)
-                    Text("\(wins) Wins")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.6))
-                }
+                Text("\(wins) Wins (\(Int(winRate))%)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(profitGreen)
                 
                 Spacer()
                 
-                HStack(spacing: 6) {
-                    Text("\(losses) Losses")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundColor(.white.opacity(0.6))
-                    Circle()
-                        .fill(lossRed)
-                        .frame(width: 8, height: 8)
-                }
+                Text("\(losses) Losses (\(100 - Int(winRate))%)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(lossRed)
             }
             
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    // Background (loss side)
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(lossRed.opacity(0.3))
-                    
-                    // Win portion
+                        .fill(lossRed.opacity(0.4))
                     RoundedRectangle(cornerRadius: 4)
                         .fill(profitGreen)
                         .frame(width: totalTrades > 0 ? geo.size.width * CGFloat(wins) / CGFloat(totalTrades) : 0)
@@ -469,12 +334,8 @@ struct ProfileView: View {
         }
         .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 14)
-                .fill(Color.white.opacity(0.03))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(Color.white.opacity(0.05), lineWidth: 1)
-                )
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.white.opacity(0.05))
         )
     }
     
@@ -524,12 +385,12 @@ struct ProfileView: View {
     // MARK: - Helpers
     private var displayUsername: String {
         if let username = currentProfile?.user.username, !username.isEmpty {
-            return username
+            return username.hasPrefix("@") ? username : "@\(username)"
         }
         if let wallet = privyManager.embeddedWalletAddress {
-            return String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
+            return "@" + String(wallet.prefix(6)) + "..." + String(wallet.suffix(4))
         }
-        return "User"
+        return "@User"
     }
     
     private var profileInitial: String {
@@ -560,20 +421,28 @@ struct ProfileView: View {
         }
     }
     
+    private func formatVolumeDisplay(_ volume: Double) -> String {
+        if volume >= 1_000_000 {
+            return String(format: "$%.1fM", volume / 1_000_000)
+        } else {
+            return String(format: "$%.1fK", volume / 1_000)
+        }
+    }
+    
     private func formatPoints(_ pts: Double) -> String {
         if pts >= 1_000_000 {
             return String(format: "%.2fM", pts / 1_000_000)
         } else if pts >= 1_000 {
             return String(format: "%.1fK", pts / 1_000)
         } else {
-            return String(format: "%.0f", pts)
+            return String(format: "%.2f", pts)
         }
     }
     
     private func formatMemberSince() -> String {
         guard let date = memberSince else { return "—" }
         let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d, yyyy"
+        formatter.dateFormat = "MMM yyyy"
         return formatter.string(from: date)
     }
     
@@ -727,7 +596,10 @@ struct ProfileView: View {
                             success: profile.success,
                             user: updatedUser,
                             balance: profile.balance,
-                            stats: profile.stats
+                            stats: profile.stats,
+                            refCode: profile.refCode,
+                            status: profile.status,
+                            referralStats: profile.referralStats
                         )
                     }
                     isEditingUsername = false
