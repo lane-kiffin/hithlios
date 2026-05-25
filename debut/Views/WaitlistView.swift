@@ -220,11 +220,6 @@ struct WaitlistView: View {
                         withAnimation(.easeInOut(duration: 0.3)) {
                             appState.userStatus = newStatus
                         }
-                        
-                        // If newly active, apply geo restriction if needed
-                        if newStatus == "active" && GeoRestrictionManager.shared.isRestricted {
-                            SlotGameState.demoMode = true
-                        }
                     }
                 }
             } catch {

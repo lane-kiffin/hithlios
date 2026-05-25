@@ -13,67 +13,177 @@ struct SlotMachine: View {
     private var isPullSpinning: Bool {
         pullProgress > 0.1  // Start spinning at 10% pull
     }
+    
+    // Allow tapping when idle (no active trade, not spinning)
+    private var allowSelection: Bool {
+        !gameState.hasActiveTrade && !gameState.isSpinning && gameState.spinProgress == .idle
+    }
 
     var body: some View {
-        HStack(spacing: AdaptiveLayout.standardSpacing) {
-            ModernSlotContainer(
+        ZStack(alignment: .top) {
+            if gameState.showingLeveragePicker {
+                Color.black.opacity(0.35)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            gameState.showingLeveragePicker = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+            
+            HStack(spacing: AdaptiveLayout.standardSpacing) {
+                // ASSET container - tappable in idle state
+                InteractiveSlotContainer(
                     title: "ASSET",
-                    value: gameState.currentTrade?.asset,
-                    isLocked: (gameState.spinProgress == .assetLocked || 
-                             gameState.spinProgress == .leverageLocked || 
-                             gameState.spinProgress == .directionLocked || 
+                    displayValue: gameState.currentTrade.map { HyperliquidAssets.displaySymbol(for: $0.asset) },
+                    selectedValue: HyperliquidAssets.displaySymbol(for: gameState.selectedAsset),
+                    isLocked: (gameState.spinProgress == .assetLocked ||
+                             gameState.spinProgress == .leverageLocked ||
+                             gameState.spinProgress == .directionLocked ||
                              gameState.spinProgress == .complete) && !gameState.isRevealing,
-                    isRevealed: gameState.spinProgress == .assetRevealed || 
-                              gameState.spinProgress == .leverageRevealed || 
-                              gameState.spinProgress == .directionRevealed || 
+                    isRevealed: gameState.spinProgress == .assetRevealed ||
+                              gameState.spinProgress == .leverageRevealed ||
+                              gameState.spinProgress == .directionRevealed ||
                               gameState.spinProgress == .fullyRevealed,
-                    isSpinning: (gameState.isSpinning && 
+                    isSpinning: (gameState.isSpinning &&
                            (gameState.spinProgress == .idle || gameState.spinProgress == .spinning)) || isPullSpinning,
-                    accentColor: Color(red: 1.0, green: 0.45, blue: 0.4),
+                    accentColor: AppTheme.assetAccent,
                     showLockBadge: showLockBadges,
                     pullSpinSpeed: pullProgress,
-                    idleValue: gameState.lastTrade?.asset ?? "BTC"
+                    allowSelection: allowSelection,
+                    onTap: { gameState.showingAssetPicker = true }
                 )
                 
-            ModernSlotContainer(
-                    title: "LEVERAGE",
-                    value: gameState.currentTrade?.displayLeverage,  // Shows actual leverage from backend
-                    isLocked: (gameState.spinProgress == .leverageLocked || 
-                             gameState.spinProgress == .directionLocked || 
-                             gameState.spinProgress == .complete) && !gameState.isRevealing,
-                    isRevealed: gameState.spinProgress == .leverageRevealed || 
-                              gameState.spinProgress == .directionRevealed || 
-                              gameState.spinProgress == .fullyRevealed,
-                    isSpinning: (gameState.isSpinning && 
-                               (gameState.spinProgress == .idle || 
-                                gameState.spinProgress == .spinning || 
-                            gameState.spinProgress == .assetLocked)) || isPullSpinning,
-                    accentColor: Color(red: 1.0, green: 0.75, blue: 0.3),
-                    showLockBadge: showLockBadges,
-                    pullSpinSpeed: pullProgress,
-                    idleValue: gameState.lastTrade?.displayLeverage ?? "500x"
+                LeverageSlotWithPopover(
+                    gameState: gameState,
+                    showLockBadges: showLockBadges,
+                    pullProgress: pullProgress,
+                    allowSelection: allowSelection,
+                    isPullSpinning: isPullSpinning
                 )
                 
-            ModernSlotContainer(
+                // SIDE — tap toggles LONG / SHORT
+                InteractiveSlotContainer(
                     title: "SIDE",
-                    value: gameState.currentTrade?.direction,
-                    isLocked: (gameState.spinProgress == .directionLocked || 
+                    displayValue: gameState.currentTrade?.direction,
+                    selectedValue: gameState.selectedDirection,
+                    isLocked: (gameState.spinProgress == .directionLocked ||
                              gameState.spinProgress == .complete) && !gameState.isRevealing,
-                    isRevealed: gameState.spinProgress == .directionRevealed || 
+                    isRevealed: gameState.spinProgress == .directionRevealed ||
                               gameState.spinProgress == .fullyRevealed,
-                    isSpinning: (gameState.isSpinning && 
-                               (gameState.spinProgress == .idle || 
-                                gameState.spinProgress == .spinning || 
-                                gameState.spinProgress == .assetLocked || 
+                    isSpinning: (gameState.isSpinning &&
+                               (gameState.spinProgress == .idle ||
+                                gameState.spinProgress == .spinning ||
+                                gameState.spinProgress == .assetLocked ||
                             gameState.spinProgress == .leverageLocked)) || isPullSpinning,
-                    accentColor: Color(red: 0.4, green: 0.85, blue: 1.0),
+                    accentColor: gameState.selectedDirection == "LONG" ? AppTheme.profitGreen : AppTheme.lossRed,
                     showLockBadge: showLockBadges,
                     pullSpinSpeed: pullProgress,
-                    idleValue: gameState.lastTrade?.direction ?? "LONG"
+                    allowSelection: allowSelection,
+                    onTap: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            gameState.toggleDirection()
+                        }
+                        HapticManager.shared.selectionChanged()
+                    }
                 )
+            }
+            .padding(.horizontal, AdaptiveLayout.standardSpacing)
+            .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
+            .zIndex(2)
         }
-        .padding(.horizontal, AdaptiveLayout.standardSpacing)
-        .frame(maxWidth: AdaptiveLayout.maxCompactWidth)
+        // Selection Picker Sheets
+        .sheet(isPresented: $gameState.showingAssetPicker) {
+            AssetPickerSheet(
+                selectedAsset: $gameState.selectedAsset
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .onChange(of: gameState.selectedAsset) { _, newAsset in
+            gameState.selectedLeverage = HyperliquidAssetCatalog.shared.clampLeverage(
+                gameState.selectedLeverage,
+                for: newAsset
+            )
+            gameState.showingLeveragePicker = false
+        }
+    }
+}
+
+// MARK: - Leverage Slot + Dropdown Slider
+
+private struct LeverageSlotWithPopover: View {
+    @ObservedObject var gameState: SlotGameState
+    let showLockBadges: Bool
+    let pullProgress: CGFloat
+    let allowSelection: Bool
+    let isPullSpinning: Bool
+    
+    @State private var slotHeight: CGFloat = 0
+    
+    private var leverageOptions: [Int] {
+        HyperliquidAssetCatalog.shared.leverageOptions(for: gameState.selectedAsset)
+    }
+    
+    var body: some View {
+        InteractiveSlotContainer(
+            title: "LEVERAGE",
+            displayValue: gameState.currentTrade?.displayLeverage,
+            selectedValue: "\(gameState.selectedLeverage)x",
+            isLocked: (gameState.spinProgress == .leverageLocked ||
+                     gameState.spinProgress == .directionLocked ||
+                     gameState.spinProgress == .complete) && !gameState.isRevealing,
+            isRevealed: gameState.spinProgress == .leverageRevealed ||
+                      gameState.spinProgress == .directionRevealed ||
+                      gameState.spinProgress == .fullyRevealed,
+            isSpinning: (gameState.isSpinning &&
+                       (gameState.spinProgress == .idle ||
+                        gameState.spinProgress == .spinning ||
+                    gameState.spinProgress == .assetLocked)) || isPullSpinning,
+            accentColor: AppTheme.leverageAccent,
+            showLockBadge: showLockBadges,
+            pullSpinSpeed: pullProgress,
+            allowSelection: allowSelection,
+            onTap: {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                    gameState.showingLeveragePicker.toggle()
+                }
+                HapticManager.shared.lightTap()
+            }
+        )
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { slotHeight = geo.size.height }
+                    .onChange(of: geo.size.height) { _, height in
+                        slotHeight = height
+                    }
+            }
+        )
+        .overlay(alignment: .top) {
+            if gameState.showingLeveragePicker {
+                LeverageSliderPopover(
+                    selectedLeverage: $gameState.selectedLeverage,
+                    leverageOptions: leverageOptions,
+                    maxLeverage: HyperliquidAssetCatalog.shared.asset(hlName: gameState.selectedAsset)?.maxLeverage,
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            gameState.showingLeveragePicker = false
+                        }
+                    }
+                )
+                .frame(width: AdaptiveLayout.slotWidth * 2.1)
+                .offset(y: slotHeight + 10)
+                .transition(.asymmetric(
+                    insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .top)),
+                    removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .top))
+                ))
+                .zIndex(10)
+            }
+        }
+        .zIndex(gameState.showingLeveragePicker ? 2 : 0)
     }
 }
 
@@ -90,7 +200,7 @@ struct CompactTradeHeader: View {
             if let trade = trade {
                 HStack(spacing: 6) {
                     // Asset pill
-                    TradePill(text: trade.asset, color: Color(red: 1.0, green: 0.45, blue: 0.4))
+                    TradePill(text: HyperliquidAssets.displaySymbol(for: trade.asset), color: Color(red: 1.0, green: 0.45, blue: 0.4))
                     
                     Text("•")
                         .font(.system(size: 10, weight: .bold))
@@ -1499,111 +1609,6 @@ struct SwipeUpControlsDrawer: View {
             .scaleEffect(buttonScales.indices.contains(0) ? buttonScales[0] : 1.0)
             .opacity(buttonScales.indices.contains(0) ? Double(buttonScales[0]) : 1.0)
             
-            // Action buttons: Double Down + Sell 50%
-            HStack(spacing: 12) {
-                // DOUBLE DOWN (Eggshell bg, green text)
-                Button(action: {
-                    HapticManager.shared.impact(style: .heavy, intensity: 0.8)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        HapticManager.shared.impact(style: .medium, intensity: 0.4)
-                    }
-                    onBuyMore()
-                }) {
-                    HStack(spacing: 8) {
-                        if isAddingToPosition {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: greenColor))
-                                .scaleEffect(0.8)
-                        } else {
-                            Image("green-hit-button")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(height: 22)
-                        }
-                        Text("DOUBLE DOWN")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                    }
-                    .foregroundColor(greenColor)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(Color(red: 0.96, green: 0.95, blue: 0.93))
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0.5), Color.clear],
-                                        startPoint: .top,
-                                        endPoint: .center
-                                    )
-                                )
-                        }
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(greenColor.opacity(canBuyMore ? 0.3 : 0), lineWidth: 1.5)
-                    )
-                    .shadow(color: greenColor.opacity(canBuyMore ? 0.25 : 0), radius: 10, y: 4)
-                    .shadow(color: Color.black.opacity(0.15), radius: 6, y: 3)
-                }
-                .disabled(!canBuyMore || isClosing)
-                .opacity(canBuyMore && !isClosing ? 1.0 : 0.4)
-                .scaleEffect(buttonScales.indices.contains(1) ? buttonScales[1] : 1.0)
-                .buttonStyle(BounceButtonStyle())
-                
-                // SELL 50% (Eggshell bg, red text)
-                Button(action: {
-                    HapticManager.shared.impact(style: .heavy, intensity: 0.8)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        HapticManager.shared.impact(style: .medium, intensity: 0.4)
-                    }
-                    onSellHalf()
-                }) {
-                    HStack(spacing: 8) {
-                        if isSellingHalf {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: redColor))
-                                .scaleEffect(0.8)
-                        } else {
-                            Image("red-hit-button")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(height: 22)
-                        }
-                        Text("SELL 50%")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                    }
-                    .foregroundColor(redColor)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(Color(red: 0.96, green: 0.95, blue: 0.93))
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(0.5), Color.clear],
-                                        startPoint: .top,
-                                        endPoint: .center
-                                    )
-                                )
-                        }
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(redColor.opacity(canSellHalf ? 0.3 : 0), lineWidth: 1.5)
-                    )
-                    .shadow(color: redColor.opacity(canSellHalf ? 0.25 : 0), radius: 10, y: 4)
-                    .shadow(color: Color.black.opacity(0.15), radius: 6, y: 3)
-                }
-                .disabled(!canSellHalf || isClosing)
-                .opacity(canSellHalf && !isClosing ? 1.0 : 0.4)
-                .scaleEffect(buttonScales.indices.contains(2) ? buttonScales[2] : 1.0)
-                .buttonStyle(BounceButtonStyle())
-            }
-            
             // Bottom row: Close + Share
             HStack(spacing: 12) {
                 // Close button (accent color fill)
@@ -1750,99 +1755,6 @@ struct InlineTradeControls: View {
     var body: some View {
         VStack(spacing: 16) {
             // ═══════════════════════════════════════
-            // RISK ACTIONS - grouped together
-            // "Double" and "50%" = same decision weight
-            // ═══════════════════════════════════════
-            HStack(spacing: 12) {
-                // Double Button (Risk More)
-                Button(action: {
-                    HapticManager.shared.impact(style: .heavy, intensity: 0.9)
-                    onBuyMore()
-                }) {
-                    HStack(spacing: 8) {
-                        if isAddingToPosition {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .black))
-                                .scaleEffect(0.8)
-                        } else {
-                            Image("green-hit-button")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(height: 22)
-                        }
-                        
-                        Text("Double")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(greenColor)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .fill(LinearGradient(colors: [.white.opacity(0.25), .clear], startPoint: .top, endPoint: .center))
-                    )
-                    )
-                    .shadow(color: greenColor.opacity(canBuyMore ? 0.4 : 0), radius: 10, y: 3)
-                    .scaleEffect(doublePressed ? 0.95 : 1.0)
-                }
-                .disabled(!canBuyMore || isClosing)
-                .opacity(canBuyMore && !isClosing ? 1.0 : 0.35)
-                .buttonStyle(PlainButtonStyle())
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in withAnimation(.spring(response: 0.1, dampingFraction: 0.6)) { doublePressed = true } }
-                        .onEnded { _ in withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) { doublePressed = false } }
-                )
-                
-                // 50% Button (De-risk)
-                Button(action: {
-                    HapticManager.shared.impact(style: .heavy, intensity: 0.9)
-                    onSellHalf()
-                }) {
-                    HStack(spacing: 8) {
-                        if isSellingHalf {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                .scaleEffect(0.8)
-                        } else {
-                            Image("red-hit-button")
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(height: 22)
-                        }
-                        
-                        Text("50%")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                }
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(redColor)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .fill(LinearGradient(colors: [.white.opacity(0.2), .clear], startPoint: .top, endPoint: .center))
-                    )
-                    )
-                    .shadow(color: redColor.opacity(canSellHalf ? 0.4 : 0), radius: 10, y: 3)
-                    .scaleEffect(halfPressed ? 0.95 : 1.0)
-                }
-                .disabled(!canSellHalf || isClosing)
-                .opacity(canSellHalf && !isClosing ? 1.0 : 0.35)
-                .buttonStyle(PlainButtonStyle())
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in withAnimation(.spring(response: 0.1, dampingFraction: 0.6)) { halfPressed = true } }
-                        .onEnded { _ in withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) { halfPressed = false } }
-                )
-            }
-            .padding(.horizontal, 16)
-            
-            // ═══════════════════════════════════════
             // ESCAPE ACTION - isolated, safer feeling
             // Physically separate from risk actions
             // ═══════════════════════════════════════
@@ -1921,226 +1833,6 @@ struct InlineTradeControls: View {
     }
 }
 
-// MARK: - Glass Background Modifier
-extension View {
-    func glassBackground(cornerRadius: CGFloat = 14) -> some View {
-        self.background(
-            ZStack {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(Color.black.opacity(0.4))
-                
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.3)
-                
-                // Top highlight
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.12), Color.clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                    )
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(Color.white.opacity(0.12), lineWidth: 1)
-        )
-    }
-}
-
-// MARK: - Glass Button (Double Down / Sell 50%)
-struct GlassButton: View {
-    let icon: String
-    let label: String
-    let accentColor: Color
-    let isEnabled: Bool
-    let isLoading: Bool
-    let action: () -> Void
-    
-    @State private var isPressed = false
-    
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: accentColor))
-                        .scaleEffect(0.8)
-                } else {
-                    Image(icon)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(height: 20)
-                }
-                
-                Text(label)
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .foregroundColor(isEnabled ? accentColor : .white.opacity(0.3))
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .glassBackground(cornerRadius: 14)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isEnabled ? accentColor.opacity(0.5) : Color.clear,
-                        lineWidth: 1.5
-                    )
-            )
-            .shadow(color: isEnabled ? accentColor.opacity(0.2) : .clear, radius: 8, y: 2)
-            .scaleEffect(isPressed ? 0.96 : 1.0)
-        }
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1.0 : 0.5)
-        .buttonStyle(PlainButtonStyle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    withAnimation(.spring(response: 0.12, dampingFraction: 0.6)) {
-                        isPressed = true
-                    }
-                }
-                .onEnded { _ in
-                    withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) {
-                        isPressed = false
-                    }
-                }
-        )
-    }
-}
-
-// MARK: - Glass Icon Button (Share)
-struct GlassIconButton: View {
-    let systemIcon: String
-    let isEnabled: Bool
-    var height: CGFloat = 60
-    let action: () -> Void
-    
-    @State private var isPressed = false
-    
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemIcon)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundColor(.white.opacity(0.7))
-                .frame(width: 60, height: height)
-                .glassBackground(cornerRadius: 18)
-                .scaleEffect(isPressed ? 0.96 : 1.0)
-        }
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1.0 : 0.5)
-        .buttonStyle(PlainButtonStyle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    withAnimation(.spring(response: 0.12, dampingFraction: 0.6)) {
-                        isPressed = true
-                    }
-                }
-                .onEnded { _ in
-                    withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) {
-                        isPressed = false
-                    }
-                }
-        )
-    }
-}
-
-// MARK: - Glass Close Button
-struct GlassCloseButton: View {
-    let pnl: Double
-    let isProfitable: Bool
-    let accentColor: Color
-    let isClosing: Bool
-    let glowPulse: CGFloat
-    let action: () -> Void
-    
-    @ObservedObject private var settings = SettingsManager.shared
-    @State private var isPressed = false
-    
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                // Glass background
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color.black.opacity(0.4))
-                
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(.ultraThinMaterial)
-                    .opacity(0.3)
-                
-                // Top highlight
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.15), Color.clear],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                    )
-                
-                // Accent border with glow
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(accentColor, lineWidth: 2)
-                    .shadow(color: accentColor.opacity(glowPulse * 0.5), radius: 8)
-                
-                // Content
-                HStack(spacing: 10) {
-                    if isClosing {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: accentColor))
-                            .scaleEffect(0.9)
-                        Text("CLOSING...")
-                            .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.7))
-                    } else {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(accentColor)
-                        
-                        Text("CLOSE")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundColor(.white.opacity(0.8))
-                        
-                        // P&L - Hidden in Holy Fuck Mode
-                        if !settings.holyFuckModeEnabled {
-                            Text("\(isProfitable ? "+" : "")$\(String(format: "%.2f", pnl))")
-                                .font(.system(size: 22, weight: .black, design: .rounded))
-                                .foregroundColor(accentColor)
-                                .shadow(color: accentColor.opacity(0.4), radius: 6)
-                                .contentTransition(.numericText())
-                        }
-                    }
-                }
-            }
-            .frame(height: 60)
-            .frame(maxWidth: .infinity)
-            .shadow(color: accentColor.opacity(0.25), radius: 12, y: 4)
-            .scaleEffect(isPressed ? 0.97 : 1.0)
-                }
-                .disabled(isClosing)
-        .buttonStyle(PlainButtonStyle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    withAnimation(.spring(response: 0.12, dampingFraction: 0.6)) {
-                        isPressed = true
-                    }
-                }
-                .onEnded { _ in
-                    withAnimation(.spring(response: 0.2, dampingFraction: 0.6)) {
-                        isPressed = false
-                    }
-                }
-        )
-    }
-}
-
-
-// MARK: - Bounce Button Style (Satisfying Press Animation)
 struct BounceButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -2160,6 +1852,7 @@ struct ModernSlotContainer: View {
     var showLockBadge: Bool = false  // Show persistent sealed state during live trade
     var pullSpinSpeed: CGFloat = 0   // 0-1, controls spin speed for pull preview
     var idleValue: String? = nil     // Value to show in idle state (e.g., last trade info)
+    var isSelectable: Bool = false   // Idle pickers — accent tint + border
     
     @State private var revealScale: CGFloat = 0.6
     @State private var revealOpacity: CGFloat = 0
@@ -2216,13 +1909,17 @@ struct ModernSlotContainer: View {
         }
     }
     
+    private var showsAccentChrome: Bool {
+        isSelectable && !isSpinning && !isLocked && !isRevealed
+    }
+    
     var body: some View {
         VStack(spacing: AdaptiveLayout.fineScaled(6)) {
-            // Title
+            // Title — matches slot accent
             Text(title)
                 .font(.system(size: AdaptiveLayout.slotTitleFontSize, weight: .black, design: .rounded))
                 .tracking(1.5)
-                .foregroundColor(.white.opacity(0.7))
+                .foregroundColor(accentColor.opacity(showsAccentChrome || isLocked || isRevealed ? 1.0 : 0.85))
             
             // Slot container with ambient life
             ZStack {
@@ -2231,7 +1928,7 @@ struct ModernSlotContainer: View {
                     RoundedRectangle(cornerRadius: 16)
                         .fill(accentColor)
                         .blur(radius: 18)
-                        .opacity(idleGlowPulse * 0.4)
+                        .opacity((showsAccentChrome ? 0.55 : idleGlowPulse * 0.4))
                         .scaleEffect(1.15)
                 }
                 
@@ -2248,7 +1945,22 @@ struct ModernSlotContainer: View {
                 ZStack {
                     // Base fill
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color.black.opacity(0.5))
+                        .fill(Color.black.opacity(showsAccentChrome ? 0.35 : 0.5))
+                    
+                    // Accent tint when user can pick asset / lev / side
+                    if showsAccentChrome {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        accentColor.opacity(0.28),
+                                        accentColor.opacity(0.10)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    }
                     
                     // Frosted glass layer
                     RoundedRectangle(cornerRadius: 16)
@@ -2269,11 +1981,11 @@ struct ModernSlotContainer: View {
                         )
                     
                     // Accent color inner glow when active
-                    if isLocked || isRevealed {
+                    if isLocked || isRevealed || showsAccentChrome {
                         RoundedRectangle(cornerRadius: 16)
                             .fill(
                                 RadialGradient(
-                                    colors: [accentColor.opacity(0.15), Color.clear],
+                                    colors: [accentColor.opacity(showsAccentChrome ? 0.22 : 0.15), Color.clear],
                                     center: .center,
                                     startRadius: 0,
                                     endRadius: 60
@@ -2281,9 +1993,19 @@ struct ModernSlotContainer: View {
                             )
                     }
                 }
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(
+                            accentColor.opacity(
+                                showsAccentChrome ? 0.75 :
+                                (isLocked || isRevealed ? 0.55 : 0.25)
+                            ),
+                            lineWidth: showsAccentChrome ? 1.5 : 1
+                        )
+                )
                 .shadow(color: Color.black.opacity(0.2), radius: 2, x: 0, y: 1)
                 .shadow(color: Color.black.opacity(0.4), radius: 12, x: 0, y: 6)
-                .shadow(color: (isLocked || isRevealed) ? accentColor.opacity(0.25) : Color.clear, radius: 16, x: 0, y: 4)
+                .shadow(color: (isLocked || isRevealed || showsAccentChrome) ? accentColor.opacity(0.35) : Color.clear, radius: 16, x: 0, y: 4)
                 
                 // Content - SINGLE CENTERED LOCK (same style for spin lock and live trade)
                 VStack(spacing: 0) {
@@ -2325,10 +2047,11 @@ struct ModernSlotContainer: View {
                             }
                             .transition(.scale.combined(with: .opacity))
                         } else {
-                            // Idle state - show last trade value if available, otherwise placeholder
+                            // Idle state — show selected value with slot accent
                             Text(idleValue ?? "???")
                                 .font(.system(size: AdaptiveLayout.slotValueFontSize, weight: .black, design: .rounded))
-                                .foregroundColor(.white.opacity(0.7))
+                                .foregroundColor(showsAccentChrome ? .white : .white.opacity(0.7))
+                                .shadow(color: showsAccentChrome ? accentColor.opacity(0.45) : .clear, radius: 6)
                         }
                     }
                     
@@ -2755,7 +2478,6 @@ struct SpinningText: View {
         }
         
         // Play spatial audio for this slot position
-        // SpatialAudioManager.shared.playSlotLockSequence(slotIndex: currentSlotIndex)
     }
 }
 
@@ -2829,47 +2551,70 @@ struct HowItWorksPopup: View {
     
     private let pages = [
         HowItWorksPage(
-            title: "The Slots",
+            title: "Fund Account",
             items: [
                 HowItWorksItem(
-                    icon: "🎰",
+                    icon: "💵",
+                    title: "DEPOSIT ONCE",
+                    description: "Add USDC to your Hyperliquid perps account from Trading Account",
+                    accentColor: Color(red: 0.2, green: 0.95, blue: 0.5)
+                ),
+                HowItWorksItem(
+                    icon: "🏦",
+                    title: "YOUR BALANCE",
+                    description: "USDC stays in your perps account — each trade only uses margin",
+                    accentColor: Color(red: 0.4, green: 0.85, blue: 1.0)
+                ),
+                HowItWorksItem(
+                    icon: "🔄",
+                    title: "TRADE AGAIN",
+                    description: "No deposit per trade. Fund once, open as many trades as you want",
+                    accentColor: Color(red: 1.0, green: 0.75, blue: 0.3)
+                )
+            ]
+        ),
+        HowItWorksPage(
+            title: "Pick Your Trade",
+            items: [
+                HowItWorksItem(
+                    icon: "🪙",
                     title: "ASSET",
-                    description: "Random crypto asset (DOGE, BTC, ETH, SOL)",
+                    description: "Tap the ASSET container to choose BTC, ETH, SOL, and more",
                     accentColor: Color(red: 1.0, green: 0.45, blue: 0.4)
                 ),
                 HowItWorksItem(
                     icon: "⚡",
                     title: "LEVERAGE",
-                    description: "10x to 50x multiplier on your bet",
+                    description: "Tap LEVERAGE to pick your multiplier — from 1x up to 50x",
                     accentColor: Color(red: 1.0, green: 0.75, blue: 0.3)
                 ),
                 HowItWorksItem(
                     icon: "📈",
-                    title: "SIDE",
-                    description: "LONG (price up = profit) or SHORT (price down = profit)",
+                    title: "DIRECTION",
+                    description: "Tap SIDE to go LONG (price up) or SHORT (price down)",
                     accentColor: Color(red: 0.4, green: 0.85, blue: 1.0)
                 )
             ]
         ),
         HowItWorksPage(
-            title: "Playing",
+            title: "Open Trade",
             items: [
                 HowItWorksItem(
-                    icon: "🎯",
-                    title: "SPIN",
-                    description: "Tap the button to spin with your bet amount",
+                    icon: "💲",
+                    title: "TRADE AMOUNT",
+                    description: "Set how much margin to use with the slider or preset buttons",
                     accentColor: .white
                 ),
                 HowItWorksItem(
-                    icon: "⏱️",
-                    title: "LIVE TRADE",
-                    description: "Watch your position in real-time with live prices",
-                    accentColor: Color(red: 0.3, green: 0.95, blue: 0.55)
+                    icon: "🎯",
+                    title: "GO",
+                    description: "Press the button (or pull down) to open your trade on Hyperliquid",
+                    accentColor: Color(red: 0.2, green: 0.95, blue: 0.5)
                 ),
                 HowItWorksItem(
-                    icon: "💰",
-                    title: "P&L",
-                    description: "Your profit or loss updates every tick",
+                    icon: "⏱️",
+                    title: "LIVE P&L",
+                    description: "Watch your position update in real time with live Hyperliquid prices",
                     accentColor: Color(red: 0.3, green: 0.95, blue: 0.55)
                 )
             ]
@@ -2880,7 +2625,7 @@ struct HowItWorksPopup: View {
                 HowItWorksItem(
                     icon: "green-hit",
                     title: "ADD",
-                    description: "Add more to your position at your bet amount",
+                    description: "Add more margin at your trade amount to double down",
                     accentColor: Color(red: 0.2, green: 0.95, blue: 0.5)
                 ),
                 HowItWorksItem(
@@ -2892,7 +2637,7 @@ struct HowItWorksPopup: View {
                 HowItWorksItem(
                     icon: "✖️",
                     title: "CLOSE",
-                    description: "Tap to close and lock in your current P&L",
+                    description: "Close the position on Hyperliquid and see your recap",
                     accentColor: .white
                 )
             ]

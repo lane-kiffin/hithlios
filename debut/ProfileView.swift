@@ -455,9 +455,8 @@ struct ProfileView: View {
                 async let profileTask = backend.fetchProfile()
                 async let balanceTask = backend.fetchBalance()
                 async let historyTask = backend.fetchHistory(limit: 1000, offset: 0)
-                async let recapsTask = SupabaseManager.shared.fetchTradeRecaps(userId: userId, limit: 1000)
-                
-                let (backendProfile, balanceResponse, historyResponse, tradeRecaps) = try await (profileTask, balanceTask, historyTask, recapsTask)
+
+                let (backendProfile, balanceResponse, historyResponse) = try await (profileTask, balanceTask, historyTask)
                 
                 // Calculate basic stats
                 var winCount = 0
@@ -521,18 +520,16 @@ struct ProfileView: View {
                     // Set new stats
                     mostTradedAsset = topAsset
                     averageLeverage = avgLev
-                    // Calculate double downs from trade recaps (totalBuys - 1 per trade = extra buys)
-                    doubleDownCount = tradeRecaps.reduce(0) { $0 + max(0, $1.totalBuys - 1) }
+                    doubleDownCount = 0
                     weekPnL = thisWeekPnl
                     points = calculatedPoints
                     memberSince = joinDate
                     
                     isLoading = false
                 }
-                
-                let walletAddress = backendProfile.user.walletAddress
-                if !walletAddress.isEmpty {
-                    await loadProfileImageFromSupabase(walletAddress: walletAddress)
+
+                if let imageUrl = privyManager.twitterProfileImageUrl {
+                    await loadProfileImage(from: imageUrl)
                 }
             } catch {
                 print("⚠️ Failed to load profile: \(error)")
@@ -541,15 +538,12 @@ struct ProfileView: View {
         }
     }
     
-    private func loadProfileImageFromSupabase(walletAddress: String) async {
+    private func loadProfileImage(from urlString: String) async {
+        guard let url = URL(string: urlString) else { return }
         do {
-            let profileImages = try await SupabaseManager.shared.fetchProfileImages(walletAddresses: [walletAddress.lowercased()])
-            if let imageUrlString = profileImages[walletAddress.lowercased()],
-               let imageUrl = URL(string: imageUrlString) {
-                let (data, _) = try await URLSession.shared.data(from: imageUrl)
-                await MainActor.run {
-                    profileImage = UIImage(data: data)
-                }
+            let (data, _) = try await URLSession.shared.data(from: url)
+            await MainActor.run {
+                profileImage = UIImage(data: data)
             }
         } catch {
             print("❌ Failed to fetch profile image: \(error)")
@@ -562,18 +556,6 @@ struct ProfileView: View {
               let image = UIImage(data: data) else { return }
         
         await MainActor.run { profileImage = image }
-        await uploadProfileImage(image)
-    }
-    
-    private func uploadProfileImage(_ image: UIImage) async {
-        guard let walletAddress = privyManager.embeddedWalletAddress,
-              let imageData = image.jpegData(compressionQuality: 0.7) else { return }
-        
-        do {
-            _ = try await SupabaseManager.shared.uploadProfileImage(imageData, for: walletAddress)
-        } catch {
-            print("❌ Failed to upload profile image: \(error)")
-        }
     }
     
     private func saveUsername() {

@@ -146,13 +146,6 @@ class BackendAPIManager: ObservableObject {
     
     // MARK: - Public API Endpoints
     
-    /// GET / - Get server config including network info (chainId, usdmAddress, depositAddress)
-    /// This is the root endpoint that returns the full health response with config
-    func fetchConfig() async throws -> HealthResponse {
-        let data = try await makeRequest(endpoint: "/")
-        return try JSONDecoder().decode(HealthResponse.self, from: data)
-    }
-    
     /// GET /api/health - Get server health status and announcements
     func fetchHealth() async throws -> HealthResponse {
         let data = try await makeRequest(endpoint: "/api/health")
@@ -291,127 +284,102 @@ class BackendAPIManager: ObservableObject {
         return try JSONDecoder().decode(HistoryResponse.self, from: data)
     }
     
-    // MARK: - Trading Endpoints
-    
-    /// POST /api/user/spin - Open a random position with signed USDM transfer (deposit-per-spin)
-    /// - Parameters:
-    ///   - signedTx: Signed USDM transfer transaction hex string
-    ///   - side: Optional side preference (LONG/SHORT)
-    /// - Returns: SpinResponse with position details
-    func spin(signedTx: String, side: String? = nil) async throws -> SpinResponse {
-        var body: [String: Any] = ["signedTx": signedTx]
-        if let side = side {
-            body["side"] = side
-        }
-        
+    // MARK: - Trade Execution (Backend)
+
+    /// POST /api/user/trade/open/prepare
+    func prepareOpenTrade(
+        asset: String,
+        direction: String,
+        leverage: Int,
+        betAmount: Double
+    ) async throws -> PrepareOpenTradeResponse {
         let data = try await makeRequest(
-            endpoint: "/api/user/spin",
-            method: "POST",
-            body: body,
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(SpinResponse.self, from: data)
-    }
-    
-    /// POST /api/user/trade/random - Open a random position (legacy/demo mode)
-    /// Backend picks random market and direction
-    func spin(collateral: Double) async throws -> SpinResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/trade/random",
-            method: "POST",
-            body: ["collateral": collateral],
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(SpinResponse.self, from: data)
-    }
-    
-    /// POST /api/user/trade - Open a position with specific parameters (for Double)
-    /// Same asset, direction, leverage at current price
-    func openTrade(market: String, side: String, leverage: Int, size: Double) async throws -> SpinResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/trade",
+            endpoint: "/api/user/trade/open/prepare",
             method: "POST",
             body: [
-                "market": market,
-                "side": side,
+                "asset": asset,
+                "direction": direction.uppercased(),
                 "leverage": leverage,
-                "size": size
+                "betAmount": betAmount,
             ],
             requiresAuth: true
         )
-        return try JSONDecoder().decode(SpinResponse.self, from: data)
+        let response = try JSONDecoder().decode(PrepareOpenTradeResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
     }
-    
-    /// POST /api/user/close - Close a position by positionId
-    func closePosition(positionId: String) async throws -> CloseResponse {
+
+    /// POST /api/user/trade/open/submit
+    func submitPreparedOpenTrade(
+        requestId: String,
+        signatures: [HyperliquidSignature]
+    ) async throws -> SpinResponse {
+        let signatureBodies = signatures.map { signature in
+            [
+                "r": signature.r,
+                "s": signature.s,
+                "v": signature.v,
+            ] as [String: Any]
+        }
         let data = try await makeRequest(
-            endpoint: "/api/user/close",
-            method: "POST",
-            body: ["positionId": positionId],
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(CloseResponse.self, from: data)
-    }
-    
-    /// POST /api/user/trade/position/:positionId/add - Add collateral with signed transaction (deposit-per-spin)
-    /// - Parameters:
-    ///   - positionId: The position to add to
-    ///   - signedTx: Signed USDM transfer transaction hex string
-    /// - Returns: AddToPositionResponse with updated position
-    func addToPosition(positionId: String, signedTx: String) async throws -> AddToPositionResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/trade/position/\(positionId)/add",
-            method: "POST",
-            body: ["signedTx": signedTx],
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(AddToPositionResponse.self, from: data)
-    }
-    
-    /// POST /api/user/trade/position/:positionId/add - Add collateral to an existing position (legacy/demo)
-    /// Uses the same leverage as the original position and calculates weighted average entry price
-    func addToPosition(positionId: String, collateral: Double) async throws -> AddToPositionResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/trade/position/\(positionId)/add",
-            method: "POST",
-            body: ["collateral": collateral],
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(AddToPositionResponse.self, from: data)
-    }
-    
-    /// POST /api/user/trade/position/:positionId/sell-half - Sell 50% of a position
-    /// Entry price and stop loss stay the same for the remaining position
-    func sellHalf(positionId: String) async throws -> SellHalfResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/trade/position/\(positionId)/sell-half",
-            method: "POST",
-            body: nil,
-            requiresAuth: true
-        )
-        return try JSONDecoder().decode(SellHalfResponse.self, from: data)
-    }
-    
-    // MARK: - Withdrawal Endpoints
-    
-    /// POST /api/user/withdraw - Request a withdrawal
-    /// - Parameters:
-    ///   - amount: Amount in whole dollars
-    ///   - recipientAddress: Destination wallet address
-    /// - Returns: WithdrawResponse with transaction details
-    func withdraw(amount: Int, recipientAddress: String) async throws -> WithdrawResponse {
-        let data = try await makeRequest(
-            endpoint: "/api/user/withdraw",
+            endpoint: "/api/user/trade/open/submit",
             method: "POST",
             body: [
-                "amount": amount,
-                "recipientAddress": recipientAddress
+                "requestId": requestId,
+                "signatures": signatureBodies,
             ],
             requiresAuth: true
         )
-        return try JSONDecoder().decode(WithdrawResponse.self, from: data)
+        let response = try JSONDecoder().decode(SpinResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
     }
-    
+
+    /// POST /api/user/trade/position/:positionId/close/prepare
+    func prepareCloseTrade(positionId: String) async throws -> PrepareCloseTradeResponse {
+        let encodedId = positionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? positionId
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(encodedId)/close/prepare",
+            method: "POST",
+            body: [:],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(PrepareCloseTradeResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
+    }
+
+    /// POST /api/user/trade/position/close/submit
+    func submitPreparedCloseTrade(
+        requestId: String,
+        signature: HyperliquidSignature
+    ) async throws -> CloseResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/close/submit",
+            method: "POST",
+            body: [
+                "requestId": requestId,
+                "signature": [
+                    "r": signature.r,
+                    "s": signature.s,
+                    "v": signature.v,
+                ],
+            ],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(CloseResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message ?? "Close failed")
+        }
+        return response
+    }
+
     // MARK: - Push Notifications
     
     /// POST /api/user/device-token - Register device token for push notifications

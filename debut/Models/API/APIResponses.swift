@@ -33,44 +33,36 @@ struct HealthResponse: Codable {
     let prices: PricesHealth?
     let announcement: Announcement?
     
-    // Network config (from root endpoint)
+    // Legacy backend health fields (optional; not used for HL perps funding)
     let chainId: Int?
     let usdmAddress: String?
     let depositAddress: String?
 }
 
-/// Network configuration for on-chain operations
+/// HyperEVM RPC configuration (separate from Hyperliquid L1 perps)
 struct NetworkConfig {
     let chainId: Int
-    let usdmAddress: String
-    let depositAddress: String
     let rpcUrl: String
     
-    init(from health: HealthResponse) throws {
-        guard let chainId = health.chainId,
-              let usdmAddress = health.usdmAddress,
-              let depositAddress = health.depositAddress else {
-            throw WalletError.missingNetworkConfig
-        }
+    init(chainId: Int, rpcUrl: String) {
         self.chainId = chainId
-        self.usdmAddress = usdmAddress
-        self.depositAddress = depositAddress
-        self.rpcUrl = NetworkConfig.rpcUrl(for: chainId)
+        self.rpcUrl = rpcUrl
     }
     
-    /// Get RPC URL for a given chain ID
+    /// Default HyperEVM mainnet
+    static var hyperEVM: NetworkConfig {
+        NetworkConfig(chainId: 999, rpcUrl: rpcUrl(for: 999))
+    }
+    
+    /// Get RPC URL for a given chain ID (HyperEVM only)
     static func rpcUrl(for chainId: Int) -> String {
         switch chainId {
-        case 4326:  // MegaETH Mainnet
-            return "https://mainnet.megaeth.com/rpc"
-        case 6342:  // MegaETH Testnet (carrot)
-            return "https://carrot.megaeth.com/rpc"
-        case 6343:  // MegaETH alternate
-            return "https://mainnet.megaeth.com/rpc"
-        case 64165: // Sonic Testnet
-            return "https://rpc.blaze.soniclabs.com"
+        case 999:  // HyperEVM Mainnet
+            return "https://rpc.hyperliquid.xyz/evm"
+        case 998:  // HyperEVM Testnet
+            return "https://rpc.hyperliquid-testnet.xyz/evm"
         default:
-            return "https://mainnet.megaeth.com/rpc"
+            return "https://rpc.hyperliquid.xyz/evm"
         }
     }
 }
@@ -90,7 +82,7 @@ enum WalletError: LocalizedError {
         case .missingNetworkConfig:
             return "Network configuration not available"
         case .insufficientBalance:
-            return "Insufficient USDM balance"
+            return "Insufficient balance"
         case .transactionRejected:
             return "Transaction cancelled"
         case .invalidAmount:
@@ -197,7 +189,7 @@ struct SpinTrade: Codable {
 
 struct SpinTradeData: Codable {}
 
-/// Response from POST /api/user/trade/random or /api/user/trade
+/// Response from hitone-api trade submit endpoints
 struct SpinResponse: Codable {
     let success: Bool
     let message: String
@@ -212,6 +204,52 @@ struct SpinResponse: Codable {
         }
         return trade
     }
+}
+
+/// EIP-712 action the backend prepared and expects the user wallet to sign.
+struct PreparedOpenTradeAction: Codable {
+    let kind: String
+    let typedData: EIP712TypedData
+}
+
+struct PreparedOpenTradePreview: Codable {
+    let asset: String
+    let direction: String
+    let leverage: Int
+    let betAmount: Double
+    let notional: Double
+    let size: Double
+    let markPrice: Double
+    let limitPrice: String
+}
+
+/// Response from POST /api/user/trade/open/prepare
+struct PrepareOpenTradeResponse: Codable {
+    let success: Bool
+    let message: String
+    let requestId: String
+    let expiresAt: Int64
+    let actions: [PreparedOpenTradeAction]
+    let preview: PreparedOpenTradePreview
+    let error: String?
+}
+
+struct PreparedCloseTradePreview: Codable {
+    let asset: String
+    let size: Double
+    let markPrice: Double
+    let limitPrice: String
+}
+
+/// Response from POST /api/user/trade/position/:positionId/close/prepare
+struct PrepareCloseTradeResponse: Codable {
+    let success: Bool
+    let message: String
+    let requestId: String
+    let expiresAt: Int64
+    let action: PreparedOpenTradeAction
+    let preview: PreparedCloseTradePreview
+    let error: String?
 }
 
 /// Response from POST /api/close
@@ -238,33 +276,6 @@ struct ClosedPositionData: Codable {
     let closePrice: Double?
     let realizedPnl: Double?
     let status: String?
-}
-
-/// Response from POST /api/user/trade/position/:positionId/add
-struct AddToPositionResponse: Codable {
-    let success: Bool
-    let message: String
-    let onChainConfirmed: Bool?
-    let position: PositionResponse?
-    let error: String?
-}
-
-/// Closed portion from sell-half response
-struct ClosedPortion: Codable {
-    let size: Double
-    let closePrice: Double
-    let realizedPnl: Double
-    let releasedCollateral: Double
-}
-
-/// Response from POST /api/user/trade/position/:positionId/sell-half
-struct SellHalfResponse: Codable {
-    let success: Bool
-    let message: String
-    let onChainConfirmed: Bool?
-    let closedPortion: ClosedPortion?
-    let remainingPosition: PositionResponse?
-    let error: String?
 }
 
 // MARK: - User Models
@@ -436,29 +447,12 @@ struct HistoryResponse: Codable {
     let limit: Int
 }
 
-// MARK: - Withdrawal Models
+// MARK: - Wallet Transaction Models (backend history)
 
-/// Request body for POST /api/user/withdraw
-struct WithdrawRequest: Codable {
-    let amount: Int  // Whole dollars only
-    let recipientAddress: String
-}
-
-/// Response from POST /api/user/withdraw
-struct WithdrawResponse: Codable {
-    let success: Bool
-    let message: String?
-    let txHash: String?
-    let error: String?
-}
-
-// MARK: - Wallet Transaction Models
-
-/// Transaction type for wallet history
+/// Transaction type for backend wallet history
 enum WalletTransactionType: String, Codable {
     case deposit = "deposit"
     case withdrawal = "withdrawal"
-    case spinDeposit = "spin_deposit"
     case tradePayout = "trade_payout"
 }
 
@@ -477,7 +471,7 @@ struct WalletTransaction: Codable, Identifiable {
     }
     
     var isDeposit: Bool {
-        type == .deposit || type == .spinDeposit
+        type == .deposit
     }
 }
 

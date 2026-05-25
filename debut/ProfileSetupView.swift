@@ -256,21 +256,6 @@ struct ProfileSetupView: View {
         
         Task {
             do {
-                // Upload profile image if selected (either from picker or Twitter)
-                if let image = selectedImage,
-                   let walletAddress = privyManager.embeddedWalletAddress {
-                    // Compress image
-                    if let imageData = image.jpegData(compressionQuality: 0.8) {
-                        _ = try await SupabaseManager.shared.uploadProfileImage(imageData, for: walletAddress)
-                        print("✅ Profile image uploaded")
-                    }
-                } else if let twitterImageUrl = privyManager.twitterProfileImageUrl,
-                          let walletAddress = privyManager.embeddedWalletAddress {
-                    // If no selected image but we have Twitter profile URL, save that URL directly
-                    try await SupabaseManager.shared.updateProfileImage(url: twitterImageUrl, for: walletAddress)
-                    print("✅ Twitter profile image URL saved")
-                }
-                
                 // Update username if provided
                 let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedUsername.isEmpty {

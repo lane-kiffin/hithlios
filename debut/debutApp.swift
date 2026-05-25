@@ -8,7 +8,6 @@
 import SwiftUI
 import Combine
 import UserNotifications
-import ActivityKit
 import AVKit
 
 /// AppState - Manages app-level state that's NOT related to authentication
@@ -35,13 +34,11 @@ class AppState: ObservableObject {
 struct debutApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var privyManager = PrivyManager.shared
-    @StateObject private var geoManager = GeoRestrictionManager.shared
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var showSplash = true
     @State private var minimumSplashTimeElapsed = false
     @State private var checksComplete = false
     @State private var speedrunMode = false
-    @State private var showGeoRestrictionAlert = false
 
     var body: some Scene {
         WindowGroup {
@@ -69,16 +66,6 @@ struct debutApp: App {
                         } else {
                             MainAppView(appState: appState)
                                 .environmentObject(privyManager)
-                                .environmentObject(geoManager)
-                                .sheet(isPresented: $showGeoRestrictionAlert) {
-                                    GeoRestrictionAlertView {
-                                        showGeoRestrictionAlert = false
-                                        geoManager.hasShownAlert = true
-                                    }
-                                    .presentationDetents([.medium])
-                                    .presentationDragIndicator(.visible)
-                                    .interactiveDismissDisabled(false)
-                                }
                         }
                     } else {
                         LoginView {
@@ -114,17 +101,6 @@ struct debutApp: App {
                 // Check if we can dismiss splash after minimum time
                 checkSplashDismissal()
             }
-            .onChange(of: showSplash) { oldValue, newValue in
-                // When splash dismisses, show geo restriction alert if needed (active users only)
-                if oldValue == true && newValue == false {
-                    if appState.userStatus == "active" && geoManager.isRestricted && !geoManager.hasShownAlert {
-                        // Small delay so MainAppView has time to render
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                            showGeoRestrictionAlert = true
-                        }
-                    }
-                }
-            }
             .task {
                 // Start minimum splash timer (3 seconds)
                 Task {
@@ -134,15 +110,14 @@ struct debutApp: App {
                     }
                 }
                 
-                // Check geo restriction in parallel with Privy init
-                // (result is applied later, only for active users, after profile fetch)
-                Task {
-                    await GeoRestrictionManager.shared.checkRegion()
-                }
-
                 // Initialize Privy AFTER first frame renders (non-blocking)
                 // This prevents blocking the launch screen
                 privyManager.ensureInitialized()
+                
+                // Live Hyperliquid prices (public data — connect before login)
+                print("🔗 Hyperliquid mainnet — API: \(HyperliquidConfig.apiUrl), WS: \(HyperliquidConfig.wsUrl)")
+                PriceFeedManager.shared.connect()
+                Task { await HyperliquidAssetCatalog.shared.loadIfNeeded() }
                 
                 // Set up token provider for BackendAPIManager
                 BackendAPIManager.shared.tokenProvider = {
@@ -150,11 +125,11 @@ struct debutApp: App {
                 }
             }
             .onAppear {
-                // Request Live Activities permission (non-blocking)
+                // Request notification permission (non-blocking)
                 Task {
                     let center = UNUserNotificationCenter.current()
                     let granted = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-                    print("Live Activities permission: \(granted ?? false)")
+                    print("Notifications permission: \(granted ?? false)")
                 }
             }
         }
@@ -187,8 +162,8 @@ struct debutApp: App {
                     }
                 }
                 
-                // Connect WebSocket for real-time prices from backend
-                PriceFeedManager.shared.connect()
+                // Reconnect price feed if it was torn down (e.g. background)
+                PriceFeedManager.shared.ensureConnected()
                 
                 // Check if this is a new user that needs profile setup
                 // Wait for token to be available and retry if needed
@@ -244,7 +219,7 @@ struct debutApp: App {
                                 // Waitlisted or banned - skip username check, go to status screen
                                 print("🚫 User status: \(status) - showing \(status) screen")
                             } else {
-                                // Active user - check username and apply geo restriction
+                                // Active user - check username
                                 let username = profile.user.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                                 let hasNoUsername = username.isEmpty
                                 
@@ -255,11 +230,7 @@ struct debutApp: App {
                                     print("⏭️ Skipping profile setup - username exists: '\(username)'")
                                 }
                                 
-                                // Apply geo restriction only for active users
-                                if GeoRestrictionManager.shared.isRestricted {
-                                    SlotGameState.demoMode = true
-                                    print("🌍 Geo restriction active for active user — demo mode enabled")
-                                }
+                                SlotGameState.demoMode = false
                             }
                         } else {
                             print("⚠️ Could not fetch profile after retries: \(lastError?.localizedDescription ?? "unknown error")")
@@ -281,9 +252,6 @@ struct debutApp: App {
                 
                 // Reset demo mode on logout
                 SlotGameState.demoMode = false
-                
-                // Disconnect WebSocket when logged out
-                PriceFeedManager.shared.disconnect()
             }
         }
     }

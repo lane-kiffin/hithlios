@@ -2,6 +2,57 @@ import SwiftUI
 import Combine
 import PrivySDK
 
+private indirect enum EIP712SDKValue: Encodable, Sendable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+    case bool(Bool)
+    case array([EIP712SDKValue])
+    case object([String: EIP712SDKValue])
+    case null
+    
+    init(_ value: Any) {
+        switch value {
+        case let string as String:
+            self = .string(string)
+        case let int as Int:
+            self = .int(int)
+        case let double as Double:
+            self = .double(double)
+        case let bool as Bool:
+            self = .bool(bool)
+        case let array as [Any]:
+            self = .array(array.map { EIP712SDKValue($0) })
+        case let object as [String: Any]:
+            self = .object(object.mapValues { EIP712SDKValue($0) })
+        case _ as NSNull:
+            self = .null
+        default:
+            self = .null
+        }
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value):
+            try container.encode(value)
+        case .int(let value):
+            try container.encode(value)
+        case .double(let value):
+            try container.encode(value)
+        case .bool(let value):
+            try container.encode(value)
+        case .array(let values):
+            try container.encode(values)
+        case .object(let values):
+            try container.encode(values)
+        case .null:
+            try container.encodeNil()
+        }
+    }
+}
+
 class PrivyManager: ObservableObject {
     static let shared = PrivyManager()
     
@@ -476,76 +527,57 @@ class PrivyManager: ObservableObject {
         return authenticatedUser.embeddedEthereumWallets.first
     }
     
-    /// Sign an ERC20 transfer transaction using the embedded wallet
-    /// - Parameters:
-    ///   - to: Contract address (USDM token)
-    ///   - data: Encoded transfer call data
-    ///   - chainId: Chain ID (integer)
-    /// - Returns: Signed transaction hex string
-    func signTransaction(_ transactionParams: [String: Any]) async throws -> String {
+    // MARK: - EIP-712 Typed Data Signing (for Hyperliquid)
+    
+    /// Sign EIP-712 typed data using the embedded wallet
+    /// Used for Hyperliquid L1 actions (orders, cancels, etc.)
+    /// - Parameter typedData: EIP-712 typed data structure
+    /// - Returns: Signature as hex string (0x-prefixed, 65 bytes: r + s + v)
+    func signTypedData(_ typedData: EIP712TypedData) async throws -> HyperliquidSignature {
         guard let wallet = await getEmbeddedWallet() else {
             throw WalletError.walletNotConnected
         }
         
-        print("🔐 Signing transaction with embedded wallet...")
+        print("🔐 Signing EIP-712 typed data with embedded wallet...")
         print("   Wallet address: \(wallet.address)")
-        print("   Transaction params: \(transactionParams)")
+        print("   Domain: \(typedData.domain.name)")
+        print("   Primary type: \(typedData.primaryType)")
         
         do {
             let provider = wallet.provider
             
-            guard let to = transactionParams["to"] as? String,
-                  let data = transactionParams["data"] as? String else {
-                throw WalletError.signingFailed("Missing required transaction parameters")
-            }
-            
-            let chainIdHex = (transactionParams["chainId"] as? String) ?? "0x10e6"
-            let chainIdInt = Int(chainIdHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 4326
-            
-            let nonceHex = (transactionParams["nonce"] as? String) ?? "0x0"
-            let nonceInt = Int(nonceHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
-            
-            let gasLimitHex = (transactionParams["gas"] as? String) ?? "0x30d40"
-            let gasLimitInt = Int(gasLimitHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 200_000
-            
-            let maxFeeHex = (transactionParams["maxFeePerGas"] as? String) ?? "0x0"
-            let maxFeeInt = Int(maxFeeHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
-            
-            let maxPriorityFeeHex = (transactionParams["maxPriorityFeePerGas"] as? String) ?? "0x0"
-            let maxPriorityFeeInt = Int(maxPriorityFeeHex.replacingOccurrences(of: "0x", with: ""), radix: 16) ?? 0
-            
-            // Explicit type annotation avoids "cannot infer contextual base" on older SDKs.
-            let nonceQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(nonceInt)
-            let valueQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(0)
-            let chainIdQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(chainIdInt)
-            let gasLimitQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(gasLimitInt)
-            let maxFeeQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(maxFeeInt)
-            let maxPriorityFeeQuantity: EthereumRpcRequest.UnsignedEthTransaction.Quantity = .int(maxPriorityFeeInt)
-            
-            print("🔐 Typed tx fields: chainId=\(chainIdInt), nonce=\(nonceInt), gasLimit=\(gasLimitInt)")
-            
-            // Use typed API so gasLimit is actually encoded in the signed tx.
-            let tx = EthereumRpcRequest.UnsignedEthTransaction(
-                from: wallet.address,
-                to: to,
-                nonce: nonceQuantity,
-                gasLimit: gasLimitQuantity,
-                gasPrice: nil,
-                data: data,
-                value: valueQuantity,
-                chainId: chainIdQuantity,
-                type: 2,
-                maxFeePerGas: maxFeeQuantity,
-                maxPriorityFeePerGas: maxPriorityFeeQuantity
+            let sdkDomain = EthereumRpcRequest.EIP712TypedData.EIP712Domain(
+                name: typedData.domain.name,
+                version: typedData.domain.version,
+                chainId: typedData.domain.chainId,
+                verifyingContract: typedData.domain.verifyingContract
             )
             
-            let signedTx = try await provider.request(.ethSignTransaction(transaction: tx))
+            let sdkTypes = typedData.types.mapValues { fields in
+                fields.map { EthereumRpcRequest.EIP712TypedData.EIP712Type($0.name, type: $0.type) }
+            }
             
-            print("✅ Transaction signed successfully")
-            return signedTx
+            let sdkMessage = typedData.message.mapValues { EIP712SDKValue($0.value) }
+            let sdkTypedData = EthereumRpcRequest.EIP712TypedData(
+                domain: sdkDomain,
+                primaryType: typedData.primaryType,
+                types: sdkTypes,
+                message: sdkMessage
+            )
+            
+            // Use eth_signTypedData_v4 via the provider
+            // The Privy SDK provider supports standard Ethereum RPC methods
+            let signature = try await provider.request(
+                try .ethSignTypedDataV4(address: wallet.address, typedData: sdkTypedData)
+            )
+            
+            print("✅ EIP-712 signature obtained: \(signature.prefix(20))...")
+            
+            // Parse signature into r, s, v components for Hyperliquid
+            return try HyperliquidSignature.fromHex(signature)
             
         } catch {
-            print("❌ Transaction signing failed: \(error)")
+            print("❌ EIP-712 signing failed: \(error)")
             
             let errorMessage = error.localizedDescription.lowercased()
             
@@ -553,92 +585,14 @@ class PrivyManager: ObservableObject {
                 throw WalletError.transactionRejected
             }
             
-            if errorMessage.contains("insufficient") {
-                throw WalletError.insufficientBalance
-            }
-            
             throw WalletError.signingFailed(error.localizedDescription)
         }
     }
     
-    /// Sign and submit a deposit transaction for spinning
-    /// - Parameters:
-    ///   - amount: Amount in whole dollars (1-100)
-    ///   - side: Optional side preference (LONG/SHORT)
-    /// - Returns: SpinResponse from backend
-    func signAndSubmitSpin(amount: Int, side: String? = nil) async throws -> SpinResponse {
-        guard let walletAddress = embeddedWalletAddress else {
-            throw WalletError.walletNotConnected
-        }
-        
-        // Validate amount
-        guard amount >= AppConfig.minDepositAmount && amount <= AppConfig.maxDepositAmount else {
-            throw WalletError.invalidAmount
-        }
-        
-        print("💫 Starting deposit-to-spin flow...")
-        print("   Amount: $\(amount)")
-        print("   Wallet: \(walletAddress.prefix(10))...")
-        
-        // 1. Build transaction parameters
-        let txParams = try await WalletService.shared.buildTransactionParams(
-            amount: amount,
-            walletAddress: walletAddress
-        )
-        
-        // 2. Sign the transaction
-        let signedTx = try await signTransaction(txParams)
-        
-        // 3. Submit to backend
-        print("📤 Submitting signed transaction to backend...")
-        let response = try await BackendAPIManager.shared.spin(signedTx: signedTx, side: side)
-        
-        // 4. Refresh on-chain balance
-        Task {
-            await WalletService.shared.refreshBalance(for: walletAddress)
-        }
-        
-        return response
-    }
-    
-    /// Sign and submit a double-down transaction
-    /// - Parameters:
-    ///   - positionId: The position to add to
-    ///   - amount: Amount in whole dollars (1-100)
-    /// - Returns: AddToPositionResponse from backend
-    func signAndAddToPosition(positionId: String, amount: Int) async throws -> AddToPositionResponse {
-        guard let walletAddress = embeddedWalletAddress else {
-            throw WalletError.walletNotConnected
-        }
-        
-        // Validate amount
-        guard amount >= AppConfig.minDepositAmount && amount <= AppConfig.maxDepositAmount else {
-            throw WalletError.invalidAmount
-        }
-        
-        print("💫 Starting double-down flow...")
-        print("   Position: \(positionId.prefix(8))...")
-        print("   Amount: $\(amount)")
-        
-        // 1. Build transaction parameters
-        let txParams = try await WalletService.shared.buildTransactionParams(
-            amount: amount,
-            walletAddress: walletAddress
-        )
-        
-        // 2. Sign the transaction
-        let signedTx = try await signTransaction(txParams)
-        
-        // 3. Submit to backend
-        print("📤 Submitting signed transaction for double-down...")
-        let response = try await BackendAPIManager.shared.addToPosition(positionId: positionId, signedTx: signedTx)
-        
-        // 4. Refresh on-chain balance
-        Task {
-            await WalletService.shared.refreshBalance(for: walletAddress)
-        }
-        
-        return response
+    /// Sign a precomputed 32-byte Hyperliquid EIP-712 digest.
+    /// Quarantined: live execution is routed through hitone-api server signing.
+    func signHyperliquidDigest(_ digest: Data) async throws -> HyperliquidSignature {
+        throw WalletError.signingFailed("Native Hyperliquid signing is disabled. Trades execute via hitone-api.")
     }
     
     /// Log out the current user

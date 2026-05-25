@@ -10,7 +10,7 @@ import SwiftUI
 import WidgetKit
 
 struct LiveActivityWidgetControl: ControlWidget {
-    static let kind: String = "one.hit.debut.LiveActivityWidget"
+    static let kind: String = "one.hitone.debut.LiveActivityWidget"
 
     var body: some ControlWidgetConfiguration {
         AppIntentControlConfiguration(

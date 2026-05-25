@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@nktkas/hyperliquid": "^0.32.2"
+  }
+}

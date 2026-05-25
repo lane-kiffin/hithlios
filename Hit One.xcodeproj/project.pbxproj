@@ -8,14 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		B332F1592EEB99AC00C87321 /* Privy in Frameworks */ = {isa = PBXBuildFile; productRef = B332F1582EEB99AC00C87321 /* Privy */; };
-		B332F16B2EEBAD5200C87321 /* Functions in Frameworks */ = {isa = PBXBuildFile; productRef = B332F16A2EEBAD5200C87321 /* Functions */; };
-		B332F16D2EEBAD5200C87321 /* PostgREST in Frameworks */ = {isa = PBXBuildFile; productRef = B332F16C2EEBAD5200C87321 /* PostgREST */; };
-		B332F16F2EEBAD5200C87321 /* Realtime in Frameworks */ = {isa = PBXBuildFile; productRef = B332F16E2EEBAD5200C87321 /* Realtime */; };
-		B332F1712EEBAD5200C87321 /* Storage in Frameworks */ = {isa = PBXBuildFile; productRef = B332F1702EEBAD5200C87321 /* Storage */; };
-		B332F1732EEBAD5200C87321 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = B332F1722EEBAD5200C87321 /* Supabase */; };
-		B332F18A2EEBD2CF00C87321 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B332F1892EEBD2CE00C87321 /* WidgetKit.framework */; };
-		B332F18C2EEBD2CF00C87321 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B332F18B2EEBD2CF00C87321 /* SwiftUI.framework */; };
-		B332F19D2EEBD2CF00C87321 /* LiveActivityWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -33,36 +25,12 @@
 			remoteGlobalIDString = B332F1202EEB96C100C87321;
 			remoteInfo = debut;
 		};
-		B332F19B2EEBD2CF00C87321 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = B332F1192EEB96C100C87321 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = B332F1862EEBD2CE00C87321;
-			remoteInfo = LiveActivityWidgetExtension;
-		};
 /* End PBXContainerItemProxy section */
-
-/* Begin PBXCopyFilesBuildPhase section */
-		B332F1A22EEBD2CF00C87321 /* Embed Foundation Extensions */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "";
-			dstSubfolderSpec = 13;
-			files = (
-				B332F19D2EEBD2CF00C87321 /* LiveActivityWidgetExtension.appex in Embed Foundation Extensions */,
-			);
-			name = "Embed Foundation Extensions";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		B332F1212EEB96C100C87321 /* Hit One.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Hit One.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B332F12E2EEB96C200C87321 /* debutTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = debutTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B332F1382EEB96C200C87321 /* debutUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = debutUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivityWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		B332F1892EEBD2CE00C87321 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
-		B332F18B2EEBD2CF00C87321 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -73,71 +41,6 @@
 			);
 			target = B332F1202EEB96C100C87321 /* Hit One */;
 		};
-		B332F1A12EEBD2CF00C87321 /* Exceptions for "LiveActivityWidget" folder in "LiveActivityWidgetExtension" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				AppIntent.swift,
-				Info.plist,
-				LiveActivityWidget.swift,
-				LiveActivityWidgetControl.swift,
-			);
-			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
-		};
-		B332F1AD2EEBD39200C87321 /* Exceptions for "debut" folder in "LiveActivityWidgetExtension" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				App/DependencyContainer.swift,
-				BackendAPIManager.swift,
-				BetControls.swift,
-				debutApp.swift,
-				DepositWithdrawView.swift,
-				FeedView.swift,
-				HapticManager.swift,
-				HistoryView.swift,
-				Info.plist,
-				LeaderboardView.swift,
-				LiveActivityManager.swift,
-				LoginGradient.metal,
-				LoginView.swift,
-				MainAppView.swift,
-				Models/UserProfile.swift,
-				NotificationManager.swift,
-				ParticleEffectView.swift,
-				PriceFeedManager.swift,
-				PrivyManager.swift,
-				ProfileSetupView.swift,
-				ProfileView.swift,
-				Protocols/TradingAPI.swift,
-				Services/AdvancedHaptics.swift,
-				Services/GameViewClipGenerator.swift,
-				Services/HypeClipGenerator.swift,
-				Services/MotionManager.swift,
-				Services/OrientationManager.swift,
-				Services/SlotMachineClipGenerator.swift,
-				Services/SpatialAudioManager.swift,
-				Services/StreakManager.swift,
-				Services/TimerManager.swift,
-				Services/WalletService.swift,
-				SettingsView.swift,
-				SkeletonView.swift,
-				SlotMachine.swift,
-				State/SlotGameState.swift,
-				SupabaseManager.swift,
-				TradePnLCardView.swift,
-				TradeRecapView.swift,
-				TradeReplayView.swift,
-				TradingChart.swift,
-				Views/BannedView.swift,
-				Views/Components/LiquidMetalNumbers.swift,
-				Views/Components/PremiumEffects.swift,
-				Views/ReferralsView.swift,
-				Views/ShareCard/ShareCardViews.swift,
-				Views/StreakPunchCardView.swift,
-				Views/WaitlistView.swift,
-				Views/WalletView.swift,
-			);
-			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
-		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -145,7 +48,6 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				B332F1522EEB97C700C87321 /* Exceptions for "debut" folder in "Hit One" target */,
-				B332F1AD2EEBD39200C87321 /* Exceptions for "debut" folder in "LiveActivityWidgetExtension" target */,
 			);
 			path = debut;
 			sourceTree = "<group>";
@@ -160,14 +62,6 @@
 			path = debutUITests;
 			sourceTree = "<group>";
 		};
-		B332F18D2EEBD2CF00C87321 /* LiveActivityWidget */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				B332F1A12EEBD2CF00C87321 /* Exceptions for "LiveActivityWidget" folder in "LiveActivityWidgetExtension" target */,
-			);
-			path = LiveActivityWidget;
-			sourceTree = "<group>";
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -175,12 +69,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B332F16D2EEBAD5200C87321 /* PostgREST in Frameworks */,
-				B332F16B2EEBAD5200C87321 /* Functions in Frameworks */,
-				B332F1732EEBAD5200C87321 /* Supabase in Frameworks */,
 				B332F1592EEB99AC00C87321 /* Privy in Frameworks */,
-				B332F1712EEBAD5200C87321 /* Storage in Frameworks */,
-				B332F16F2EEBAD5200C87321 /* Realtime in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -198,15 +87,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B332F1842EEBD2CE00C87321 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-				B332F18C2EEBD2CF00C87321 /* SwiftUI.framework in Frameworks */,
-				B332F18A2EEBD2CF00C87321 /* WidgetKit.framework in Frameworks */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -216,8 +96,6 @@
 				B332F1232EEB96C100C87321 /* debut */,
 				B332F1312EEB96C200C87321 /* debutTests */,
 				B332F13B2EEB96C200C87321 /* debutUITests */,
-				B332F18D2EEBD2CF00C87321 /* LiveActivityWidget */,
-				B332F1882EEBD2CE00C87321 /* Frameworks */,
 				B332F1222EEB96C100C87321 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -228,18 +106,8 @@
 				B332F1212EEB96C100C87321 /* Hit One.app */,
 				B332F12E2EEB96C200C87321 /* debutTests.xctest */,
 				B332F1382EEB96C200C87321 /* debutUITests.xctest */,
-				B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		B332F1882EEBD2CE00C87321 /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				B332F1892EEBD2CE00C87321 /* WidgetKit.framework */,
-				B332F18B2EEBD2CF00C87321 /* SwiftUI.framework */,
-			);
-			name = Frameworks;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -252,12 +120,10 @@
 				B332F11D2EEB96C100C87321 /* Sources */,
 				B332F11E2EEB96C100C87321 /* Frameworks */,
 				B332F11F2EEB96C100C87321 /* Resources */,
-				B332F1A22EEBD2CF00C87321 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				B332F19C2EEBD2CF00C87321 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				B332F1232EEB96C100C87321 /* debut */,
@@ -265,11 +131,6 @@
 			name = "Hit One";
 			packageProductDependencies = (
 				B332F1582EEB99AC00C87321 /* Privy */,
-				B332F16A2EEBAD5200C87321 /* Functions */,
-				B332F16C2EEBAD5200C87321 /* PostgREST */,
-				B332F16E2EEBAD5200C87321 /* Realtime */,
-				B332F1702EEBAD5200C87321 /* Storage */,
-				B332F1722EEBAD5200C87321 /* Supabase */,
 			);
 			productName = debut;
 			productReference = B332F1212EEB96C100C87321 /* Hit One.app */;
@@ -321,29 +182,6 @@
 			productReference = B332F1382EEB96C200C87321 /* debutUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = B332F19E2EEBD2CF00C87321 /* Build configuration list for PBXNativeTarget "LiveActivityWidgetExtension" */;
-			buildPhases = (
-				B332F1832EEBD2CE00C87321 /* Sources */,
-				B332F1842EEBD2CE00C87321 /* Frameworks */,
-				B332F1852EEBD2CE00C87321 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				B332F1232EEB96C100C87321 /* debut */,
-				B332F18D2EEBD2CF00C87321 /* LiveActivityWidget */,
-			);
-			name = LiveActivityWidgetExtension;
-			packageProductDependencies = (
-			);
-			productName = LiveActivityWidgetExtension;
-			productReference = B332F1872EEBD2CE00C87321 /* LiveActivityWidgetExtension.appex */;
-			productType = "com.apple.product-type.app-extension";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -365,9 +203,6 @@
 						CreatedOnToolsVersion = 26.0.1;
 						TestTargetID = B332F1202EEB96C100C87321;
 					};
-					B332F1862EEBD2CE00C87321 = {
-						CreatedOnToolsVersion = 26.0.1;
-					};
 				};
 			};
 			buildConfigurationList = B332F11C2EEB96C100C87321 /* Build configuration list for PBXProject "Hit One" */;
@@ -381,7 +216,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				B332F1572EEB99AC00C87321 /* XCRemoteSwiftPackageReference "privy-ios" */,
-				B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B332F1222EEB96C100C87321 /* Products */;
@@ -391,7 +225,6 @@
 				B332F1202EEB96C100C87321 /* Hit One */,
 				B332F12D2EEB96C200C87321 /* debutTests */,
 				B332F1372EEB96C200C87321 /* debutUITests */,
-				B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -412,13 +245,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B332F1362EEB96C200C87321 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		B332F1852EEBD2CE00C87321 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -449,13 +275,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B332F1832EEBD2CE00C87321 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -468,11 +287,6 @@
 			isa = PBXTargetDependency;
 			target = B332F1202EEB96C100C87321 /* Hit One */;
 			targetProxy = B332F1392EEB96C200C87321 /* PBXContainerItemProxy */;
-		};
-		B332F19C2EEBD2CF00C87321 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = B332F1862EEBD2CE00C87321 /* LiveActivityWidgetExtension */;
-			targetProxy = B332F19B2EEBD2CF00C87321 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -608,7 +422,7 @@
 				CODE_SIGN_ENTITLEMENTS = debut/debut.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = HU8F8FVF9G;
+				DEVELOPMENT_TEAM = RX6KNBC4M7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = debut/Info.plist;
@@ -624,7 +438,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debut;
+				PRODUCT_BUNDLE_IDENTIFIER = one.hitone.debut;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -644,7 +458,7 @@
 				CODE_SIGN_ENTITLEMENTS = debut/debut.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = HU8F8FVF9G;
+				DEVELOPMENT_TEAM = RX6KNBC4M7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = debut/Info.plist;
@@ -660,7 +474,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debut;
+				PRODUCT_BUNDLE_IDENTIFIER = one.hitone.debut;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -756,70 +570,6 @@
 			};
 			name = Release;
 		};
-		B332F19F2EEBD2CF00C87321 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = HU8F8FVF9G;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = LiveActivityWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_PREPROCESS = NO;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debut.LiveActivityWidget;
-				PRODUCT_MODULE_NAME = LiveActivityWidgetExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		B332F1A02EEBD2CF00C87321 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = HU8F8FVF9G;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = LiveActivityWidget/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = LiveActivityWidget;
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_PREPROCESS = NO;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = one.hit.debut.LiveActivityWidget;
-				PRODUCT_MODULE_NAME = LiveActivityWidgetExtension;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -859,15 +609,6 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		B332F19E2EEBD2CF00C87321 /* Build configuration list for PBXNativeTarget "LiveActivityWidgetExtension" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				B332F19F2EEBD2CF00C87321 /* Debug */,
-				B332F1A02EEBD2CF00C87321 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -879,14 +620,6 @@
 				minimumVersion = 2.7.1;
 			};
 		};
-		B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/supabase/supabase-swift";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.5.1;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -894,31 +627,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B332F1572EEB99AC00C87321 /* XCRemoteSwiftPackageReference "privy-ios" */;
 			productName = Privy;
-		};
-		B332F16A2EEBAD5200C87321 /* Functions */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */;
-			productName = Functions;
-		};
-		B332F16C2EEBAD5200C87321 /* PostgREST */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */;
-			productName = PostgREST;
-		};
-		B332F16E2EEBAD5200C87321 /* Realtime */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */;
-			productName = Realtime;
-		};
-		B332F1702EEBAD5200C87321 /* Storage */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */;
-			productName = Storage;
-		};
-		B332F1722EEBAD5200C87321 /* Supabase */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B332F1692EEBAD5200C87321 /* XCRemoteSwiftPackageReference "supabase-swift" */;
-			productName = Supabase;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

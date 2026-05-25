@@ -2,7 +2,7 @@ import SwiftUI
 
 struct BetControls: View {
     @ObservedObject var gameState: SlotGameState
-    var userId: String? // For Supabase tracking
+    var userId: String?
     
     @State private var buttonScale: CGFloat = 1.0
     @State private var glowPulse: CGFloat = 0.5
@@ -118,9 +118,9 @@ struct BetControls: View {
                 
                 Spacer()
                 
-                // Bet amount on right
+                // Trade amount on right
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text("BET AMOUNT")
+                    Text("TRADE AMOUNT")
                         .font(.system(size: AdaptiveLayout.tinyTextSize, weight: .bold, design: .rounded))
                         .tracking(1)
                         .foregroundColor(.white.opacity(0.4))

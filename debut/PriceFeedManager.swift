@@ -2,49 +2,72 @@ import Foundation
 import Combine
 
 // MARK: - Price Feed Manager
-// Uses Backend WebSocket exclusively for real-time prices
-// Backend (hitone-server) handles all price feeds from venue adapter
+// Hyperliquid WebSocket allMids + REST bootstrap for live prices and 24h change
+@MainActor
 class PriceFeedManager: ObservableObject {
     static let shared = PriceFeedManager()
     
-    // Published prices - dynamically populated from backend
-    @Published var prices: [String: Double] = [:]
-    
-    @Published var isConnected = false
-    @Published var lastUpdate: Date?
+    @Published private(set) var prices: [String: Double] = [:]
+    @Published private(set) var dayChangePercent: [String: Double] = [:]
+    @Published private(set) var isConnected = false
+    @Published private(set) var lastUpdate: Date?
+    @Published private(set) var isRefreshing = false
     
     private var webSocketTask: URLSessionWebSocketTask?
-    private var session: URLSession?
+    private nonisolated(unsafe) var session: URLSession?
     private var reconnectTimer: Timer?
     private var pingTimer: Timer?
+    private var statsRefreshTimer: Timer?
     
-    // Backend WebSocket - loaded from centralized config
-    private var backendWsURL: String { AppConfig.websocketURL }
+    private var hyperliquidWsURL: String { HyperliquidConfig.wsUrl }
     
-    private init() {
-        // Prices are populated dynamically from backend WebSocket
-        // No hardcoded fallback prices - trust the backend
+    private init() {}
+    
+    // MARK: - Public API
+    
+    func ensureConnected() {
+        connect()
     }
     
-    // MARK: - Update Price (called from BackendAPIManager)
-    func updatePrice(asset: String, price: Double) {
-        DispatchQueue.main.async {
-            self.prices[asset] = price
-            self.lastUpdate = Date()
-        }
-    }
-    
-    // Update all prices at once
-    func updatePrices(_ newPrices: [String: Double]) {
-        DispatchQueue.main.async {
-            for (asset, price) in newPrices {
-                self.prices[asset] = price
+    func refreshMarketData() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        
+        do {
+            let client = HyperliquidClient.shared
+            if client.assetMetas.isEmpty {
+                _ = try await client.fetchMeta()
             }
-            self.lastUpdate = Date()
+            
+            let mids = try await client.fetchAllMids()
+            applyMids(mids)
+            
+            let metaCtx = try await client.fetchMetaAndAssetCtxs()
+            applyDayChanges(universe: metaCtx.universe, contexts: metaCtx.assetCtxs)
+            HyperliquidAssetCatalog.shared.rebuild(universe: metaCtx.universe, contexts: metaCtx.assetCtxs)
+            
+            lastUpdate = Date()
+        } catch {
+            print("⚠️ Failed to refresh market data: \(error.localizedDescription)")
         }
+    }
+    
+    func getPrice(for asset: String) -> Double {
+        prices[asset] ?? 0
+    }
+    
+    func dayChange(for asset: String) -> Double? {
+        dayChangePercent[asset]
+    }
+    
+    func hasPrice(for asset: String) -> Bool {
+        if let price = prices[asset], price > 0 { return true }
+        return false
     }
     
     // MARK: - Connect
+    
     func connect() {
         guard webSocketTask == nil else { return }
         
@@ -52,7 +75,7 @@ class PriceFeedManager: ObservableObject {
         configuration.waitsForConnectivity = true
         session = URLSession(configuration: configuration)
         
-        guard let url = URL(string: backendWsURL) else {
+        guard let url = URL(string: hyperliquidWsURL) else {
             print("Invalid WebSocket URL")
             return
         }
@@ -62,18 +85,20 @@ class PriceFeedManager: ObservableObject {
         
         receiveMessage()
         startPingTimer()
+        startStatsRefreshTimer()
+        subscribeToAllMids()
         
-        DispatchQueue.main.async {
-            self.isConnected = true
-        }
+        isConnected = true
+        print("🟢 Connected to Hyperliquid WebSocket for prices")
         
-        print("🟢 Connected to Backend WebSocket for prices")
+        Task { await refreshMarketData() }
     }
     
-    // MARK: - Disconnect
     func disconnect() {
         pingTimer?.invalidate()
         pingTimer = nil
+        statsRefreshTimer?.invalidate()
+        statsRefreshTimer = nil
         reconnectTimer?.invalidate()
         reconnectTimer = nil
         
@@ -81,139 +106,148 @@ class PriceFeedManager: ObservableObject {
         webSocketTask = nil
         session = nil
         
-        DispatchQueue.main.async {
-            self.isConnected = false
-        }
-        
-        print("🔴 Disconnected from Backend WebSocket")
+        isConnected = false
+        print("🔴 Disconnected from Hyperliquid WebSocket")
     }
     
-    // MARK: - Receive Messages
+    // MARK: - WebSocket
+    
+    private func subscribeToAllMids() {
+        let subscribeMessage: [String: Any] = [
+            "method": "subscribe",
+            "subscription": ["type": "allMids"]
+        ]
+        
+        guard let data = try? JSONSerialization.data(withJSONObject: subscribeMessage),
+              let jsonString = String(data: data, encoding: .utf8) else { return }
+        
+        webSocketTask?.send(.string(jsonString)) { error in
+            if let error = error {
+                print("❌ Failed to subscribe to allMids: \(error)")
+            } else {
+                print("📊 Subscribed to Hyperliquid allMids")
+            }
+        }
+    }
+    
     private func receiveMessage() {
         webSocketTask?.receive { [weak self] result in
-            switch result {
-            case .success(let message):
-                switch message {
-                case .string(let text):
-                    self?.handleMessage(text)
-                case .data(let data):
-                    if let text = String(data: data, encoding: .utf8) {
-                        self?.handleMessage(text)
-                    }
-                @unknown default:
-                    break
-                }
-                // Continue receiving
-                self?.receiveMessage()
-                
-            case .failure(let error):
-                print("❌ WebSocket error: \(error.localizedDescription)")
-                self?.handleDisconnect()
-            }
-        }
-    }
-    
-    // MARK: - Handle Price Message
-    private func handleMessage(_ text: String) {
-        guard let data = text.data(using: .utf8) else { return }
-        
-        do {
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                
-                // Backend format: { "type": "prices", "data": { "ETH": 2500.50, "BTC": 100000, ... } }
-                if let type = json["type"] as? String, type == "prices",
-                   let priceData = json["data"] as? [String: Double] {
-                    DispatchQueue.main.async {
-                        for (key, price) in priceData {
-                            // Backend sends clean asset names (ETH, BTC, etc.)
-                            // Also handle legacy "-PERP" suffix just in case
-                            let asset = key.replacingOccurrences(of: "-PERP", with: "")
-                            self.prices[asset] = price
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success(let message):
+                    switch message {
+                    case .string(let text):
+                        self.handleMessage(text)
+                    case .data(let data):
+                        if let text = String(data: data, encoding: .utf8) {
+                            self.handleMessage(text)
                         }
-                        self.lastUpdate = Date()
+                    @unknown default:
+                        break
                     }
-                    return
-                }
-                
-                // Backend pong
-                if let type = json["type"] as? String, type == "pong" {
-                    return
-                }
-                
-                // Backend position_closed event
-                if let type = json["type"] as? String, type == "position_closed",
-                   let positionData = json["data"] as? [String: Any] {
-                    DispatchQueue.main.async {
-                        NotificationCenter.default.post(
-                            name: Notification.Name("positionClosed"),
-                            object: nil,
-                            userInfo: positionData
-                        )
-                    }
-                    return
+                    self.receiveMessage()
+                case .failure(let error):
+                    print("❌ WebSocket error: \(error.localizedDescription)")
+                    self.handleDisconnect()
                 }
             }
-        } catch {
-            print("❌ Failed to parse WebSocket message: \(error)")
         }
     }
     
-    // MARK: - Ping/Pong to keep alive
+    private func handleMessage(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        
+        if let channel = json["channel"] as? String, channel == "allMids",
+           let channelData = json["data"] as? [String: Any],
+           let mids = channelData["mids"] as? [String: String] {
+            applyMids(mids)
+            lastUpdate = Date()
+            return
+        }
+        
+        if let method = json["method"] as? String, method == "subscribe" {
+            print("✅ Hyperliquid subscription confirmed")
+            return
+        }
+        
+        if json["channel"] as? String == "pong" { return }
+        
+        if let error = json["error"] as? String {
+            print("❌ Hyperliquid WebSocket error: \(error)")
+        }
+    }
+    
+    // MARK: - Apply Updates
+    
+    private func applyMids(_ mids: [String: String]) {
+        for (hlAsset, priceStr) in mids {
+            guard let price = Double(priceStr) else { continue }
+            prices[hlAsset] = price
+        }
+    }
+    
+    private func applyDayChanges(universe: [HLAssetMeta], contexts: [HLAssetContext]) {
+        for (index, meta) in universe.enumerated() {
+            guard meta.isActive, index < contexts.count else { continue }
+            let ctx = contexts[index]
+            guard let markPx = Double(ctx.markPx),
+                  let prevDayPx = Double(ctx.prevDayPx),
+                  let pct = HyperliquidAssets.dayChangePercent(markPx: markPx, prevDayPx: prevDayPx) else { continue }
+            
+            dayChangePercent[meta.name] = pct
+            prices[meta.name] = markPx
+        }
+    }
+    
+    // MARK: - Timers
+    
     private func startPingTimer() {
         pingTimer?.invalidate()
-        pingTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            self?.sendPing()
+        pingTimer = Timer.scheduledTimer(withTimeInterval: AppConfig.websocketPingInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sendPing() }
+        }
+    }
+    
+    private func startStatsRefreshTimer() {
+        statsRefreshTimer?.invalidate()
+        statsRefreshTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refreshMarketData() }
         }
     }
     
     private func sendPing() {
-        // Backend expects JSON ping
-        let pingMessage = "{\"type\":\"ping\"}"
-        webSocketTask?.send(.string(pingMessage)) { [weak self] error in
-            if let error = error {
-                print("Ping failed: \(error)")
-                self?.handleDisconnect()
+        webSocketTask?.send(.string("{\"method\":\"ping\"}")) { [weak self] error in
+            if error != nil {
+                Task { @MainActor in self?.handleDisconnect() }
             }
         }
     }
     
-    // MARK: - Reconnection
     private func handleDisconnect() {
-        DispatchQueue.main.async {
-            self.isConnected = false
-        }
-        
+        isConnected = false
         webSocketTask = nil
         
-        // Auto-reconnect after 3 seconds
         reconnectTimer?.invalidate()
-        reconnectTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
-            print("🔄 Attempting to reconnect...")
-            self?.connect()
+        reconnectTimer = Timer.scheduledTimer(withTimeInterval: AppConfig.websocketReconnectDelay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                print("🔄 Attempting price feed reconnect...")
+                self?.connect()
+            }
         }
-    }
-    
-    // MARK: - Get Current Price
-    func getPrice(for asset: String) -> Double {
-        return prices[asset] ?? 0
-    }
-    
-    // MARK: - Check if price is available
-    func hasPrice(for asset: String) -> Bool {
-        return prices[asset] != nil && prices[asset]! > 0
     }
 }
 
-// MARK: - Price Display Helper
+// MARK: - Formatting
+
 extension PriceFeedManager {
     func formattedPrice(for asset: String) -> String {
-        let price = getPrice(for: asset)
-        if price < 1 {
-            return String(format: "$%.4f", price)
-        } else if price < 100 {
-            return String(format: "$%.2f", price)
-        } else {
-            return String(format: "$%.2f", price)
-        }
+        TradeFormatters.formatPrice(getPrice(for: asset))
+    }
+    
+    func formattedDayChange(for asset: String) -> String? {
+        guard let pct = dayChange(for: asset) else { return nil }
+        return TradeFormatters.formatPercent(pct)
     }
 }

@@ -53,8 +53,17 @@ class GeoRestrictionManager: ObservableObject {
     // MARK: - Init
     
     private init() {
-        // Load cached result immediately for instant UI
-        loadCachedResult()
+        clearCachedRestriction()
+    }
+    
+    /// Clear any persisted geo restriction state (geo block is currently disabled).
+    func clearCachedRestriction() {
+        isRestricted = false
+        hasChecked = true
+        UserDefaults.standard.removeObject(forKey: Self.cachedCountryCodeKey)
+        UserDefaults.standard.removeObject(forKey: Self.cachedCountryNameKey)
+        UserDefaults.standard.removeObject(forKey: Self.cachedIsRestrictedKey)
+        UserDefaults.standard.removeObject(forKey: Self.hasCachedResultKey)
     }
     
     // MARK: - Public API

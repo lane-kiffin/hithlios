@@ -90,7 +90,7 @@ struct SettingsView: View {
                         }
                         
                         // Bet Presets Section
-                        settingsSection(title: "BET PRESETS") {
+                        settingsSection(title: "TRADE AMOUNT PRESETS") {
                             BetPresetsSettingsRow(settings: settings)
                         }
                         

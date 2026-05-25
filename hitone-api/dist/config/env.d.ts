@@ -1,0 +1,44 @@
+import { z } from "zod";
+declare const envSchema: z.ZodObject<{
+    PORT: z.ZodDefault<z.ZodNumber>;
+    NODE_ENV: z.ZodDefault<z.ZodEnum<["development", "production", "test"]>>;
+    PRIVY_APP_ID: z.ZodEffects<z.ZodString, string, string>;
+    PRIVY_APP_SECRET: z.ZodEffects<z.ZodString, string, string>;
+    PRIVY_AUTHORIZATION_PRIVATE_KEY: z.ZodEffects<z.ZodOptional<z.ZodString>, string | undefined, string | undefined>;
+    PRIVY_USE_SERVER_AUTHORIZATION_KEY: z.ZodEffects<z.ZodOptional<z.ZodString>, boolean, string | undefined>;
+    HYPERLIQUID_TESTNET: z.ZodEffects<z.ZodOptional<z.ZodString>, boolean, string | undefined>;
+    TRADING_ENABLED: z.ZodEffects<z.ZodOptional<z.ZodString>, boolean, string | undefined>;
+    DISABLED_ASSETS: z.ZodEffects<z.ZodOptional<z.ZodString>, string[], string | undefined>;
+    MAX_NOTIONAL_USD: z.ZodEffects<z.ZodOptional<z.ZodString>, number | undefined, string | undefined>;
+    MAX_LEVERAGE_OVERRIDE: z.ZodEffects<z.ZodOptional<z.ZodString>, number | undefined, string | undefined>;
+}, "strip", z.ZodTypeAny, {
+    PORT: number;
+    NODE_ENV: "development" | "production" | "test";
+    PRIVY_APP_ID: string;
+    PRIVY_APP_SECRET: string;
+    PRIVY_USE_SERVER_AUTHORIZATION_KEY: boolean;
+    HYPERLIQUID_TESTNET: boolean;
+    TRADING_ENABLED: boolean;
+    DISABLED_ASSETS: string[];
+    PRIVY_AUTHORIZATION_PRIVATE_KEY?: string | undefined;
+    MAX_NOTIONAL_USD?: number | undefined;
+    MAX_LEVERAGE_OVERRIDE?: number | undefined;
+}, {
+    PRIVY_APP_ID: string;
+    PRIVY_APP_SECRET: string;
+    PORT?: number | undefined;
+    NODE_ENV?: "development" | "production" | "test" | undefined;
+    PRIVY_AUTHORIZATION_PRIVATE_KEY?: string | undefined;
+    PRIVY_USE_SERVER_AUTHORIZATION_KEY?: string | undefined;
+    HYPERLIQUID_TESTNET?: string | undefined;
+    TRADING_ENABLED?: string | undefined;
+    DISABLED_ASSETS?: string | undefined;
+    MAX_NOTIONAL_USD?: string | undefined;
+    MAX_LEVERAGE_OVERRIDE?: string | undefined;
+}>;
+export type Env = z.infer<typeof envSchema>;
+export declare function loadEnv(): Env;
+export declare function isAssetDisabled(asset: string, env?: Env): boolean;
+export declare function hyperliquidApiUrl(env?: Env): string;
+export declare function hyperliquidWsUrl(env?: Env): string;
+export {};

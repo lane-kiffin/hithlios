@@ -398,11 +398,8 @@ struct FeedView: View {
         Task {
             do {
                 let feedEntries = try await BackendAPIManager.shared.fetchLiveFeed()
-                var enrichedEntries = feedEntries
-                enrichedEntries = await enrichWithProfileImages(entries: enrichedEntries)
-                
                 await MainActor.run {
-                    self.entries = enrichedEntries
+                    self.entries = feedEntries
                     self.isLoading = false
                 }
             } catch {
@@ -420,36 +417,14 @@ struct FeedView: View {
         
         do {
             let feedEntries = try await BackendAPIManager.shared.fetchLiveFeed()
-            var enrichedEntries = feedEntries
-            enrichedEntries = await enrichWithProfileImages(entries: enrichedEntries)
-            
             await MainActor.run {
-                self.entries = enrichedEntries
+                self.entries = feedEntries
                 self.isRefreshing = false
             }
         } catch {
             await MainActor.run {
                 self.isRefreshing = false
             }
-        }
-    }
-    
-    private func enrichWithProfileImages(entries: [FeedEntry]) async -> [FeedEntry] {
-        let usernames = entries.compactMap { $0.username }
-        guard !usernames.isEmpty else { return entries }
-        
-        do {
-            let profileImages = try await SupabaseManager.shared.fetchProfileImagesByUsername(usernames: usernames)
-            var enrichedEntries = entries
-            for i in 0..<enrichedEntries.count {
-                if let username = enrichedEntries[i].username?.lowercased(),
-                   let imageUrl = profileImages[username] {
-                    enrichedEntries[i].profileImageUrl = imageUrl
-                }
-            }
-            return enrichedEntries
-        } catch {
-            return entries
         }
     }
 }

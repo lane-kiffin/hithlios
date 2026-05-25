@@ -441,11 +441,8 @@ struct LeaderboardView: View {
         Task {
             do {
                 let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 10000, offset: 0)
-                var enrichedEntries = response.leaderboard
-                enrichedEntries = await enrichWithProfileImages(entries: enrichedEntries)
-                
                 await MainActor.run {
-                    self.entries = enrichedEntries
+                    self.entries = response.leaderboard
                     self.isLoading = false
                 }
             } catch {
@@ -463,36 +460,14 @@ struct LeaderboardView: View {
         
         do {
             let response = try await BackendAPIManager.shared.fetchLeaderboard(limit: 10000, offset: 0)
-            var enrichedEntries = response.leaderboard
-            enrichedEntries = await enrichWithProfileImages(entries: enrichedEntries)
-            
             await MainActor.run {
-                self.entries = enrichedEntries
+                self.entries = response.leaderboard
                 self.isRefreshing = false
             }
         } catch {
             await MainActor.run {
                 self.isRefreshing = false
             }
-        }
-    }
-    
-    private func enrichWithProfileImages(entries: [LeaderboardEntry]) async -> [LeaderboardEntry] {
-        let usernames = entries.compactMap { $0.username }
-        guard !usernames.isEmpty else { return entries }
-        
-        do {
-            let profileImages = try await SupabaseManager.shared.fetchProfileImagesByUsername(usernames: usernames)
-            var enrichedEntries = entries
-            for i in 0..<enrichedEntries.count {
-                if let username = enrichedEntries[i].username?.lowercased(),
-                   let imageUrl = profileImages[username] {
-                    enrichedEntries[i].profileImageUrl = imageUrl
-                }
-            }
-            return enrichedEntries
-        } catch {
-            return entries
         }
     }
 }
