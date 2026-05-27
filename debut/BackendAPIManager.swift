@@ -179,9 +179,18 @@ class BackendAPIManager: ObservableObject {
     }
     
     /// GET /api/user/profile - Get user profile, balance, and stats
-    func fetchProfile() async throws -> UserProfileResponse {
-        let data = try await makeRequest(endpoint: "/api/user/profile", requiresAuth: true)
-        return try JSONDecoder().decode(UserProfileResponse.self, from: data)
+    func fetchProfile(referralCode: String?) async throws -> UserProfileResponse {
+        var endpoint = "/api/user/profile"
+        let ref = referralCode ?? ReferralLinkParser.peekPendingReferralCode()
+        if let ref, !ref.isEmpty,
+           let encoded = ref.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            endpoint += "?ref=\(encoded)"
+        }
+
+        let data = try await makeRequest(endpoint: endpoint, requiresAuth: true)
+        let response = try JSONDecoder().decode(UserProfileResponse.self, from: data)
+        _ = ReferralLinkParser.consumePendingReferralCode()
+        return response
     }
     
     /// GET /api/user/balance - Get balance only
@@ -199,6 +208,45 @@ class BackendAPIManager: ObservableObject {
             requiresAuth: true
         )
         return try JSONDecoder().decode(ProfileUpdateResponse.self, from: data)
+    }
+
+    /// POST /api/user/profile/image - Upload profile image
+    func uploadProfileImage(_ imageData: Data, mimeType: String = "image/jpeg") async throws -> ProfileImageUploadResponse {
+        let urlString = "\(baseURL)/api/user/profile/image"
+        guard let url = URL(string: urlString) else {
+            throw BackendError.invalidURL
+        }
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+
+        if let provider = tokenProvider, let token = await provider() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"profile.jpg\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(imageData)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        request.httpBody = body
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw BackendError.invalidResponse
+        }
+        guard (200...299).contains(httpResponse.statusCode) else {
+            if let errorJson = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let errorMessage = errorJson["error"] as? String {
+                throw BackendError.validationError(errorMessage)
+            }
+            throw BackendError.serverError(httpResponse.statusCode, nil)
+        }
+
+        return try JSONDecoder().decode(ProfileImageUploadResponse.self, from: data)
     }
     
     /// GET /api/user/positions - Get open positions with leverage details
@@ -376,6 +424,88 @@ class BackendAPIManager: ObservableObject {
         let response = try JSONDecoder().decode(CloseResponse.self, from: data)
         guard response.success else {
             throw BackendError.validationError(response.error ?? response.message ?? "Close failed")
+        }
+        return response
+    }
+
+    /// POST /api/user/trade/position/:positionId/add/prepare
+    func prepareAddToPosition(positionId: String, additionalBetAmount: Double) async throws -> PrepareAddTradeResponse {
+        let encodedId = positionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? positionId
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(encodedId)/add/prepare",
+            method: "POST",
+            body: ["additionalBetAmount": additionalBetAmount],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(PrepareAddTradeResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
+    }
+
+    /// POST /api/user/trade/position/add/submit
+    func submitPreparedAddTrade(
+        requestId: String,
+        signature: HyperliquidSignature
+    ) async throws -> AddToPositionResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/add/submit",
+            method: "POST",
+            body: [
+                "requestId": requestId,
+                "signature": [
+                    "r": signature.r,
+                    "s": signature.s,
+                    "v": signature.v,
+                ],
+            ],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(AddToPositionResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
+    }
+
+    /// POST /api/user/trade/position/:positionId/sell-half/prepare
+    func prepareSellHalf(positionId: String) async throws -> PrepareSellHalfResponse {
+        let encodedId = positionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? positionId
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/\(encodedId)/sell-half/prepare",
+            method: "POST",
+            body: [:],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(PrepareSellHalfResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
+        }
+        return response
+    }
+
+    /// POST /api/user/trade/position/sell-half/submit
+    func submitPreparedSellHalf(
+        requestId: String,
+        signature: HyperliquidSignature
+    ) async throws -> SellHalfResponse {
+        let data = try await makeRequest(
+            endpoint: "/api/user/trade/position/sell-half/submit",
+            method: "POST",
+            body: [
+                "requestId": requestId,
+                "signature": [
+                    "r": signature.r,
+                    "s": signature.s,
+                    "v": signature.v,
+                ],
+            ],
+            requiresAuth: true
+        )
+        let response = try JSONDecoder().decode(SellHalfResponse.self, from: data)
+        guard response.success else {
+            throw BackendError.validationError(response.error ?? response.message)
         }
         return response
     }

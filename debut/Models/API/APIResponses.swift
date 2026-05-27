@@ -287,6 +287,7 @@ struct UserInfo: Codable {
     let username: String?
     let createdAt: Int64
     let isNewUser: Bool?
+    let profileImageUrl: String?
 }
 
 /// Balance info from /api/user/profile or /api/user/balance
@@ -329,6 +330,72 @@ struct ProfileUpdateResponse: Codable {
     let success: Bool
     let message: String?
     let user: UserInfo
+}
+
+/// Response from POST /api/user/profile/image
+struct ProfileImageUploadResponse: Codable {
+    let success: Bool
+    let message: String?
+    let profileImageUrl: String?
+}
+
+struct PreparedAddTradePreview: Codable {
+    let asset: String
+    let additionalBetAmount: Double
+    let additionalSize: Double
+    let markPrice: Double
+    let limitPrice: String
+}
+
+struct PrepareAddTradeResponse: Codable {
+    let success: Bool
+    let message: String
+    let requestId: String
+    let expiresAt: Int64
+    let action: PreparedOpenTradeAction
+    let preview: PreparedAddTradePreview
+    let error: String?
+}
+
+struct AddToPositionResponse: Codable {
+    let success: Bool
+    let message: String
+    let onChainConfirmed: Bool?
+    let position: PositionResponse?
+    let error: String?
+}
+
+struct PreparedSellHalfPreview: Codable {
+    let asset: String
+    let sellSize: Double
+    let markPrice: Double
+    let limitPrice: String
+}
+
+struct PrepareSellHalfResponse: Codable {
+    let success: Bool
+    let message: String
+    let requestId: String
+    let expiresAt: Int64
+    let action: PreparedOpenTradeAction
+    let preview: PreparedSellHalfPreview
+    let error: String?
+}
+
+struct ClosedPortion: Codable {
+    let size: Double
+    let closePrice: Double
+    let realizedPnl: Double
+    let releasedCollateral: Double
+}
+
+struct SellHalfResponse: Codable {
+    let success: Bool
+    let message: String
+    let onChainConfirmed: Bool?
+    let closedPortion: ClosedPortion?
+    let remainingPosition: PositionResponse?
+    let error: String?
 }
 
 /// Response from GET /api/user/balance

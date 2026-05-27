@@ -1,5 +1,114 @@
 import SwiftUI
 
+// MARK: - Sparkline Candle Cache
+
+@MainActor
+final class SparklineCandleCache {
+    static let shared = SparklineCandleCache()
+    
+    private var cache: [String: [Double]] = [:]
+    private var loadingAssets: Set<String> = []
+    
+    private init() {}
+    
+    func getCloses(for hlName: String) -> [Double]? {
+        cache[hlName]
+    }
+    
+    func isLoading(_ hlName: String) -> Bool {
+        loadingAssets.contains(hlName)
+    }
+    
+    func loadIfNeeded(_ hlName: String) async {
+        guard cache[hlName] == nil, !loadingAssets.contains(hlName) else { return }
+        
+        loadingAssets.insert(hlName)
+        defer { loadingAssets.remove(hlName) }
+        
+        do {
+            let candles = try await HyperliquidClient.shared.fetchCandles(
+                coin: hlName,
+                interval: "15m",
+                lookbackDays: 1
+            )
+            let closes = candles.sorted { $0.t < $1.t }.map(\.closePrice)
+            if closes.count >= 2 {
+                cache[hlName] = closes
+            }
+        } catch {
+            print("⚠️ Sparkline fetch failed for \(hlName): \(error.localizedDescription)")
+        }
+    }
+}
+
+// MARK: - Asset Sparkline
+
+struct AssetSparkline: View {
+    let hlName: String
+    let isPositive: Bool
+    
+    @State private var closes: [Double] = []
+    
+    private var lineColor: Color {
+        isPositive ? AppTheme.profitGreen : AppTheme.lossRed
+    }
+    
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let height = geo.size.height
+            
+            if closes.count >= 2 {
+                let minPrice = closes.min() ?? 0
+                let maxPrice = closes.max() ?? 1
+                let range = max(maxPrice - minPrice, maxPrice * 0.002)
+                let stepX = width / CGFloat(closes.count - 1)
+                
+                let points: [CGPoint] = closes.enumerated().map { index, price in
+                    let x = CGFloat(index) * stepX
+                    let normalized = (price - minPrice) / range
+                    let y = height - (CGFloat(normalized) * height * 0.85) - height * 0.075
+                    return CGPoint(x: x, y: y)
+                }
+                
+                Path { path in
+                    guard let first = points.first else { return }
+                    path.move(to: first)
+                    for point in points.dropFirst() {
+                        path.addLine(to: point)
+                    }
+                }
+                .stroke(
+                    LinearGradient(
+                        colors: [lineColor.opacity(0.4), lineColor],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.white.opacity(0.1))
+            }
+        }
+        .onAppear {
+            let cache = SparklineCandleCache.shared
+            if let cached = cache.getCloses(for: hlName) {
+                closes = cached
+            } else {
+                Task {
+                    await cache.loadIfNeeded(hlName)
+                    if let cached = cache.getCloses(for: hlName) {
+                        withAnimation(.easeIn(duration: 0.2)) {
+                            closes = cached
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Interactive Slot Container Wrapper
 
 struct InteractiveSlotContainer: View {
@@ -15,6 +124,8 @@ struct InteractiveSlotContainer: View {
     var allowSelection: Bool = false
     var onTap: () -> Void = {}
     
+    @State private var pressScale: CGFloat = 1.0
+    
     var body: some View {
         ModernSlotContainer(
             title: title,
@@ -28,6 +139,7 @@ struct InteractiveSlotContainer: View {
             idleValue: selectedValue,
             isSelectable: allowSelection
         )
+        .scaleEffect(pressScale)
         .overlay {
             if allowSelection {
                 VStack {
@@ -45,6 +157,12 @@ struct InteractiveSlotContainer: View {
         }
         .onTapGesture {
             if allowSelection {
+                withAnimation(.spring(response: 0.15, dampingFraction: 0.5)) {
+                    pressScale = 0.96
+                }
+                withAnimation(.spring(response: 0.2, dampingFraction: 0.6).delay(0.08)) {
+                    pressScale = 1.0
+                }
                 HapticManager.shared.lightTap()
                 onTap()
             }
@@ -62,60 +180,28 @@ struct AssetPickerSheet: View {
     @ObservedObject private var catalog = HyperliquidAssetCatalog.shared
     @State private var searchText = ""
     @State private var chartPreviewAsset: HLTradeableAsset?
+    @State private var expandedSections: Set<HLAssetCategory> = []
+    
+    private let collapsedLimit = 6
     
     private var visibleSections: [HLAssetSection] {
         catalog.sections(matching: searchText)
     }
     
+    private func visibleAssets(for section: HLAssetSection) -> [HLTradeableAsset] {
+        if expandedSections.contains(section.category) || section.assets.count <= collapsedLimit {
+            return section.assets
+        }
+        return Array(section.assets.prefix(collapsedLimit))
+    }
+    
+    private func shouldShowSeeAll(for section: HLAssetSection) -> Bool {
+        section.assets.count > collapsedLimit && !expandedSections.contains(section.category)
+    }
+    
     var body: some View {
         NavigationStack {
-            Group {
-                if catalog.isLoaded {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 20, pinnedViews: [.sectionHeaders]) {
-                            AssetPickerHintBanner()
-                                .padding(.top, 4)
-                            
-                            ForEach(visibleSections) { section in
-                                Section {
-                                    LazyVGrid(
-                                        columns: [GridItem(.adaptive(minimum: 104), spacing: 10)],
-                                        spacing: 10
-                                    ) {
-                                        ForEach(section.assets) { asset in
-                                            AssetPickerItem(
-                                                asset: asset,
-                                                isSelected: selectedAsset == asset.hlName,
-                                                onSelect: {
-                                                    selectedAsset = asset.hlName
-                                                    HapticManager.shared.lightTap()
-                                                    dismiss()
-                                                },
-                                                onPreviewChart: {
-                                                    chartPreviewAsset = asset
-                                                }
-                                            )
-                                        }
-                                    }
-                                } header: {
-                                    AssetSectionHeader(title: section.category.rawValue)
-                                }
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.bottom, 24)
-                    }
-                } else {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                            .tint(.white)
-                        Text("Loading markets…")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white.opacity(0.6))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+            mainContent
             .background(Color.black.opacity(0.95))
             .searchable(text: $searchText, prompt: "Search assets")
             .navigationTitle("Select Asset")
@@ -138,6 +224,108 @@ struct AssetPickerSheet: View {
                 await priceFeed.refreshMarketData()
             }
         }
+    }
+    
+    @ViewBuilder
+    private var mainContent: some View {
+        if catalog.isLoaded {
+            loadedContent
+        } else {
+            loadingContent
+        }
+    }
+    
+    private var loadingContent: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .tint(.white)
+            Text("Loading markets…")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundColor(.white.opacity(0.6))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    
+    private var loadedContent: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 20, pinnedViews: [.sectionHeaders]) {
+                AssetPickerHintBanner()
+                    .padding(.top, 4)
+                
+                ForEach(visibleSections) { section in
+                    sectionContent(for: section)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 24)
+        }
+    }
+    
+    @ViewBuilder
+    private func sectionContent(for section: HLAssetSection) -> some View {
+        Section {
+            assetGrid(for: section)
+            seeAllButton(for: section)
+        } header: {
+            AssetSectionHeader(title: section.category.rawValue)
+        }
+    }
+    
+    private func assetGrid(for section: HLAssetSection) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 104), spacing: 10)],
+            spacing: 10
+        ) {
+            ForEach(visibleAssets(for: section)) { asset in
+                assetItem(for: asset)
+            }
+        }
+    }
+    
+    private func assetItem(for asset: HLTradeableAsset) -> some View {
+        AssetPickerItem(
+            asset: asset,
+            isSelected: selectedAsset == asset.hlName,
+            onSelect: {
+                selectedAsset = asset.hlName
+                catalog.markAsRecent(asset.hlName)
+                HapticManager.shared.lightTap()
+                dismiss()
+            },
+            onPreviewChart: {
+                chartPreviewAsset = asset
+            }
+        )
+    }
+    
+    @ViewBuilder
+    private func seeAllButton(for section: HLAssetSection) -> some View {
+        if shouldShowSeeAll(for: section) {
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    _ = expandedSections.insert(section.category)
+                }
+            } label: {
+                seeAllLabel(count: section.assets.count)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+    
+    private func seeAllLabel(count: Int) -> some View {
+        HStack {
+            Text("See all \(count)")
+                .font(.system(size: 13, weight: .semibold))
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+        }
+        .foregroundColor(.white.opacity(0.6))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.white.opacity(0.06))
+        )
     }
 }
 
@@ -207,49 +395,71 @@ struct AssetPickerItem: View {
         priceFeed.dayChange(for: asset.hlName)
     }
     
+    private var isGainer: Bool {
+        (dayChange ?? asset.dayChangePercent) >= 0
+    }
+    
+    private var glowColor: Color {
+        isGainer ? AppTheme.profitGreen : AppTheme.lossRed
+    }
+    
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 5) {
             Text(asset.displayName)
-                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .font(.system(size: 17, weight: .bold, design: .rounded))
                 .foregroundColor(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             
-            if let price {
-                Text(TradeFormatters.formatMarkPrice(price))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.7))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.2), value: price)
-            } else {
-                Text("—")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.35))
+            AssetSparkline(hlName: asset.hlName, isPositive: isGainer)
+                .frame(height: 20)
+                .padding(.horizontal, 8)
+            
+            HStack(spacing: 4) {
+                if let price {
+                    Text(TradeFormatters.formatMarkPrice(price))
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.6))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                
+                if let dayChange {
+                    Text(TradeFormatters.formatPercent(dayChange))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundColor(isGainer ? AppTheme.profitGreen : AppTheme.lossRed)
+                }
             }
             
-            if let dayChange {
-                Text(TradeFormatters.formatPercent(dayChange))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundColor(dayChange >= 0 ? AppTheme.profitGreen : AppTheme.lossRed)
-                    .contentTransition(.numericText())
-                    .animation(.easeOut(duration: 0.2), value: dayChange)
-            } else {
-                Text(" ")
-                    .font(.system(size: 10))
+            if asset.hasHighOI || asset.longsAreDominant || asset.shortsAreDominant {
+                HStack(spacing: 3) {
+                    if asset.hasHighOI {
+                        SignalBadge(text: "High OI", color: .blue)
+                    }
+                    if asset.longsAreDominant {
+                        SignalBadge(text: "Longs", color: AppTheme.profitGreen)
+                    } else if asset.shortsAreDominant {
+                        SignalBadge(text: "Shorts", color: AppTheme.lossRed)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 88)
+        .frame(height: 112)
         .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(isSelected ? AppTheme.assetAccent.opacity(0.3) : Color.white.opacity(0.08))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(isSelected ? AppTheme.assetAccent : Color.white.opacity(0.08), lineWidth: isSelected ? 2 : 1)
-                )
+            ZStack {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(glowColor.opacity(0.08))
+                
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(isSelected ? AppTheme.assetAccent.opacity(0.25) : Color.white.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(isSelected ? AppTheme.assetAccent : glowColor.opacity(0.25), lineWidth: isSelected ? 2 : 1)
+                    )
+            }
         )
+        .shadow(color: glowColor.opacity(0.15), radius: 8, x: 0, y: 2)
         .contentShape(RoundedRectangle(cornerRadius: 12))
         .onTapGesture {
             onSelect()
@@ -258,6 +468,23 @@ struct AssetPickerItem: View {
             HapticManager.shared.impact(style: .medium, intensity: 0.85)
             onPreviewChart()
         }
+    }
+}
+
+private struct SignalBadge: View {
+    let text: String
+    let color: Color
+    
+    var body: some View {
+        Text(text)
+            .font(.system(size: 7, weight: .bold))
+            .foregroundColor(color)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(
+                Capsule()
+                    .fill(color.opacity(0.2))
+            )
     }
 }
 

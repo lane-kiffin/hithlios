@@ -3,9 +3,17 @@ import SwiftUI
 struct SlotMachine: View {
     @ObservedObject var gameState: SlotGameState
     var pullProgress: CGFloat = 0  // 0 to 1, for pull-to-spin preview
+    /// When true, slots stay tappable even if other positions are already open (new-trade sheet).
+    var allowSelectionWhenActive: Bool = false
+    
+    /// Configuring an additional trade — show picks, not sealed locks from open positions.
+    private var configuringNewTrade: Bool {
+        allowSelectionWhenActive && gameState.canOpenNewPosition && !gameState.isSpinning && !gameState.isRevealing
+    }
     
     // Show lock badges when in active trade (not spinning/revealing)
     private var showLockBadges: Bool {
+        !configuringNewTrade &&
         gameState.hasActiveTrade && !gameState.isSpinning && !gameState.isRevealing && gameState.spinProgress == .complete
     }
     
@@ -14,9 +22,25 @@ struct SlotMachine: View {
         pullProgress > 0.1  // Start spinning at 10% pull
     }
     
-    // Allow tapping when idle (no active trade, not spinning)
+    // Allow tapping when idle, or when configuring an additional trade from the bottom sheet.
     private var allowSelection: Bool {
-        !gameState.hasActiveTrade && !gameState.isSpinning && gameState.spinProgress == .idle
+        if allowSelectionWhenActive, gameState.canOpenNewPosition, !gameState.isSpinning {
+            return true
+        }
+        return !gameState.hasActiveTrade && !gameState.isSpinning && gameState.spinProgress == .idle
+    }
+    
+    private var sealedTradeDisplayValue: String? {
+        configuringNewTrade ? nil : gameState.currentTrade.map { HyperliquidAssets.displaySymbol(for: $0.asset) }
+    }
+    
+    private var sealedDirectionDisplayValue: String? {
+        configuringNewTrade ? nil : gameState.currentTrade?.direction
+    }
+    
+    private func slotIsLocked(when states: [SpinProgress]) -> Bool {
+        guard !configuringNewTrade, !gameState.isRevealing else { return false }
+        return states.contains(gameState.spinProgress)
     }
 
     var body: some View {
@@ -37,12 +61,9 @@ struct SlotMachine: View {
                 // ASSET container - tappable in idle state
                 InteractiveSlotContainer(
                     title: "ASSET",
-                    displayValue: gameState.currentTrade.map { HyperliquidAssets.displaySymbol(for: $0.asset) },
+                    displayValue: sealedTradeDisplayValue,
                     selectedValue: HyperliquidAssets.displaySymbol(for: gameState.selectedAsset),
-                    isLocked: (gameState.spinProgress == .assetLocked ||
-                             gameState.spinProgress == .leverageLocked ||
-                             gameState.spinProgress == .directionLocked ||
-                             gameState.spinProgress == .complete) && !gameState.isRevealing,
+                    isLocked: slotIsLocked(when: [.assetLocked, .leverageLocked, .directionLocked, .complete]),
                     isRevealed: gameState.spinProgress == .assetRevealed ||
                               gameState.spinProgress == .leverageRevealed ||
                               gameState.spinProgress == .directionRevealed ||
@@ -59,6 +80,7 @@ struct SlotMachine: View {
                 LeverageSlotWithPopover(
                     gameState: gameState,
                     showLockBadges: showLockBadges,
+                    configuringNewTrade: configuringNewTrade,
                     pullProgress: pullProgress,
                     allowSelection: allowSelection,
                     isPullSpinning: isPullSpinning
@@ -67,10 +89,9 @@ struct SlotMachine: View {
                 // SIDE — tap toggles LONG / SHORT
                 InteractiveSlotContainer(
                     title: "SIDE",
-                    displayValue: gameState.currentTrade?.direction,
+                    displayValue: sealedDirectionDisplayValue,
                     selectedValue: gameState.selectedDirection,
-                    isLocked: (gameState.spinProgress == .directionLocked ||
-                             gameState.spinProgress == .complete) && !gameState.isRevealing,
+                    isLocked: slotIsLocked(when: [.directionLocked, .complete]),
                     isRevealed: gameState.spinProgress == .directionRevealed ||
                               gameState.spinProgress == .fullyRevealed,
                     isSpinning: (gameState.isSpinning &&
@@ -117,6 +138,7 @@ struct SlotMachine: View {
 private struct LeverageSlotWithPopover: View {
     @ObservedObject var gameState: SlotGameState
     let showLockBadges: Bool
+    let configuringNewTrade: Bool
     let pullProgress: CGFloat
     let allowSelection: Bool
     let isPullSpinning: Bool
@@ -130,11 +152,12 @@ private struct LeverageSlotWithPopover: View {
     var body: some View {
         InteractiveSlotContainer(
             title: "LEVERAGE",
-            displayValue: gameState.currentTrade?.displayLeverage,
+            displayValue: configuringNewTrade ? nil : gameState.currentTrade?.displayLeverage,
             selectedValue: "\(gameState.selectedLeverage)x",
-            isLocked: (gameState.spinProgress == .leverageLocked ||
-                     gameState.spinProgress == .directionLocked ||
-                     gameState.spinProgress == .complete) && !gameState.isRevealing,
+            isLocked: {
+                guard !configuringNewTrade, !gameState.isRevealing else { return false }
+                return [SpinProgress.leverageLocked, .directionLocked, .complete].contains(gameState.spinProgress)
+            }(),
             isRevealed: gameState.spinProgress == .leverageRevealed ||
                       gameState.spinProgress == .directionRevealed ||
                       gameState.spinProgress == .fullyRevealed,
@@ -2151,8 +2174,17 @@ struct ModernSlotContainer: View {
     
     // MARK: - Ambient "Alive" Animations
     private func startAmbientAnimations() {
-        // All idle animations disabled for fully static display
-        // The slots will show last trade info or placeholder values statically
+        guard isSelectable else { return }
+        
+        withAnimation(.easeInOut(duration: 2.5).repeatForever(autoreverses: true)) {
+            breathScale = 1.02
+        }
+        
+        withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+            idleGlowPulse = 0.55
+        }
+        
+        scheduleIdleShimmer()
     }
     
     private func scheduleIdleShimmer() {
@@ -2556,7 +2588,7 @@ struct HowItWorksPopup: View {
                 HowItWorksItem(
                     icon: "💵",
                     title: "DEPOSIT ONCE",
-                    description: "Add USDC to your Hyperliquid perps account from Trading Account",
+                    description: "Add USDC to your Hyperliquid perps account from Wallet",
                     accentColor: Color(red: 0.2, green: 0.95, blue: 0.5)
                 ),
                 HowItWorksItem(

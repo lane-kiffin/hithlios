@@ -528,7 +528,7 @@ struct ProfileView: View {
                     isLoading = false
                 }
 
-                if let imageUrl = privyManager.twitterProfileImageUrl {
+                if let imageUrl = backendProfile.user.profileImageUrl ?? privyManager.twitterProfileImageUrl {
                     await loadProfileImage(from: imageUrl)
                 }
             } catch {
@@ -555,7 +555,19 @@ struct ProfileView: View {
               let data = try? await item.loadTransferable(type: Data.self),
               let image = UIImage(data: data) else { return }
         
-        await MainActor.run { profileImage = image }
+        await MainActor.run {
+            profileImage = image
+            isUploadingImage = true
+        }
+
+        do {
+            let jpegData = image.jpegData(compressionQuality: 0.85) ?? data
+            _ = try await backend.uploadProfileImage(jpegData, mimeType: "image/jpeg")
+            await MainActor.run { isUploadingImage = false }
+        } catch {
+            print("❌ Failed to upload profile image: \(error)")
+            await MainActor.run { isUploadingImage = false }
+        }
     }
     
     private func saveUsername() {
@@ -572,7 +584,8 @@ struct ProfileView: View {
                             walletAddress: profile.user.walletAddress,
                             username: response.user.username,
                             createdAt: profile.user.createdAt,
-                            isNewUser: profile.user.isNewUser
+                            isNewUser: profile.user.isNewUser,
+                            profileImageUrl: response.user.profileImageUrl ?? profile.user.profileImageUrl
                         )
                         currentProfile = UserProfileResponse(
                             success: profile.success,

@@ -14,38 +14,164 @@ class SlotGameState: ObservableObject {
     @Published var isSpinning = false
     @Published var isClosing = false
     @Published var spinProgress: SpinProgress = .idle
-    @Published var currentTrade: MysteryTrade?
+    
+    // Multi-position support
+    @Published var openPositions: [OpenPosition] = []
+    @Published var selectedPositionId: UUID?
     @Published var lastTrade: MysteryTrade?
+    
+    // Maximum concurrent positions
+    static let maxConcurrentPositions = 10
+    
+    // Legacy single-position computed properties (for backward compatibility)
+    var currentTrade: MysteryTrade? {
+        selectedPosition?.trade
+    }
 
-    @Published var currentPNL: Double = 0.0
-    @Published var currentPNLPercent: Double = 0.0
     @Published var finalPNL: Double = 0.0
-    @Published var realizedPNL: Double = 0.0
-    @Published var realizedPrincipal: Double = 0.0
-
-    @Published var currentPrincipal: Double = 0.0
-    @Published var subPositions: [SubPosition] = []
-    @Published var entryPrice: Double = 0.0
     @Published var closePrice: Double = 0.0
     @Published var closeTime: Date = Date()
+    
+    // These are now computed from selectedPosition for backward compatibility
+    var currentPNL: Double {
+        get { selectedPosition?.pnl ?? 0 }
+        set { updateSelectedPosition { $0.pnl = newValue } }
+    }
+    
+    var currentPNLPercent: Double {
+        get { selectedPosition?.pnlPercent ?? 0 }
+        set { updateSelectedPosition { $0.pnlPercent = newValue } }
+    }
+    
+    var realizedPNL: Double {
+        get { selectedPosition?.realizedPNL ?? 0 }
+        set { updateSelectedPosition { $0.realizedPNL = newValue } }
+    }
+    
+    var realizedPrincipal: Double {
+        get { selectedPosition?.realizedPrincipal ?? 0 }
+        set { updateSelectedPosition { $0.realizedPrincipal = newValue } }
+    }
 
-    @Published var totalBuys: Int = 1
-    @Published var totalBuyAmount: Double = 0.0
-    @Published var totalSells: Int = 0
-    @Published var totalSellAmount: Double = 0.0
+    var currentPrincipal: Double {
+        get { selectedPosition?.principal ?? 0 }
+        set { updateSelectedPosition { $0.principal = newValue } }
+    }
+    
+    var subPositions: [SubPosition] {
+        get { selectedPosition?.subPositions ?? [] }
+        set { updateSelectedPosition { $0.subPositions = newValue } }
+    }
+    
+    var entryPrice: Double {
+        get { selectedPosition?.entryPrice ?? 0 }
+        set { updateSelectedPosition { $0.entryPrice = newValue } }
+    }
 
-    @Published var activeTradeId: String?
-    @Published var backendPositionId: String?
+    var totalBuys: Int {
+        get { selectedPosition?.totalBuys ?? 1 }
+        set { updateSelectedPosition { $0.totalBuys = newValue } }
+    }
+    
+    var totalBuyAmount: Double {
+        get { selectedPosition?.totalBuyAmount ?? 0 }
+        set { updateSelectedPosition { $0.totalBuyAmount = newValue } }
+    }
+    
+    var totalSells: Int {
+        get { selectedPosition?.totalSells ?? 0 }
+        set { updateSelectedPosition { $0.totalSells = newValue } }
+    }
+    
+    var totalSellAmount: Double {
+        get { selectedPosition?.totalSellAmount ?? 0 }
+        set { updateSelectedPosition { $0.totalSellAmount = newValue } }
+    }
+
+    var activeTradeId: String? {
+        selectedPosition?.positionId
+    }
+    
+    var backendPositionId: String? {
+        get { selectedPosition?.positionId }
+        set { /* no-op, managed via openPositions */ }
+    }
+    
     @Published var tradeError: String?
 
     @Published var pendingOverlayText: String? = nil
     @Published var pendingOverlayType: ChartOverlayType = .buy
-    @Published var chartMarkers: [ChartMarker] = []
-    @Published var chartTickCount: Int = 0
+    
+    var chartMarkers: [ChartMarker] {
+        get { selectedPosition?.chartMarkers ?? [] }
+        set { updateSelectedPosition { $0.chartMarkers = newValue } }
+    }
+    
+    var chartTickCount: Int {
+        get { selectedPosition?.chartTickCount ?? 0 }
+        set { updateSelectedPosition { $0.chartTickCount = newValue } }
+    }
+    
     @Published var finalTickHistory: [CGFloat] = []
-    @Published var priceHistory: [Double] = []
+    
+    var priceHistory: [Double] {
+        get { selectedPosition?.priceHistory ?? [] }
+        set { updateSelectedPosition { $0.priceHistory = newValue } }
+    }
 
-    @Published var lastBackendPNLUpdate: Date?
+    var lastBackendPNLUpdate: Date? {
+        get { selectedPosition?.lastBackendPNLUpdate }
+        set { updateSelectedPosition { $0.lastBackendPNLUpdate = newValue } }
+    }
+    
+    // MARK: - Multi-Position Helpers
+    
+    var selectedPosition: OpenPosition? {
+        guard let id = selectedPositionId else {
+            return openPositions.first
+        }
+        return openPositions.first { $0.id == id }
+    }
+    
+    var selectedPositionIndex: Int? {
+        guard let id = selectedPositionId else {
+            return openPositions.isEmpty ? nil : 0
+        }
+        return openPositions.firstIndex { $0.id == id }
+    }
+    
+    private func updateSelectedPosition(_ update: (inout OpenPosition) -> Void) {
+        guard let index = selectedPositionIndex else { return }
+        update(&openPositions[index])
+    }
+    
+    func selectPosition(_ position: OpenPosition) {
+        selectedPositionId = position.id
+    }
+    
+    func selectPosition(at index: Int) {
+        guard index < openPositions.count else { return }
+        selectedPositionId = openPositions[index].id
+    }
+    
+    // Aggregate PNL across all positions
+    var totalPNL: Double {
+        openPositions.reduce(0) { $0 + $1.pnl }
+    }
+    
+    var totalPNLPercent: Double {
+        let totalPrincipal = openPositions.reduce(0) { $0 + $1.principal }
+        guard totalPrincipal > 0 else { return 0 }
+        return (totalPNL / totalPrincipal) * 100
+    }
+    
+    var totalPositionSize: Double {
+        openPositions.reduce(0) { $0 + $1.principal }
+    }
+    
+    var canOpenNewPosition: Bool {
+        openPositions.count < Self.maxConcurrentPositions && !isSpinning
+    }
 
     @Published var selectedAsset: String = "BTC"
     @Published var selectedLeverage: Int = 10
@@ -61,54 +187,22 @@ class SlotGameState: ObservableObject {
         selectedDirection = selectedDirection == "LONG" ? "SHORT" : "LONG"
     }
 
-    static var demoMode: Bool = false
-
     var currentUserId: String?
-
-    // MARK: - Demo Configuration
-
-    private struct VideoDemoConfig {
-        static let asset = "BTC"
-        static let direction = "LONG"
-        static let leverage = 1000.0
-        static let entryPrice = 95100.00
-        static let tradeDuration: TimeInterval = 30.0
-        static let targetProfitPercent = 60.0
-    }
-
-    private struct GeoDemoConfig {
-        static let markets = AppConfig.demoMarkets
-        static let directions = ["LONG", "SHORT"]
-        static let minLeverage: Double = 500
-        static let maxLeverage: Double = 1000
-        static let tradeDuration: TimeInterval = 25.0
-        static let minTargetPercent: Double = -80.0
-        static let maxTargetPercent: Double = 120.0
-        static let fallbackPrices: [String: Double] = [
-            "BTC": 97000, "ETH": 2700, "SOL": 180, "DOGE": 0.25,
-            "kPEPE": 0.000012, "SUI": 3.5, "LINK": 18, "AAVE": 260
-        ]
-    }
-
-    private var activeDemoAsset: String = "BTC"
-    private var activeDemoDirection: String = "LONG"
-    private var activeDemoLeverage: Double = 1000.0
-    private var activeDemoEntryPrice: Double = 95100.0
-    private var activeDemoTargetPercent: Double = 60.0
-    private var activeDemoTradeDuration: TimeInterval = 30.0
-    private var demoPriceNoise: [Double] = []
-
-    private static let demoBalanceKey = "demo_mode_balance"
-
-    static var isGeoDemoMode: Bool { false }
 
     // MARK: - Private State
 
     private var uiUpdateTask: Task<Void, Never>?
-    private var demoPnlTask: Task<Void, Never>?
 
     private var priceFeed: PriceFeedManager { PriceFeedManager.shared }
     private var tradeService: HyperliquidTradeService { HyperliquidTradeService.shared }
+
+    /// Sampled chart series for portfolio-first multi-position chart.
+    let portfolioChartStore = PortfolioChartSeriesStore()
+
+    @Published var chartSnapshot: ChartFrameSnapshot = .empty
+
+    /// Data clock for position + chart sampling (~20 Hz).
+    private static let monitoringIntervalMs: UInt64 = 50
 
     // MARK: - Computed Properties
 
@@ -118,10 +212,14 @@ class SlotGameState: ObservableObject {
     var displayPNLPercent: Double { currentPNLPercent }
 
     var hasActiveTrade: Bool {
-        currentTrade != nil &&
+        !openPositions.isEmpty &&
         (spinProgress == .complete || spinProgress == .revealing ||
          spinProgress == .assetRevealed || spinProgress == .leverageRevealed ||
          spinProgress == .directionRevealed)
+    }
+    
+    var hasAnyOpenPosition: Bool {
+        !openPositions.isEmpty
     }
 
     var isRevealing: Bool {
@@ -131,28 +229,7 @@ class SlotGameState: ObservableObject {
 
     // MARK: - Balance
 
-    func loadDemoBalance() {
-        let saved = UserDefaults.standard.double(forKey: Self.demoBalanceKey)
-        if saved > 0 {
-            balance = saved
-        } else {
-            balance = AppConfig.demoInitialBalance
-            saveDemoBalance()
-        }
-    }
-
-    private func saveDemoBalance() {
-        guard Self.demoMode else { return }
-        UserDefaults.standard.set(balance, forKey: Self.demoBalanceKey)
-    }
-
-    func resetDemoBalance() {
-        balance = AppConfig.demoInitialBalance
-        saveDemoBalance()
-    }
-
     func refreshHyperliquidBalance(wallet: String) async {
-        guard !Self.demoMode else { return }
         do {
             let account = try await tradeService.fetchBalance(wallet: wallet)
             balance = account.withdrawable
@@ -168,21 +245,12 @@ class SlotGameState: ObservableObject {
     }
 
     func placeBet(userId: String? = nil) {
-        guard !isSpinning && !hasActiveTrade else { return }
-        currentUserId = userId
-
-        if Self.demoMode {
-            if balance <= 0 { loadDemoBalance() }
-            guard balance >= betAmount else {
-                tradeError = "Insufficient demo balance. Available: $\(String(format: "%.2f", balance))"
-                return
-            }
-            balance -= betAmount
-            saveDemoBalance()
-            beginSpin()
-            Task { await performDemoSpin() }
+        guard !isSpinning else { return }
+        guard canOpenNewPosition else {
+            tradeError = "Maximum \(Self.maxConcurrentPositions) positions allowed"
             return
         }
+        currentUserId = userId
 
         guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else {
             tradeError = "Wallet not connected"
@@ -193,17 +261,16 @@ class SlotGameState: ObservableObject {
         Task { await performHyperliquidOpen(wallet: walletAddress) }
     }
 
-    func closePosition(userId: String? = nil) {
-        guard let trade = currentTrade, !isClosing else { return }
+    func closePosition(userId: String? = nil, positionId: UUID? = nil) {
+        let targetId = positionId ?? selectedPositionId ?? openPositions.first?.id
+        guard let id = targetId,
+              let position = openPositions.first(where: { $0.id == id }),
+              !isClosing else { return }
+        
         currentUserId = userId
         cancelMonitoringTasks()
         isClosing = true
         HapticManager.shared.positionClosed()
-
-        if Self.demoMode {
-            Task { await performDemoClose(trade: trade) }
-            return
-        }
 
         guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else {
             tradeError = "Wallet not connected"
@@ -211,7 +278,55 @@ class SlotGameState: ObservableObject {
             return
         }
 
-        Task { await performHyperliquidClose(trade: trade, wallet: walletAddress) }
+        Task { await performHyperliquidClose(trade: position.trade, wallet: walletAddress) }
+    }
+
+    func doubleDown(positionId: UUID? = nil) {
+        let targetId = positionId ?? selectedPositionId ?? openPositions.first?.id
+        guard let id = targetId,
+              let position = openPositions.first(where: { $0.id == id }),
+              !isClosing else { return }
+
+        guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else {
+            tradeError = "Wallet not connected"
+            return
+        }
+
+        let backendId = position.positionId ?? position.asset
+        Task {
+            await performHyperliquidAdd(
+                positionId: id,
+                backendPositionId: backendId,
+                additionalAmount: position.principal,
+                wallet: walletAddress
+            )
+        }
+    }
+
+    func sellHalfPosition(positionId: UUID? = nil) {
+        let targetId = positionId ?? selectedPositionId ?? openPositions.first?.id
+        guard let id = targetId,
+              let position = openPositions.first(where: { $0.id == id }),
+              !isClosing else { return }
+
+        guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else {
+            tradeError = "Wallet not connected"
+            return
+        }
+
+        let backendId = position.positionId ?? position.asset
+        Task {
+            await performHyperliquidSellHalf(
+                positionId: id,
+                backendPositionId: backendId,
+                wallet: walletAddress
+            )
+        }
+    }
+    
+    func closeAllPositions(userId: String? = nil) {
+        guard !openPositions.isEmpty, !isClosing else { return }
+        closePosition(userId: userId, positionId: openPositions.first?.id)
     }
 
     func liquidate() {
@@ -223,9 +338,7 @@ class SlotGameState: ObservableObject {
         tradeService.stopPNLPolling()
         LiveActivityManager.shared.endLiveActivity()
 
-        if Self.demoMode {
-            saveDemoBalance()
-        } else if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
+        if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
             Task { await refreshHyperliquidBalance(wallet: walletAddress) }
         }
 
@@ -234,81 +347,115 @@ class SlotGameState: ObservableObject {
         }
 
         withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-            currentTrade = nil
-            currentPNL = 0.0
-            currentPNLPercent = 0.0
+            // Remove the currently selected/closed position
+            if let id = selectedPositionId {
+                openPositions.removeAll { $0.id == id }
+            } else {
+                openPositions.removeAll()
+            }
+            
+            // Select next position if any remain
+            selectedPositionId = openPositions.first?.id
+            
             finalPNL = 0.0
-            currentPrincipal = 0.0
-            subPositions = []
-            chartMarkers = []
-            chartTickCount = 0
             finalTickHistory = []
-            priceHistory = []
-            realizedPNL = 0.0
-            realizedPrincipal = 0.0
+            isClosing = false
+            
+            // Reset to idle only if no positions remain
+            if openPositions.isEmpty {
+                spinProgress = .idle
+                portfolioChartStore.reset()
+                chartSnapshot = .empty
+            } else {
+                spinProgress = .complete
+                if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
+                    startPositionMonitoring(wallet: walletAddress)
+                }
+            }
+            
+            tradeError = nil
+        }
+    }
+    
+    func resetAllPositions() {
+        cancelMonitoringTasks()
+        tradeService.stopPNLPolling()
+        LiveActivityManager.shared.endLiveActivity()
+
+        if let walletAddress = PrivyManager.shared.embeddedWalletAddress {
+            Task { await refreshHyperliquidBalance(wallet: walletAddress) }
+        }
+
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            openPositions.removeAll()
+            selectedPositionId = nil
+            finalPNL = 0.0
+            finalTickHistory = []
             isClosing = false
             spinProgress = .idle
-            totalBuys = 1
-            totalBuyAmount = 0.0
-            totalSells = 0
-            totalSellAmount = 0.0
-            activeTradeId = nil
-            backendPositionId = nil
             tradeError = nil
+            portfolioChartStore.reset()
+            chartSnapshot = .empty
         }
     }
 
     func restoreOpenPosition() async {
-        if Self.demoMode {
-            print("🎬 DEMO: Skipping position restore")
-            return
-        }
-
-        guard currentTrade == nil && !isSpinning && spinProgress == .idle else {
-            print("⏭️ Skip position restore - already have active trade or spinning")
+        guard openPositions.isEmpty && !isSpinning && spinProgress == .idle else {
+            print("⏭️ Skip position restore - already have positions or spinning")
             return
         }
 
         guard let walletAddress = PrivyManager.shared.embeddedWalletAddress else { return }
 
         do {
-            guard let restored = try await tradeService.restoreOpenPosition(wallet: walletAddress) else {
+            // Restore all open positions
+            let restoredPositions = try await tradeService.restoreAllOpenPositions(wallet: walletAddress)
+            
+            guard !restoredPositions.isEmpty else {
                 print("✅ No open positions to restore")
                 return
             }
+            
+            for restored in restoredPositions {
+                print("🔄 Restoring HL position: \(restored.trade.asset) \(restored.trade.direction)")
 
-            print("🔄 Restoring HL position: \(restored.trade.asset) \(restored.trade.direction)")
-
-            currentTrade = restored.trade
-            backendPositionId = restored.trade.backendPositionId
-            activeTradeId = restored.trade.backendPositionId
-            entryPrice = restored.entryPrice
-            currentPNL = restored.pnl
-            currentPNLPercent = restored.pnlPercent
-            currentPrincipal = restored.principal
-            betAmount = restored.principal
-            totalBuyAmount = restored.principal
-            subPositions = [restored.subPosition]
+                var newPosition = OpenPosition(
+                    trade: restored.trade,
+                    entryPrice: restored.entryPrice,
+                    principal: restored.principal
+                )
+                newPosition.pnl = restored.pnl
+                newPosition.pnlPercent = restored.pnlPercent
+                newPosition.subPositions = [restored.subPosition]
+                
+                openPositions.append(newPosition)
+            }
+            
+            // Select the first restored position
+            selectedPositionId = openPositions.first?.id
 
             withAnimation(.easeInOut(duration: 0.3)) {
                 spinProgress = .complete
             }
 
-            if let tradeId = restored.trade.backendPositionId {
+            // Start live activity for the first position
+            if let position = openPositions.first,
+               let tradeId = position.positionId {
                 LiveActivityManager.shared.startLiveActivity(
                     tradeId: tradeId,
-                    asset: restored.trade.asset,
-                    direction: restored.trade.direction,
-                    leverage: restored.trade.leverage,
-                    betAmount: restored.principal,
-                    entryPrice: restored.entryPrice
+                    asset: position.asset,
+                    direction: position.direction,
+                    leverage: position.leverage,
+                    betAmount: position.principal,
+                    entryPrice: position.entryPrice
                 )
             }
 
-            startHyperliquidMonitoring(wallet: walletAddress, asset: restored.trade.asset)
-            print("✅ Position restored: \(restored.trade.asset) @ $\(String(format: "%.2f", restored.entryPrice))")
+            // Start monitoring for all positions
+            startPositionMonitoring(wallet: walletAddress)
+            print("✅ Restored \(openPositions.count) positions")
         } catch {
-            print("⚠️ Failed to restore HL position: \(error.localizedDescription)")
+            print("⚠️ Failed to restore HL positions: \(error.localizedDescription)")
         }
     }
 
@@ -389,12 +536,84 @@ class SlotGameState: ObservableObject {
         }
     }
 
-    private func applyOpenResult(_ result: HLTradeOpenResult) {
-        entryPrice = result.entryPrice
-        let positionId = result.backendPositionId ?? result.asset
-        backendPositionId = positionId
+    private func performHyperliquidAdd(
+        positionId: UUID,
+        backendPositionId: String,
+        additionalAmount: Double,
+        wallet: String
+    ) async {
+        do {
+            let result = try await tradeService.addToPosition(
+                positionId: backendPositionId,
+                additionalCollateralUSD: additionalAmount
+            )
 
-        currentTrade = MysteryTrade(
+            await MainActor.run {
+                guard let index = openPositions.firstIndex(where: { $0.id == positionId }) else { return }
+                var position = openPositions[index]
+                position.principal = result.betAmount
+                position.entryPrice = result.entryPrice
+                position.pnl = result.initialPNL
+                position.pnlPercent = result.initialPNLPercent
+                position.totalBuys += 1
+                position.totalBuyAmount += additionalAmount
+                position.subPositions.append(SubPosition(
+                    principal: additionalAmount,
+                    entryPrice: result.entryPrice,
+                    timestamp: Date(),
+                    coin: result.asset,
+                    sizeMultiplier: 1.0
+                ))
+                position.chartMarkers.append(ChartMarker(type: .buy, tickIndex: position.chartTickCount, pnlValue: result.initialPNL))
+                openPositions[index] = position
+                tradeError = nil
+            }
+
+            await refreshHyperliquidBalance(wallet: wallet)
+            HapticManager.shared.tradeComplete()
+        } catch {
+            await MainActor.run {
+                tradeError = error.localizedDescription
+            }
+            print("❌ HL add failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func performHyperliquidSellHalf(
+        positionId: UUID,
+        backendPositionId: String,
+        wallet: String
+    ) async {
+        do {
+            let result = try await tradeService.sellHalf(positionId: backendPositionId)
+
+            await MainActor.run {
+                guard let index = openPositions.firstIndex(where: { $0.id == positionId }) else { return }
+                var position = openPositions[index]
+                position.principal = result.remainingPrincipal
+                position.realizedPNL += result.realizedPnl
+                position.realizedPrincipal += result.halfAmount
+                position.totalSells += 1
+                position.totalSellAmount += result.halfAmount
+                position.chartMarkers.append(ChartMarker(type: .sell, tickIndex: position.chartTickCount, pnlValue: result.realizedPnl))
+                openPositions[index] = position
+                tradeError = nil
+            }
+
+            await refreshHyperliquidBalance(wallet: wallet)
+            HapticManager.shared.tradeComplete()
+        } catch {
+            await MainActor.run {
+                tradeError = error.localizedDescription
+            }
+            print("❌ HL sell half failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func applyOpenResult(_ result: HLTradeOpenResult) {
+        let positionId = result.backendPositionId ?? result.asset
+
+        let trade = MysteryTrade(
             betAmount: result.betAmount,
             asset: result.asset,
             leverage: "\(result.leverage)x",
@@ -403,91 +622,16 @@ class SlotGameState: ObservableObject {
             backendPositionId: positionId
         )
 
-        subPositions = [SubPosition(
-            principal: result.betAmount,
+        var newPosition = OpenPosition(
+            trade: trade,
             entryPrice: result.entryPrice,
-            timestamp: Date(),
-            coin: result.asset,
-            sizeMultiplier: 1.0
-        )]
-        currentPrincipal = result.betAmount
-        totalBuyAmount = result.betAmount
-        chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
-        currentPNL = result.initialPNL
-        currentPNLPercent = result.initialPNLPercent
-    }
-
-    // MARK: - Demo Mode
-
-    private func randomizeGeoDemoParams() {
-        activeDemoAsset = GeoDemoConfig.markets.randomElement() ?? "BTC"
-        activeDemoDirection = GeoDemoConfig.directions.randomElement() ?? "LONG"
-        let rawLeverage = Double.random(in: GeoDemoConfig.minLeverage...GeoDemoConfig.maxLeverage)
-        activeDemoLeverage = (rawLeverage / 50).rounded() * 50
-
-        let livePrice = priceFeed.getPrice(for: HyperliquidAssets.hyperliquidSymbol(for: activeDemoAsset))
-        activeDemoEntryPrice = livePrice > 0 ? livePrice : (
-            GeoDemoConfig.fallbackPrices[activeDemoAsset] ??
-            GeoDemoConfig.fallbackPrices[HyperliquidAssets.hyperliquidSymbol(for: activeDemoAsset)] ??
-            1000.0
+            principal: result.betAmount
         )
-        activeDemoTargetPercent = Double.random(in: GeoDemoConfig.minTargetPercent...GeoDemoConfig.maxTargetPercent)
-        activeDemoTradeDuration = GeoDemoConfig.tradeDuration
-    }
-
-    private func performDemoSpin() async {
-        if Self.isGeoDemoMode {
-            randomizeGeoDemoParams()
-        } else {
-            activeDemoAsset = VideoDemoConfig.asset
-            activeDemoDirection = VideoDemoConfig.direction
-            activeDemoLeverage = VideoDemoConfig.leverage
-            activeDemoEntryPrice = VideoDemoConfig.entryPrice
-            activeDemoTargetPercent = VideoDemoConfig.targetProfitPercent
-            activeDemoTradeDuration = VideoDemoConfig.tradeDuration
-        }
-
-        demoPriceNoise = (0..<200).map { _ in Double.random(in: -0.3...0.3) }
-
-        entryPrice = activeDemoEntryPrice
-        backendPositionId = "demo-\(UUID().uuidString.prefix(8))"
-
-        let leverageDisplay = "\(Int(activeDemoLeverage))x"
-        currentTrade = MysteryTrade(
-            betAmount: betAmount,
-            asset: activeDemoAsset,
-            leverage: leverageDisplay,
-            actualLeverage: activeDemoLeverage,
-            direction: activeDemoDirection,
-            backendPositionId: backendPositionId
-        )
-
-        subPositions = [SubPosition(
-            principal: betAmount,
-            entryPrice: activeDemoEntryPrice,
-            timestamp: Date(),
-            coin: activeDemoAsset,
-            sizeMultiplier: 1.0
-        )]
-        currentPrincipal = betAmount
-        totalBuyAmount = betAmount
-        chartMarkers = [ChartMarker(type: .buy, tickIndex: 0, pnlValue: 0)]
-        currentPNL = -betAmount * 0.03
-        currentPNLPercent = (currentPNL / betAmount) * 100.0
-
-        await animateSlotLock(startMonitoring: true, wallet: nil, asset: activeDemoAsset)
-    }
-
-    private func performDemoClose(trade: MysteryTrade) async {
-        let remainingPNL = currentPNL * (currentPrincipal / max(totalBuyAmount - totalSellAmount, 1))
-        finalPNL = remainingPNL
-        closePrice = entryPrice * (1 + finalPNL / (activeDemoLeverage * currentPrincipal))
-        balance += currentPrincipal + finalPNL
-        if balance < 0 { balance = 0 }
-        saveDemoBalance()
-        closeTime = Date()
-        await animateReveal(trade: trade)
-        isClosing = false
+        newPosition.pnl = result.initialPNL
+        newPosition.pnlPercent = result.initialPNLPercent
+        
+        openPositions.append(newPosition)
+        selectedPositionId = newPosition.id
     }
 
     // MARK: - Animation
@@ -512,26 +656,20 @@ class SlotGameState: ObservableObject {
         }
         HapticManager.shared.tradeComplete()
 
-        activeTradeId = backendPositionId
-
-        if let trade = currentTrade, let tradeId = activeTradeId ?? backendPositionId {
+        if let trade = currentTrade, let tradeId = activeTradeId ?? selectedPosition?.positionId {
             LiveActivityManager.shared.startLiveActivity(
                 tradeId: tradeId,
                 asset: trade.asset,
                 direction: trade.direction,
                 leverage: trade.leverage,
                 betAmount: trade.betAmount,
-                entryPrice: entryPrice
+                entryPrice: selectedPosition?.entryPrice ?? 0
             )
         }
 
-        guard startMonitoring else { return }
+        guard startMonitoring, let wallet else { return }
 
-        if Self.demoMode {
-            startDemoPNLUpdates()
-        } else if let wallet {
-            startHyperliquidMonitoring(wallet: wallet, asset: asset)
-        }
+        startPositionMonitoring(wallet: wallet)
     }
 
     private func animateReveal(trade: MysteryTrade) async {
@@ -552,117 +690,85 @@ class SlotGameState: ObservableObject {
         try? await Task.sleep(for: .milliseconds(200))
         HapticManager.shared.revealComplete()
 
-        activeTradeId = nil
         LiveActivityManager.shared.endLiveActivity(finalPNL: finalPNL)
     }
 
     // MARK: - Monitoring
 
-    private func startHyperliquidMonitoring(wallet: String, asset: String) {
+    /// Unified monitoring for all open positions: price-derived PNL + chart sampling.
+    private func startPositionMonitoring(wallet: String) {
         cancelMonitoringTasks()
+        tradeService.stopPNLPolling()
 
-        tradeService.startPNLPolling(wallet: wallet, asset: asset) { [weak self] pnl, pnlPercent in
-            guard let self else { return }
-            self.currentPNL = pnl
-            self.currentPNLPercent = pnlPercent
-            self.lastBackendPNLUpdate = Date()
-        }
+        portfolioChartStore.reconcile(
+            positions: openPositions,
+            selectedPositionId: selectedPositionId
+        )
+        chartSnapshot = portfolioChartStore.snapshot
 
         uiUpdateTask = Task { @MainActor in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(Self.monitoringIntervalMs))
                 guard !Task.isCancelled else { break }
-                guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { continue }
+                guard !self.openPositions.isEmpty && !self.isClosing else { continue }
 
-                let currentPrice = self.getLivePrice(for: trade.asset)
-                if currentPrice > 0 {
-                    self.priceHistory.append(currentPrice)
-                    if self.priceHistory.count > 50 { self.priceHistory.removeFirst() }
-                }
-
-                self.updateLiveActivity(
-                    currentPrice: currentPrice,
-                    elapsedTime: Date().timeIntervalSince(trade.timestamp)
+                self.updateAllPositionsFromPrices()
+                self.portfolioChartStore.sample(
+                    from: self.openPositions,
+                    selectedPositionId: self.selectedPositionId
                 )
+                self.chartSnapshot = self.portfolioChartStore.snapshot
 
-                if self.currentPNL <= -self.currentPrincipal {
-                    self.liquidate()
+                if let trade = self.currentTrade {
+                    let currentPrice = self.getLivePrice(for: trade.asset)
+                    self.updateLiveActivity(
+                        currentPrice: currentPrice,
+                        elapsedTime: Date().timeIntervalSince(trade.timestamp)
+                    )
                 }
+
+                self.checkLiquidations()
             }
         }
     }
 
-    private func startDemoPNLUpdates() {
-        cancelMonitoringTasks()
+    private func updateAllPositionsFromPrices() {
+        for index in openPositions.indices {
+            let position = openPositions[index]
+            let currentPrice = getLivePrice(for: position.asset)
+            guard currentPrice > 0 else { continue }
 
-        let leverage = activeDemoLeverage
-        let targetPercent = activeDemoTargetPercent
-        let duration = activeDemoTradeDuration
-        let isGeo = Self.isGeoDemoMode
+            openPositions[index].priceHistory.append(currentPrice)
+            if openPositions[index].priceHistory.count > 600 {
+                openPositions[index].priceHistory.removeFirst()
+            }
 
-        demoPnlTask = Task { @MainActor in
-            var tickIndex = 0
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { break }
-                guard self.hasActiveTrade && !self.isClosing, let trade = self.currentTrade else { continue }
+            let priceDelta = currentPrice - position.entryPrice
+            let multiplier = position.direction == "LONG" ? 1.0 : -1.0
+            let pnl = (priceDelta / position.entryPrice) * position.principal * position.actualLeverage * multiplier
+            openPositions[index].pnl = pnl
+            openPositions[index].pnlPercent = position.principal > 0 ? (pnl / position.principal) * 100 : 0
 
-                let elapsed = Date().timeIntervalSince(trade.timestamp)
-                let progress = min(elapsed / duration, 1.0)
-                let baseProgress = 1 - pow(1 - progress, 1.8)
-                let targetPNL = self.betAmount * (targetPercent / 100.0)
-                var simulatedPNL = targetPNL * baseProgress
+            openPositions[index].tickHistory.append(CGFloat(openPositions[index].pnlPercent))
+            if openPositions[index].tickHistory.count > 600 {
+                openPositions[index].tickHistory.removeFirst()
+            }
+            openPositions[index].chartTickCount += 1
+        }
+    }
 
-                let wave1 = sin(elapsed * 0.8) * self.betAmount * 0.25
-                let wave2 = sin(elapsed * 1.5) * self.betAmount * 0.15
-                let wave3 = sin(elapsed * 2.8) * self.betAmount * 0.08
-                let waveStrength = max(0.2, 1.0 - progress * 0.7)
-                simulatedPNL += (wave1 + wave2 + wave3) * waveStrength
-
-                let noiseIndex = tickIndex % self.demoPriceNoise.count
-                if self.demoPriceNoise.indices.contains(noiseIndex) {
-                    simulatedPNL += self.demoPriceNoise[noiseIndex] * self.betAmount * 0.05
-                }
-
-                if isGeo {
-                    simulatedPNL = max(simulatedPNL, -self.currentPrincipal * 0.9)
-                } else {
-                    if elapsed < 5.0 {
-                        let earlyBoost = (elapsed / 5.0) * self.betAmount * 0.3
-                        simulatedPNL = simulatedPNL - self.betAmount * 0.15 + earlyBoost
-                    }
-                    if elapsed >= 5.0 && elapsed < 15.0 {
-                        let minPNL = self.betAmount * 0.05 * ((elapsed - 5.0) / 10.0)
-                        simulatedPNL = max(simulatedPNL, minPNL)
-                    }
-                    if elapsed >= 15.0 {
-                        let lockInProgress = (elapsed - 15.0) / 5.0
-                        simulatedPNL = max(simulatedPNL, targetPNL * (0.5 + 0.5 * lockInProgress))
-                    }
-                }
-
-                self.currentPNL = simulatedPNL
-                self.currentPNLPercent = (simulatedPNL / self.betAmount) * 100.0
-
-                let simulatedPrice = self.entryPrice * (1 + simulatedPNL / (leverage * self.betAmount))
-                self.priceHistory.append(simulatedPrice)
-                if self.priceHistory.count > 200 { self.priceHistory.removeFirst() }
-
-                self.updateLiveActivity(currentPrice: simulatedPrice, elapsedTime: elapsed)
-
-                if isGeo && self.currentPNL <= -self.currentPrincipal * 0.95 {
-                    self.liquidate()
-                }
-                tickIndex += 1
+    private func checkLiquidations() {
+        for position in openPositions {
+            if position.pnl <= -position.principal {
+                closePosition(positionId: position.id)
+                break
             }
         }
     }
 
     private func cancelMonitoringTasks() {
         uiUpdateTask?.cancel()
-        demoPnlTask?.cancel()
         uiUpdateTask = nil
-        demoPnlTask = nil
     }
 
     private func updateLiveActivity(currentPrice: Double, elapsedTime: TimeInterval) {

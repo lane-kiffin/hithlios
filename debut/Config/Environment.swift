@@ -89,8 +89,6 @@ struct AppConfig {
     // MARK: - Geo Restriction Configuration (disabled)
     
     static let geoBlockEnabled: Bool = false
-    static let demoInitialBalance: Double = 500.0
-    static let demoMarkets: [String] = ["BTC", "ETH", "SOL", "DOGE", "kPEPE", "SUI", "LINK", "AAVE"]
     
     // MARK: - Trading Limits
     

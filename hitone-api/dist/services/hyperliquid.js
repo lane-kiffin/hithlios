@@ -17,6 +17,8 @@ const META_TTL_MS = 60_000;
 const PREPARED_TRADE_TTL_MS = 30_000;
 const preparedOpenTrades = new Map();
 const preparedCloseTrades = new Map();
+const preparedAddTrades = new Map();
+const preparedSellHalfTrades = new Map();
 function normalizeAsset(asset) {
     return asset.toUpperCase().replace(/-PERP$/, "");
 }
@@ -118,7 +120,7 @@ function extractFillPrice(result) {
     }
     return undefined;
 }
-async function fetchUserBalance(walletAddress) {
+export async function fetchUserBalance(walletAddress) {
     const info = await getInfoClient();
     const state = await info.clearinghouseState({ user: walletAddress });
     const withdrawable = Number(state.withdrawable ?? 0);
@@ -223,6 +225,16 @@ function cleanupPreparedOpenTrades() {
     for (const [id, prepared] of preparedCloseTrades) {
         if (prepared.expiresAt <= now) {
             preparedCloseTrades.delete(id);
+        }
+    }
+    for (const [id, prepared] of preparedAddTrades) {
+        if (prepared.expiresAt <= now) {
+            preparedAddTrades.delete(id);
+        }
+    }
+    for (const [id, prepared] of preparedSellHalfTrades) {
+        if (prepared.expiresAt <= now) {
+            preparedSellHalfTrades.delete(id);
         }
     }
 }
@@ -474,6 +486,224 @@ export async function submitPreparedCloseTrade(user, input) {
         onChainConfirmed: true,
     };
 }
+export async function prepareAddToPosition(user, positionId, input) {
+    assertTradingEnabled();
+    cleanupPreparedOpenTrades();
+    const { stored, assetName } = resolveOpenPosition(user, positionId);
+    const assetMeta = await resolveAsset(assetName);
+    const markPx = input.markPrice ?? assetMeta.markPx;
+    const hlPosition = await fetchHlPosition(user.walletAddress, assetName);
+    if (!hlPosition) {
+        throw new TradingError(`No Hyperliquid position found for ${assetName}`, 400);
+    }
+    const leverage = stored?.leverage ?? Number(hlPosition.position.leverage?.value ?? 10);
+    const notional = input.additionalBetAmount * leverage;
+    validateNotional(notional);
+    const additionalSize = calculateSize(notional, markPx, assetMeta.szDecimals);
+    if (additionalSize <= 0) {
+        throw new TradingError("Additional size rounds to zero", 400);
+    }
+    const isLong = Number(hlPosition.position.szi) > 0;
+    if (input.dryRun) {
+        return {
+            dryRun: true,
+            positionId,
+            additionalBetAmount: input.additionalBetAmount,
+            additionalSize,
+            markPrice: markPx,
+        };
+    }
+    const slippage = isLong ? 1.01 : 0.99;
+    const limitPx = formatWirePrice(markPx * slippage, assetMeta.szDecimals);
+    const sizeStr = formatSize(additionalSize, assetMeta.szDecimals);
+    const orderAction = {
+        type: "order",
+        orders: [
+            {
+                a: assetMeta.index,
+                b: isLong,
+                p: limitPx,
+                s: sizeStr,
+                r: false,
+                t: { limit: { tif: "Ioc" } },
+            },
+        ],
+        grouping: "na",
+    };
+    const now = Date.now();
+    const requestId = randomUUID();
+    const prepared = {
+        requestId,
+        userId: user.userId,
+        walletAddress: user.walletAddress,
+        expiresAt: now + PREPARED_TRADE_TTL_MS,
+        positionId,
+        assetName,
+        markPx,
+        additionalSize,
+        additionalBetAmount: input.additionalBetAmount,
+        stored,
+        order: prepareAction(orderAction, now),
+    };
+    preparedAddTrades.set(requestId, prepared);
+    return {
+        requestId,
+        expiresAt: prepared.expiresAt,
+        action: { kind: "add", typedData: prepared.order.typedData },
+        preview: {
+            asset: assetName,
+            additionalBetAmount: input.additionalBetAmount,
+            additionalSize,
+            markPrice: markPx,
+            limitPrice: limitPx,
+        },
+    };
+}
+export async function submitPreparedAddTrade(user, input) {
+    cleanupPreparedOpenTrades();
+    const prepared = preparedAddTrades.get(input.requestId);
+    if (!prepared) {
+        throw new TradingError("Prepared add expired or not found", 400);
+    }
+    if (prepared.userId !== user.userId || prepared.walletAddress !== user.walletAddress) {
+        throw new TradingError("Prepared add does not belong to this user", 403);
+    }
+    preparedAddTrades.delete(input.requestId);
+    const orderResult = await submitSignedAction(prepared.order, input.signature);
+    const fillPrice = extractFillPrice(orderResult) ?? prepared.markPx;
+    const hlPosition = await fetchHlPosition(user.walletAddress, prepared.assetName);
+    const unrealizedPnl = Number(hlPosition?.position.unrealizedPnl ?? 0);
+    let position = prepared.stored;
+    if (position) {
+        const newSize = position.size + prepared.additionalSize;
+        const newCollateral = position.collateral + prepared.additionalBetAmount;
+        const newNotional = position.notional + prepared.additionalBetAmount * position.leverage;
+        const weightedEntry = (position.entryPrice * position.size + fillPrice * prepared.additionalSize) / newSize;
+        position =
+            tradeStore.updatePosition(position.positionId, {
+                size: newSize,
+                collateral: newCollateral,
+                notional: newNotional,
+                entryPrice: weightedEntry,
+            }) ?? position;
+    }
+    const collateral = position?.collateral ?? prepared.additionalBetAmount;
+    const pnlPercent = collateral > 0 ? (unrealizedPnl / collateral) * 100 : 0;
+    return {
+        position: position
+            ? toPositionResponse(position, prepared.markPx, unrealizedPnl, pnlPercent)
+            : undefined,
+        onChainConfirmed: true,
+    };
+}
+export async function prepareSellHalf(user, positionId, input) {
+    assertTradingEnabled();
+    cleanupPreparedOpenTrades();
+    const { stored, assetName } = resolveOpenPosition(user, positionId);
+    const assetMeta = await resolveAsset(assetName);
+    const markPx = input.markPrice ?? assetMeta.markPx;
+    const hlPosition = await fetchHlPosition(user.walletAddress, assetName);
+    if (!hlPosition) {
+        throw new TradingError(`No Hyperliquid position found for ${assetName}`, 400);
+    }
+    const fullSize = Math.abs(Number(hlPosition.position.szi));
+    const factor = 10 ** assetMeta.szDecimals;
+    const sellSize = Math.floor((fullSize / 2) * factor) / factor;
+    if (sellSize <= 0) {
+        throw new TradingError("Position too small to sell half", 400);
+    }
+    const isLong = Number(hlPosition.position.szi) > 0;
+    if (input.dryRun) {
+        return { dryRun: true, positionId, sellSize, markPrice: markPx };
+    }
+    const slippage = isLong ? 0.99 : 1.01;
+    const limitPx = formatWirePrice(markPx * slippage, assetMeta.szDecimals);
+    const sizeStr = formatSize(sellSize, assetMeta.szDecimals);
+    const orderAction = {
+        type: "order",
+        orders: [
+            {
+                a: assetMeta.index,
+                b: !isLong,
+                p: limitPx,
+                s: sizeStr,
+                r: true,
+                t: { limit: { tif: "Ioc" } },
+            },
+        ],
+        grouping: "na",
+    };
+    const now = Date.now();
+    const requestId = randomUUID();
+    const prepared = {
+        requestId,
+        userId: user.userId,
+        walletAddress: user.walletAddress,
+        expiresAt: now + PREPARED_TRADE_TTL_MS,
+        positionId,
+        assetName,
+        markPx,
+        sellSize,
+        stored,
+        order: prepareAction(orderAction, now),
+    };
+    preparedSellHalfTrades.set(requestId, prepared);
+    return {
+        requestId,
+        expiresAt: prepared.expiresAt,
+        action: { kind: "sellHalf", typedData: prepared.order.typedData },
+        preview: {
+            asset: assetName,
+            sellSize,
+            markPrice: markPx,
+            limitPrice: limitPx,
+        },
+    };
+}
+export async function submitPreparedSellHalf(user, input) {
+    cleanupPreparedOpenTrades();
+    const prepared = preparedSellHalfTrades.get(input.requestId);
+    if (!prepared) {
+        throw new TradingError("Prepared sell-half expired or not found", 400);
+    }
+    if (prepared.userId !== user.userId || prepared.walletAddress !== user.walletAddress) {
+        throw new TradingError("Prepared sell-half does not belong to this user", 403);
+    }
+    preparedSellHalfTrades.delete(input.requestId);
+    const orderResult = await submitSignedAction(prepared.order, input.signature);
+    const closePrice = extractFillPrice(orderResult) ?? prepared.markPx;
+    const hlPosition = await fetchHlPosition(user.walletAddress, prepared.assetName);
+    const unrealizedPnl = Number(hlPosition?.position.unrealizedPnl ?? 0);
+    let remainingPosition = prepared.stored;
+    let releasedCollateral = 0;
+    if (remainingPosition) {
+        releasedCollateral = remainingPosition.collateral / 2;
+        const newSize = Math.max(0, remainingPosition.size - prepared.sellSize);
+        const newCollateral = remainingPosition.collateral - releasedCollateral;
+        const newNotional = remainingPosition.notional / 2;
+        remainingPosition =
+            tradeStore.updatePosition(remainingPosition.positionId, {
+                size: newSize,
+                collateral: newCollateral,
+                notional: newNotional,
+            }) ?? remainingPosition;
+    }
+    const collateral = remainingPosition?.collateral ?? 0;
+    const pnlPercent = collateral > 0 ? (unrealizedPnl / collateral) * 100 : 0;
+    return {
+        closePrice,
+        closedPortion: {
+            size: prepared.sellSize,
+            closePrice,
+            realizedPnl: unrealizedPnl,
+            releasedCollateral,
+        },
+        remainingPosition: remainingPosition
+            ? toPositionResponse(remainingPosition, prepared.markPx, unrealizedPnl, pnlPercent)
+            : undefined,
+        onChainConfirmed: true,
+    };
+}
 export function toPositionResponse(position, currentPrice, unrealizedPnl = 0, pnlPercent = 0) {
     return {
         positionId: position.positionId,
@@ -490,31 +720,20 @@ export function toPositionResponse(position, currentPrice, unrealizedPnl = 0, pn
         openedAt: position.openedAt,
     };
 }
-export async function getUserProfile(user) {
-    const balance = await fetchUserBalance(user.walletAddress);
-    const openPositions = tradeStore.listOpenPositions(user.userId);
-    const profile = tradeStore.getOrCreateProfile(user.userId, user.walletAddress);
-    return {
-        success: true,
-        user: {
-            userId: user.userId,
-            walletAddress: user.walletAddress,
-            username: profile.username ?? null,
-            createdAt: Date.now(),
-            isNewUser: profile.totalTrades === 0,
-        },
-        balance,
-        stats: {
-            openPositions: openPositions.length,
-            totalTrades: profile.totalTrades,
-            totalVolume: openPositions.reduce((sum, p) => sum + p.notional, 0),
-        },
-        status: "active",
-    };
-}
 export async function getUserBalance(user) {
-    const balance = await fetchUserBalance(user.walletAddress);
-    return { balance };
+    const { getWalletStats } = await import("./hlStats.js");
+    const [balanceRaw, hlStats] = await Promise.all([
+        fetchUserBalance(user.walletAddress),
+        getWalletStats(user.walletAddress),
+    ]);
+    return {
+        balance: {
+            ...balanceRaw,
+            realizedPnl: hlStats.realizedPnl,
+            biggestWin: hlStats.biggestWin > 0 ? hlStats.biggestWin : null,
+            biggestWinCollateral: null,
+        },
+    };
 }
 export async function getUserPositions(user) {
     const open = tradeStore.listOpenPositions(user.userId);
@@ -530,49 +749,49 @@ export async function getUserPositions(user) {
     return { positions, count: positions.length };
 }
 export async function getUserHistory(user, offset, limit) {
-    const { trades, total } = tradeStore.listHistory(user.userId, offset, limit);
+    const { getWalletHistory } = await import("./hlStats.js");
+    const { trades, total } = await getWalletHistory(user.walletAddress, offset, limit);
     return {
-        trades: trades.map((t) => ({
-            positionId: t.positionId,
-            market: t.market,
-            side: t.side.toUpperCase(),
-            size: t.size,
-            leverage: t.leverage,
-            entryPrice: t.entryPrice,
-            closePrice: t.closePrice ?? 0,
-            realizedPnl: t.realizedPnl ?? 0,
-            collateral: t.collateral,
-            notional: t.notional,
-            openedAt: t.openedAt,
-            closedAt: t.closedAt ?? Date.now(),
-        })),
+        trades,
         total,
         offset,
         limit,
     };
 }
 export async function getLeaderboard(limit, offset) {
-    const all = tradeStore.getLeaderboard(limit + offset + 1);
-    const entries = all.slice(offset, offset + limit);
-    const total = all.length;
+    const { avatarUrlForUser, countLeaderboardUsers, listLeaderboardUsers, userHasAvatar, } = await import("../repositories/userRepository.js");
+    const { getWalletStats } = await import("./hlStats.js");
+    const { loadEnv } = await import("../config/env.js");
+    const env = loadEnv();
+    const allUsers = await listLeaderboardUsers(1000, 0);
+    const ranked = await Promise.all(allUsers.map(async (user) => {
+        const stats = await getWalletStats(user.walletAddress);
+        return {
+            user,
+            stats,
+        };
+    }));
+    ranked.sort((a, b) => b.stats.realizedPnl - a.stats.realizedPnl);
+    const page = ranked.slice(offset, offset + limit);
+    const total = await countLeaderboardUsers();
     return {
         success: true,
-        leaderboard: entries.map((e) => {
-            const profile = tradeStore.getOrCreateProfile(e.userId, "");
-            return {
-                rank: e.rank,
-                username: e.username,
-                walletAddress: profile.walletAddress || e.userId,
-                realizedPnl: e.totalPnl,
-                totalTrades: e.totalTrades,
-                totalVolume: 0,
-            };
-        }),
+        leaderboard: page.map((entry, index) => ({
+            rank: offset + index + 1,
+            username: entry.user.username,
+            walletAddress: entry.user.walletAddress,
+            realizedPnl: entry.stats.realizedPnl,
+            totalTrades: entry.stats.totalTrades,
+            totalVolume: entry.stats.totalVolume,
+            profileImageUrl: userHasAvatar(entry.user)
+                ? avatarUrlForUser(entry.user.id, env.API_PUBLIC_URL)
+                : null,
+        })),
         pagination: {
             limit,
             offset,
             total,
-            hasMore: offset + entries.length < total,
+            hasMore: offset + page.length < total,
         },
     };
 }

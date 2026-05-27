@@ -3,6 +3,8 @@ import SwiftUI
 struct BetControls: View {
     @ObservedObject var gameState: SlotGameState
     var userId: String?
+    /// When true, spin is allowed while other positions remain open (multi-position new trade).
+    var allowWhileActive: Bool = false
     
     @State private var buttonScale: CGFloat = 1.0
     @State private var glowPulse: CGFloat = 0.5
@@ -42,6 +44,11 @@ struct BetControls: View {
     // Dynamic max bet based on user's balance
     private var maxBet: Double {
         max(minBet, gameState.balance)
+    }
+
+    private var canSpin: Bool {
+        guard !gameState.isSpinning, gameState.balance >= gameState.betAmount else { return false }
+        return allowWhileActive ? gameState.canOpenNewPosition : !gameState.hasActiveTrade
     }
     
 
@@ -226,7 +233,7 @@ struct BetControls: View {
                 
                 // Button
                 Button(action: {
-                    guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
+                    guard canSpin else { return }
                     HapticManager.shared.buttonPress()
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
                         buttonScale = 0.95
@@ -308,12 +315,12 @@ struct BetControls: View {
                     .shadow(color: Color(red: 0.2, green: 0.95, blue: 0.5).opacity(gameState.isSpinning ? 0 : 0.3), radius: 20)
                 }
                 .buttonStyle(PlainButtonStyle())
-                .disabled(gameState.isSpinning || gameState.hasActiveTrade || gameState.balance < gameState.betAmount)
-                .opacity(gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade ? 1.0 : 0.5)
+                .disabled(!canSpin)
+                .opacity(canSpin ? 1.0 : 0.5)
             }
             
             // Press to spin text
-            if !gameState.isSpinning && !gameState.hasActiveTrade {
+            if !gameState.isSpinning && canSpin {
                 Text("Press ✜ to spin")
                     .font(.system(size: AdaptiveLayout.bodyTextSize, weight: .semibold, design: .rounded))
                     .foregroundColor(.white.opacity(0.5))

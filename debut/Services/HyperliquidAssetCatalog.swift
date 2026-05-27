@@ -1,30 +1,26 @@
 import Foundation
 import Combine
 
-// MARK: - Category
+// MARK: - Category (Data-Driven)
 
 enum HLAssetCategory: String, CaseIterable, Identifiable, Comparable {
-    case trending = "Trending"
-    case layer1 = "Layer 1"
-    case layer2 = "Layer 2"
-    case defi = "DeFi"
-    case ai = "AI"
-    case gaming = "Gaming"
-    case meme = "Meme"
-    case other = "Other"
+    case hotRightNow = "Hot Right Now"
+    case topGainers = "Top Gainers"
+    case topLosers = "Top Losers"
+    case popular = "Popular"
+    case yourRecents = "Your Recents"
+    case allAssets = "All Assets"
     
     var id: String { rawValue }
     
     var sortOrder: Int {
         switch self {
-        case .trending: return 0
-        case .layer1: return 1
-        case .layer2: return 2
-        case .defi: return 3
-        case .ai: return 4
-        case .gaming: return 5
-        case .meme: return 6
-        case .other: return 7
+        case .hotRightNow: return 0
+        case .topGainers: return 1
+        case .topLosers: return 2
+        case .popular: return 3
+        case .yourRecents: return 4
+        case .allAssets: return 5
         }
     }
     
@@ -42,16 +38,45 @@ struct HLTradeableAsset: Identifiable, Hashable {
     let maxLeverage: Int
     let category: HLAssetCategory
     var dayVolumeUSD: Double
+    var dayChangePercent: Double
+    var openInterest: Double
+    var fundingRate: Double
     
     var displayName: String {
         HyperliquidAssets.displaySymbol(for: hlName)
     }
+    
+    var isGainer: Bool { dayChangePercent > 0 }
+    var isLoser: Bool { dayChangePercent < 0 }
+    var hasHighOI: Bool { openInterest > 50_000_000 }
+    var longsAreDominant: Bool { fundingRate > 0.0001 }
+    var shortsAreDominant: Bool { fundingRate < -0.0001 }
 }
 
 struct HLAssetSection: Identifiable {
     var id: String { category.rawValue }
     let category: HLAssetCategory
     let assets: [HLTradeableAsset]
+}
+
+// MARK: - Recents Tracking
+
+private enum RecentsStorage {
+    private static let key = "hit.recentTradedAssets"
+    private static let maxRecents = 10
+    
+    static var recents: [String] {
+        UserDefaults.standard.stringArray(forKey: key) ?? []
+    }
+    
+    static func addRecent(_ hlName: String) {
+        var list = recents.filter { $0 != hlName }
+        list.insert(hlName, at: 0)
+        if list.count > maxRecents {
+            list = Array(list.prefix(maxRecents))
+        }
+        UserDefaults.standard.set(list, forKey: key)
+    }
 }
 
 // MARK: - Catalog
@@ -94,64 +119,114 @@ final class HyperliquidAssetCatalog: ObservableObject {
         }
     }
     
+    /// Track an asset as recently traded
+    func markAsRecent(_ hlName: String) {
+        RecentsStorage.addRecent(hlName)
+    }
+    
     func rebuild(universe: [HLAssetMeta], contexts: [HLAssetContext]) {
         var built: [HLTradeableAsset] = []
         
         for (index, meta) in universe.enumerated() {
             guard meta.isActive else { continue }
-            let volume = index < contexts.count ? (Double(contexts[index].dayNtlVlm) ?? 0) : 0
-            let category = Self.category(for: meta.name)
+            
+            let ctx = index < contexts.count ? contexts[index] : nil
+            let volume = Double(ctx?.dayNtlVlm ?? "0") ?? 0
+            let markPx = Double(ctx?.markPx ?? "0") ?? 0
+            let prevDayPx = Double(ctx?.prevDayPx ?? "0") ?? 0
+            let openInterest = Double(ctx?.openInterest ?? "0") ?? 0
+            let fundingRate = Double(ctx?.funding ?? "0") ?? 0
+            
+            let dayChange: Double = prevDayPx > 0 ? ((markPx - prevDayPx) / prevDayPx) * 100 : 0
+            
             let asset = HLTradeableAsset(
                 hlName: meta.name,
                 szDecimals: meta.szDecimals,
                 maxLeverage: meta.maxLeverage,
-                category: category,
-                dayVolumeUSD: volume
+                category: .allAssets,
+                dayVolumeUSD: volume,
+                dayChangePercent: dayChange,
+                openInterest: openInterest,
+                fundingRate: fundingRate
             )
             built.append(asset)
             assetsByHLName[meta.name] = asset
         }
         
         allAssets = built
-        
-        let trending = built
-            .sorted { $0.dayVolumeUSD > $1.dayVolumeUSD }
-            .prefix(12)
-            .map { asset in
-                HLTradeableAsset(
-                    hlName: asset.hlName,
-                    szDecimals: asset.szDecimals,
-                    maxLeverage: asset.maxLeverage,
-                    category: .trending,
-                    dayVolumeUSD: asset.dayVolumeUSD
-                )
-            }
-        
-        var grouped: [HLAssetCategory: [HLTradeableAsset]] = [:]
-        for asset in built {
-            grouped[asset.category, default: []].append(asset)
-        }
-        
-        for category in HLAssetCategory.allCases where category != .trending {
-            grouped[category]?.sort { lhs, rhs in
-                if lhs.dayVolumeUSD != rhs.dayVolumeUSD {
-                    return lhs.dayVolumeUSD > rhs.dayVolumeUSD
-                }
-                return lhs.displayName < rhs.displayName
-            }
-        }
-        
-        var nextSections: [HLAssetSection] = []
-        if !trending.isEmpty {
-            nextSections.append(HLAssetSection(category: .trending, assets: trending))
-        }
-        for category in HLAssetCategory.allCases where category != .trending {
-            guard let assets = grouped[category], !assets.isEmpty else { continue }
-            nextSections.append(HLAssetSection(category: category, assets: assets))
-        }
-        
-        sections = nextSections
+        sections = buildSections(from: built)
         isLoaded = !built.isEmpty
+    }
+    
+    private func buildSections(from assets: [HLTradeableAsset]) -> [HLAssetSection] {
+        var result: [HLAssetSection] = []
+        
+        // Hot Right Now: Top 6 by 24h volume
+        let hotRightNow = assets
+            .sorted { $0.dayVolumeUSD > $1.dayVolumeUSD }
+            .prefix(6)
+            .map { withCategory($0, .hotRightNow) }
+        if !hotRightNow.isEmpty {
+            result.append(HLAssetSection(category: .hotRightNow, assets: Array(hotRightNow)))
+        }
+        
+        // Top Gainers: Biggest positive % change
+        let topGainers = assets
+            .filter { $0.dayChangePercent > 0 }
+            .sorted { $0.dayChangePercent > $1.dayChangePercent }
+            .prefix(6)
+            .map { withCategory($0, .topGainers) }
+        if !topGainers.isEmpty {
+            result.append(HLAssetSection(category: .topGainers, assets: Array(topGainers)))
+        }
+        
+        // Top Losers: Biggest negative % change
+        let topLosers = assets
+            .filter { $0.dayChangePercent < 0 }
+            .sorted { $0.dayChangePercent < $1.dayChangePercent }
+            .prefix(6)
+            .map { withCategory($0, .topLosers) }
+        if !topLosers.isEmpty {
+            result.append(HLAssetSection(category: .topLosers, assets: Array(topLosers)))
+        }
+        
+        // Popular: Most open interest
+        let popular = assets
+            .sorted { $0.openInterest > $1.openInterest }
+            .prefix(6)
+            .map { withCategory($0, .popular) }
+        if !popular.isEmpty {
+            result.append(HLAssetSection(category: .popular, assets: Array(popular)))
+        }
+        
+        // Your Recents: From local storage
+        let recentNames = RecentsStorage.recents
+        let recents = recentNames.compactMap { name in
+            assets.first { $0.hlName == name }
+        }.map { withCategory($0, .yourRecents) }
+        if !recents.isEmpty {
+            result.append(HLAssetSection(category: .yourRecents, assets: recents))
+        }
+        
+        // All Assets: Everything sorted by volume
+        let all = assets
+            .sorted { $0.dayVolumeUSD > $1.dayVolumeUSD }
+        result.append(HLAssetSection(category: .allAssets, assets: all))
+        
+        return result
+    }
+    
+    private func withCategory(_ asset: HLTradeableAsset, _ category: HLAssetCategory) -> HLTradeableAsset {
+        HLTradeableAsset(
+            hlName: asset.hlName,
+            szDecimals: asset.szDecimals,
+            maxLeverage: asset.maxLeverage,
+            category: category,
+            dayVolumeUSD: asset.dayVolumeUSD,
+            dayChangePercent: asset.dayChangePercent,
+            openInterest: asset.openInterest,
+            fundingRate: asset.fundingRate
+        )
     }
     
     func sections(matching query: String) -> [HLAssetSection] {
@@ -191,25 +266,4 @@ final class HyperliquidAssetCatalog: ObservableObject {
         if options.contains(leverage) { return leverage }
         return options.last { $0 <= leverage } ?? 1
     }
-    
-    // MARK: - Category Mapping
-    
-    private static func category(for hlName: String) -> HLAssetCategory {
-        if hlName.hasPrefix("k") { return .meme }
-        if layer1Assets.contains(hlName) { return .layer1 }
-        if layer2Assets.contains(hlName) { return .layer2 }
-        if defiAssets.contains(hlName) { return .defi }
-        if aiAssets.contains(hlName) { return .ai }
-        if gamingAssets.contains(hlName) { return .gaming }
-        if memeAssets.contains(hlName) { return .meme }
-        return .other
-    }
-    
-    // Native Hyperliquid perps — curated to match HL-style groupings
-    private static let layer1Assets: Set<String> = ["0G", "ADA", "ALGO", "APT", "ATOM", "AVAX", "AZTEC", "BCH", "BERA", "BNB", "BSV", "BTC", "CC", "CELO", "CFX", "CHIP", "DASH", "DOT", "ETC", "ETH", "FIL", "FOGO", "HBAR", "HEMI", "HYPE", "ICP", "INJ", "IOTA", "IP", "KAS", "LIT", "LTC", "ME", "MEGA", "MINA", "MON", "MOVE", "NEAR", "NEO", "RUNE", "SEI", "SKR", "SOL", "STX", "SUI", "TAO", "TIA", "TON", "TRX", "XLM", "XMR", "XRP", "ZEC"]
-    private static let layer2Assets: Set<String> = ["ALT", "ARB", "BLAST", "DYDX", "DYM", "HYPER", "INIT", "LAYER", "LINEA", "MANTA", "MERL", "MET", "MNT", "OP", "POL", "PYTH", "SAGA", "STRK", "TNSR", "W", "WCT", "ZK", "ZORA", "ZRO"]
-    private static let defiAssets: Set<String> = ["AAVE", "AERO", "ASTER", "AVNT", "CAKE", "COMP", "CRV", "EIGEN", "ENA", "ETHFI", "GMX", "JUP", "KAITO", "LDO", "LINK", "MORPHO", "NIL", "ONDO", "PENDLE", "PROVE", "RESOLV", "REZ", "RSR", "SKY", "SNX", "SOPH", "STBL", "SUPER", "SUSHI", "SYRUP", "UMA", "UNI", "USUAL"]
-    private static let aiAssets: Set<String> = ["AIXBT", "BIO", "FET", "GRASS", "RENDER", "VIRTUAL", "VVV", "WLD"]
-    private static let gamingAssets: Set<String> = ["ACE", "ANIME", "AXS", "BIGTIME", "GALA", "GMT", "HMSTR", "IMX", "MEME", "NOT", "ORDI", "SAND", "VINE", "YGG"]
-    private static let memeAssets: Set<String> = ["ARK", "BABY", "BOME", "BRETT", "CHILLGUY", "DOGE", "DOOD", "FARTCOIN", "FTT", "GOAT", "GRIFFAIN", "MELANIA", "MOODENG", "NXPC", "PENGU", "PEOPLE", "PNUT", "POPCAT", "PUMP", "PURR", "S", "SPX", "TRUMP", "TST", "TURBO", "WIF", "WLFI"]
 }

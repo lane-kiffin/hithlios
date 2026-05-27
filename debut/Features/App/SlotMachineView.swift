@@ -77,6 +77,9 @@ struct SlotMachineView: View {
     @State private var pullOffset: CGFloat = 0
     @State private var isPulling: Bool = false
     
+    // Multi-position new trade bottom sheet
+    @State private var showNewTradeSheet = false
+    
     // Announcement popup state
     @State private var showAnnouncement = false
     @State private var announcementMessage: String = ""
@@ -91,158 +94,11 @@ struct SlotMachineView: View {
     }
 
     var body: some View {
-        ZStack {
-            // Background - always gradient with parallax
-            PremiumBackground()
-                .parallax(depth: 0.3, maxOffset: 15)  // Background moves subtly with device tilt
-            
-            // Screenshot flash effect
-            if showScreenshotFlash {
-                Color.white
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-            }
-
-            VStack(spacing: 0) {
-                // Minimal header
-                minimalHeader
-                    .padding(.top, AdaptiveLayout.fineScaled(8))
-                    .padding(.bottom, AdaptiveLayout.fineScaled(16))
-                
-                if let error = gameState.tradeError, !error.isEmpty {
-                    tradeErrorBanner(message: error)
-                        .padding(.horizontal, AdaptiveLayout.horizontalPadding)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-                
-                if gameState.hasActiveTrade, let trade = gameState.currentTrade {
-                    // ACTIVE TRADE LAYOUT (after spin complete)
-                    activeTradeView(trade: trade)
-                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
-                } else if gameState.isSpinning || gameState.spinProgress != .idle {
-                    // SPINNING LAYOUT (during spin)
-                    spinningView
-                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
-                } else {
-                    // IDLE LAYOUT (ready to spin)
-                    idleView
-                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
-                }
-            }
-            .padding(.top, AdaptiveLayout.scaled(50))
-            
-            // Pull indicator overlay (shows anywhere when pulling)
-            if SettingsManager.shared.pullToSpinEnabled && isPulling {
-                VStack {
-                    pullProgressIndicator
-                        .padding(.top, AdaptiveLayout.scaled(60))
-                    Spacer()
-                }
-                .transition(.opacity)
-            }
-            
-            // Chart flash overlay for price spikes
-            if showChartFlash {
-                FlashOverlay(isFlashing: showChartFlash, isPositive: chartFlashIsPositive, duration: 0.15)
-                    .allowsHitTesting(false)
-            }
-            
-            // Streak punch card popup (shows on first daily login)
-            if showStreakPunchCard {
-                StreakPunchCardView(onDismiss: {
-                    showStreakPunchCard = false
-                })
-                .transition(.opacity)
-                .zIndex(100)
-            }
-            
-            // FULLSCREEN Action overlay (Double Down / Sell 50%) - PRO MODE ONLY
-            // Default mode uses UnifiedTradeCard's built-in overlay instead
-            if chartOverlayText != nil && gameState.hasActiveTrade && !gameState.isRevealing && SettingsManager.shared.proModeEnabled {
-                fullscreenActionOverlay
-                    .zIndex(200)
-            }
-        }
-        .screenShake(trigger: $triggerScreenShake, intensity: screenShakeIntensity, duration: 0.3)
-        // Pull to spin gesture - works ANYWHERE on screen when enabled
-        .gesture(
-            SettingsManager.shared.pullToSpinEnabled ?
-            DragGesture(minimumDistance: 15)
-                .onChanged { value in
-                    // Only track downward drags
-                    guard value.translation.height > 0 else { return }
-                    guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
-                    
-                    withAnimation(.interactiveSpring()) {
-                        pullOffset = min(value.translation.height, pullThreshold * 1.5)
-                        isPulling = true
-                    }
-                    
-                    // Progressive haptics - fire at each 10% increment
-                    let currentStep = Int(pullProgress * 10)
-                    if currentStep > lastHapticStep && !pullTriggered {
-                        lastHapticStep = currentStep
-                        
-                        if currentStep < 10 {
-                            // Light haptic for each step up to 90%
-                            HapticManager.shared.selectionChanged()
-                        } else {
-                            // Strong haptic at 100% - threshold reached!
-                            HapticManager.shared.buttonPress()
-                            pullTriggered = true
-                        }
-                    }
-                }
-                .onEnded { value in
-                    // Check if pull threshold was met
-                    if pullOffset >= pullThreshold && !gameState.isSpinning && gameState.balance >= gameState.betAmount {
-                        // Trigger spin with seamless handoff - NO snap back!
-                        HapticManager.shared.tradeComplete()
-                        pullTriggered = true
-                        
-                        // Start the spin IMMEDIATELY - don't wait, don't animate pullOffset yet
-                        // This preserves the spinning momentum from the pull preview
-                        gameState.placeBet(userId: privyManager.userId)
-                        
-                        // Very gentle, slow fade of pull state AFTER spin has started
-                        // This creates overlap where both pull and spin are active briefly
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            // Smooth, slow transition - much longer duration for fluid feel
-                            withAnimation(.easeOut(duration: 0.6)) {
-                                pullOffset = 0
-                            }
-                        }
-                        
-                        // Delay isPulling = false even more to maintain pull-spin overlay
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                            withAnimation(.easeOut(duration: 0.3)) {
-                                isPulling = false
-                            }
-                        }
-                        
-                        // Reset haptic tracking after animation completes
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                            pullTriggered = false
-                            lastHapticStep = 0
-                        }
-                    } else {
-                        // Pull didn't meet threshold - spring back
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            pullOffset = 0
-                            isPulling = false
-                            pullTriggered = false
-                            lastHapticStep = 0
-                        }
-                    }
-                }
-            : nil
-        )
-        // Sidebar menu overlay
-        .overlay(
-            SidebarMenu(
+        SidebarPushLayout(isPresented: $showMenu) {
+            SidebarMenuPanel(
                 isPresented: $showMenu,
                 privyManager: privyManager,
+                gameState: gameState,
                 onProfile: { showProfile = true },
                 onWallet: { showWallet = true },
                 onLeaderboard: { showLeaderboard = true },
@@ -251,7 +107,9 @@ struct SlotMachineView: View {
                 onHistory: { showHistory = true },
                 onSettings: { showSettings = true }
             )
-        )
+        } content: {
+            mainContent
+        }
         // How it works popup overlay
         .overlay(
             HowItWorksPopup(isPresented: $showHowItWorks)
@@ -364,10 +222,7 @@ struct SlotMachineView: View {
             
             // Load balance immediately if authenticated (don't wait for profile)
             // This ensures balance is displayed correctly on app start
-            if SlotGameState.demoMode {
-                // In demo mode, load persisted demo balance
-                gameState.loadDemoBalance()
-            } else if privyManager.userId != nil {
+            if privyManager.userId != nil {
                 Task { @MainActor in
                     await loadBalanceImmediately()
                     
@@ -497,10 +352,171 @@ struct SlotMachineView: View {
                 }
             }
         }
-        // REMOVED: accountNav onChange handler
-        // accountNav is calculated as principal + PnL, which is incorrect for available balance
-        // Balance should always come from backend's balance.available via updateBalanceFromBackend()
-        // which runs every 10 seconds during active trades
+    }
+    
+    private var mainContent: some View {
+        ZStack {
+            // Background - always gradient with parallax
+            PremiumBackground()
+                .parallax(depth: 0.3, maxOffset: 15)  // Background moves subtly with device tilt
+            
+            // Screenshot flash effect
+            if showScreenshotFlash {
+                Color.white
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            }
+
+            VStack(spacing: 0) {
+                // Minimal header
+                minimalHeader
+                    .padding(.top, AdaptiveLayout.fineScaled(8))
+                    .padding(.bottom, AdaptiveLayout.fineScaled(16))
+                
+                if let error = gameState.tradeError, !error.isEmpty {
+                    tradeErrorBanner(message: error)
+                        .padding(.horizontal, AdaptiveLayout.horizontalPadding)
+                        .padding(.bottom, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                
+                if !gameState.openPositions.isEmpty,
+                   let trade = gameState.currentTrade ?? gameState.openPositions.first?.trade {
+                    // ACTIVE TRADE LAYOUT — stays visible while adding more positions
+                    activeTradeView(trade: trade)
+                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
+                } else if gameState.hasActiveTrade, let trade = gameState.currentTrade {
+                    activeTradeView(trade: trade)
+                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
+                } else if gameState.isSpinning || gameState.spinProgress != .idle {
+                    // SPINNING LAYOUT (during spin)
+                    spinningView
+                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
+                } else {
+                    // IDLE LAYOUT (ready to spin)
+                    idleView
+                        .adaptiveFrame(maxWidth: AdaptiveLayout.maxContentWidth)
+                }
+            }
+            .padding(.top, AdaptiveLayout.scaled(50))
+            
+            // Pull indicator overlay (shows anywhere when pulling)
+            if SettingsManager.shared.pullToSpinEnabled && isPulling {
+                VStack {
+                    pullProgressIndicator
+                        .padding(.top, AdaptiveLayout.scaled(60))
+                    Spacer()
+                }
+                .transition(.opacity)
+            }
+            
+            // Chart flash overlay for price spikes
+            if showChartFlash {
+                FlashOverlay(isFlashing: showChartFlash, isPositive: chartFlashIsPositive, duration: 0.15)
+                    .allowsHitTesting(false)
+            }
+            
+            // Streak punch card popup (shows on first daily login)
+            if showStreakPunchCard {
+                StreakPunchCardView(onDismiss: {
+                    showStreakPunchCard = false
+                })
+                .transition(.opacity)
+                .zIndex(100)
+            }
+            
+            // FULLSCREEN Action overlay (Double Down / Sell 50%) - PRO MODE ONLY
+            // Default mode uses UnifiedTradeCard's built-in overlay instead
+            if chartOverlayText != nil && gameState.hasActiveTrade && !gameState.isRevealing && SettingsManager.shared.proModeEnabled {
+                fullscreenActionOverlay
+                    .zIndex(200)
+            }
+
+            if showNewTradeSheet {
+                NewTradeBottomSheet(
+                    gameState: gameState,
+                    userId: privyManager.userId,
+                    isPresented: $showNewTradeSheet
+                )
+                .zIndex(300)
+                .transition(.opacity)
+            }
+        }
+        .screenShake(trigger: $triggerScreenShake, intensity: screenShakeIntensity, duration: 0.3)
+        // Pull to spin gesture - works ANYWHERE on screen when enabled
+        .gesture(
+            SettingsManager.shared.pullToSpinEnabled ?
+            DragGesture(minimumDistance: 15)
+                .onChanged { value in
+                    // Only track downward drags
+                    guard value.translation.height > 0 else { return }
+                    guard !showMenu else { return }
+                    guard !gameState.isSpinning && gameState.balance >= gameState.betAmount && !gameState.hasActiveTrade else { return }
+                    
+                    withAnimation(.interactiveSpring()) {
+                        pullOffset = min(value.translation.height, pullThreshold * 1.5)
+                        isPulling = true
+                    }
+                    
+                    // Progressive haptics - fire at each 10% increment
+                    let currentStep = Int(pullProgress * 10)
+                    if currentStep > lastHapticStep && !pullTriggered {
+                        lastHapticStep = currentStep
+                        
+                        if currentStep < 10 {
+                            // Light haptic for each step up to 90%
+                            HapticManager.shared.selectionChanged()
+                        } else {
+                            // Strong haptic at 100% - threshold reached!
+                            HapticManager.shared.buttonPress()
+                            pullTriggered = true
+                        }
+                    }
+                }
+                .onEnded { value in
+                    // Check if pull threshold was met
+                    if pullOffset >= pullThreshold && !gameState.isSpinning && gameState.balance >= gameState.betAmount {
+                        // Trigger spin with seamless handoff - NO snap back!
+                        HapticManager.shared.tradeComplete()
+                        pullTriggered = true
+                        
+                        // Start the spin IMMEDIATELY - don't wait, don't animate pullOffset yet
+                        // This preserves the spinning momentum from the pull preview
+                        gameState.placeBet(userId: privyManager.userId)
+                        
+                        // Very gentle, slow fade of pull state AFTER spin has started
+                        // This creates overlap where both pull and spin are active briefly
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            // Smooth, slow transition - much longer duration for fluid feel
+                            withAnimation(.easeOut(duration: 0.6)) {
+                                pullOffset = 0
+                            }
+                        }
+                        
+                        // Delay isPulling = false even more to maintain pull-spin overlay
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            withAnimation(.easeOut(duration: 0.3)) {
+                                isPulling = false
+                            }
+                        }
+                        
+                        // Reset haptic tracking after animation completes
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                            pullTriggered = false
+                            lastHapticStep = 0
+                        }
+                    } else {
+                        // Pull didn't meet threshold - spring back
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            pullOffset = 0
+                            isPulling = false
+                            pullTriggered = false
+                            lastHapticStep = 0
+                        }
+                    }
+                }
+            : nil
+        )
     }
     
     // MARK: - Spinning View (during spin/lock phase) - Full Screen Immersive Experience
@@ -565,6 +581,9 @@ struct SlotMachineView: View {
             default: return 0.0
             }
         }()
+        
+        // Use multi-position view when any positions exist (shows tabs + "New Trade" button)
+        let hasMultiplePositions = !gameState.openPositions.isEmpty
         
         // PRO MODE vs DEFAULT MODE - completely different layouts
         let isProMode = SettingsManager.shared.proModeEnabled
@@ -695,71 +714,82 @@ struct SlotMachineView: View {
                                        gameState.spinProgress == .fullyRevealed
                 
                 VStack(spacing: 0) {
-                    // SLOTS - Fixed at top, never moves
-                    SlotMachine(gameState: gameState)
-                        .padding(.top, AdaptiveLayout.fineScaled(4))
-                    
                     // CONTENT AREA - Fixed height container prevents layout jumps
                     GeometryReader { geo in
                         ZStack(alignment: .top) {
-                            // Trade Card + Buttons - always in view tree, controlled by opacity
-                            let pnlPercent = gameState.currentPrincipal > 0 ? (gameState.displayPNL / gameState.currentPrincipal) * 100 : 0
-                            
-                            VStack(spacing: 0) {
-                                UnifiedTradeCard(
-                                    pnl: gameState.displayPNL,
-                                    pnlPercent: pnlPercent,
-                                    elapsedTime: Date().timeIntervalSince(trade.timestamp),
-                                    tradeStartTime: trade.timestamp,
-                                    betAmount: gameState.currentPrincipal,
-                                    markers: gameState.chartMarkers,
-                                    balance: gameState.balance,
-                                    positionSize: gameState.currentPrincipal,
-                                    realizedPNL: gameState.realizedPNL,
-                                    onTickUpdate: { tickCount in
-                                        // Only update if not closing
-                                        if !gameState.isClosing {
-                                            gameState.chartTickCount = tickCount
-                                        }
-                                    },
-                                    onHistoryUpdate: { history in
-                                        // Only update if not closing - freeze history for recap
-                                        if !gameState.isClosing {
-                                            gameState.finalTickHistory = history
-                                        }
-                                    },
-                                    isCelebratingMilestone: showMilestoneBanner,
-                                    positionChangeType: chartOverlayText != nil ? chartOverlayType : nil,
-                                    positionChangeAmount: chartOverlayText
-                                )
-                                .padding(.horizontal, 16)
-                                .padding(.top, 24)
-                                
-                                Spacer(minLength: 12)
-                                
-                                InlineTradeControls(
-                                    canBuyMore: false,
-                                    canSellHalf: false,
-                                    isAddingToPosition: false,
-                                    isSellingHalf: false,
-                                    isClosing: gameState.isClosing,
-                                    currentPNL: gameState.displayPNL,
-                                    currentPrincipal: gameState.currentPrincipal,
-                                    balance: gameState.balance,
-                                    realizedPNL: gameState.realizedPNL,
-                                    onBuyMore: {},
-                                    onSellHalf: {},
-                                    onClose: {
-                                        gameState.closePosition(userId: privyManager.userId)
-                                    },
-                                    onShare: { showLiveShareCard = true }
-                                )
-                                .padding(.horizontal, 8)
+                            // ═══════════════════════════════════════════════════════════
+                            // MULTI-POSITION VIEW (new design from Image 2)
+                            // ═══════════════════════════════════════════════════════════
+                            if hasMultiplePositions && !showRecapContent {
+                                multiPositionTradeView(width: geo.size.width, height: geo.size.height)
+                                    .opacity(tradeElementsOpacity)
+                                    .animation(.easeInOut(duration: 0.5), value: isClosingState)
+                                    .allowsHitTesting(tradeElementsOpacity > 0.5)
                             }
-                            .opacity(tradeElementsOpacity)
-                            .animation(.easeInOut(duration: 0.5), value: isClosingState)
-                            .animation(.easeOut(duration: 0.3), value: isRevealing)
-                            .allowsHitTesting(tradeElementsOpacity > 0.5)  // Disable interaction when fading
+                            // ═══════════════════════════════════════════════════════════
+                            // SINGLE POSITION VIEW (original design)
+                            // ═══════════════════════════════════════════════════════════
+                            else if !showRecapContent {
+                                let pnlPercent = gameState.currentPrincipal > 0 ? (gameState.displayPNL / gameState.currentPrincipal) * 100 : 0
+                                
+                                VStack(spacing: 0) {
+                                    // SLOTS at top
+                                    SlotMachine(gameState: gameState)
+                                        .padding(.top, AdaptiveLayout.fineScaled(4))
+                                    
+                                    UnifiedTradeCard(
+                                        pnl: gameState.displayPNL,
+                                        pnlPercent: pnlPercent,
+                                        elapsedTime: Date().timeIntervalSince(trade.timestamp),
+                                        tradeStartTime: trade.timestamp,
+                                        betAmount: gameState.currentPrincipal,
+                                        markers: gameState.chartMarkers,
+                                        balance: gameState.balance,
+                                        positionSize: gameState.currentPrincipal,
+                                        realizedPNL: gameState.realizedPNL,
+                                        onTickUpdate: { tickCount in
+                                            if !gameState.isClosing {
+                                                gameState.chartTickCount = tickCount
+                                            }
+                                        },
+                                        onHistoryUpdate: { history in
+                                            if !gameState.isClosing {
+                                                gameState.finalTickHistory = history
+                                            }
+                                        },
+                                        isCelebratingMilestone: showMilestoneBanner,
+                                        positionChangeType: chartOverlayText != nil ? chartOverlayType : nil,
+                                        positionChangeAmount: chartOverlayText
+                                    )
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 24)
+                                    
+                                    Spacer(minLength: 12)
+                                    
+                                    InlineTradeControls(
+                                        canBuyMore: false,
+                                        canSellHalf: false,
+                                        isAddingToPosition: false,
+                                        isSellingHalf: false,
+                                        isClosing: gameState.isClosing,
+                                        currentPNL: gameState.displayPNL,
+                                        currentPrincipal: gameState.currentPrincipal,
+                                        balance: gameState.balance,
+                                        realizedPNL: gameState.realizedPNL,
+                                        onBuyMore: {},
+                                        onSellHalf: {},
+                                        onClose: {
+                                            gameState.closePosition(userId: privyManager.userId)
+                                        },
+                                        onShare: { showLiveShareCard = true }
+                                    )
+                                    .padding(.horizontal, 8)
+                                }
+                                .opacity(tradeElementsOpacity)
+                                .animation(.easeInOut(duration: 0.5), value: isClosingState)
+                                .animation(.easeOut(duration: 0.3), value: isRevealing)
+                                .allowsHitTesting(tradeElementsOpacity > 0.5)
+                            }
                             
                             // Recap - fades in after slots unlock
                             if showRecapContent {
@@ -812,6 +842,94 @@ struct SlotMachineView: View {
                 }
         )
         .animation(.interpolatingSpring(stiffness: 350, damping: 30), value: gameState.spinProgress)
+    }
+    
+    // MARK: - Multi-Position Trade View (matches target design from Image 2)
+    @ViewBuilder
+    private func multiPositionTradeView(width: CGFloat, height: CGFloat) -> some View {
+        let firstPosition = gameState.openPositions.first
+        let elapsedTime = firstPosition.map { Date().timeIntervalSince($0.trade.timestamp) } ?? 0
+
+        VStack(spacing: 0) {
+            AggregatePNLDisplay(
+                positions: gameState.openPositions,
+                elapsedTime: elapsedTime
+            )
+            .padding(.horizontal, 24)
+            .padding(.top, 6)
+
+            MultiPositionLiveChart(
+                snapshot: gameState.chartSnapshot,
+                selectedPositionId: gameState.selectedPositionId,
+                onPositionSelect: { positionId in
+                    if let position = gameState.openPositions.first(where: { $0.id == positionId }) {
+                        HapticManager.shared.selectionChanged()
+                        gameState.selectPosition(position)
+                    }
+                }
+            )
+            .equatable()
+            .frame(height: min(340, height * 0.46))
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+
+            PositionInfoRow(
+                balance: gameState.balance,
+                totalPositionSize: gameState.totalPositionSize,
+                totalRealizedPNL: gameState.openPositions.reduce(0) { $0 + $1.realizedPNL }
+            )
+            .padding(.top, 4)
+
+            PositionTabs(
+                positions: gameState.openPositions,
+                selectedPositionId: gameState.selectedPositionId,
+                onSelect: { position in
+                    HapticManager.shared.selectionChanged()
+                    gameState.selectPosition(position)
+                },
+                onNewTrade: {
+                    HapticManager.shared.buttonPress()
+                    startNewTrade()
+                }
+            )
+            .padding(.top, 4)
+
+            if let selectedPosition = gameState.selectedPosition {
+                PositionActionButtons(
+                    position: selectedPosition,
+                    isClosing: gameState.isClosing,
+                    onDouble: {
+                        HapticManager.shared.buttonPress()
+                        gameState.doubleDown(positionId: selectedPosition.id)
+                    },
+                    onSellHalf: {
+                        HapticManager.shared.buttonPress()
+                        gameState.sellHalfPosition(positionId: selectedPosition.id)
+                    },
+                    onClose: {
+                        HapticManager.shared.positionClosed()
+                        gameState.closePosition(userId: privyManager.userId, positionId: selectedPosition.id)
+                    },
+                    onShare: {
+                        showLiveShareCard = true
+                    }
+                )
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    // MARK: - Start New Trade (from multi-position view)
+    private func startNewTrade() {
+        guard gameState.canOpenNewPosition else {
+            gameState.tradeError = "Maximum \(SlotGameState.maxConcurrentPositions) positions allowed"
+            return
+        }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            showNewTradeSheet = true
+        }
     }
     
     // MARK: - Focus Mode Footer Info
@@ -1665,8 +1783,7 @@ struct SlotMachineView: View {
     // MARK: - Funding Helpers
     
     private var needsFunding: Bool {
-        !SlotGameState.demoMode
-            && !gameState.hasActiveTrade
+        !gameState.hasActiveTrade
             && gameState.balance < max(gameState.betAmount, AppConfig.minBetAmount)
     }
     

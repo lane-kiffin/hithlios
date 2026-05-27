@@ -59,14 +59,6 @@ class TradeStore {
         this.updateProfileAfterClose(closed);
         return closed;
     }
-    adjustOpenPosition(positionId, patch) {
-        const position = this.positions.get(positionId);
-        if (!position || position.status !== "open")
-            return undefined;
-        const updated = { ...position, ...patch };
-        this.positions.set(positionId, updated);
-        return updated;
-    }
     getOrCreateProfile(userId, walletAddress) {
         const existing = this.profiles.get(userId);
         if (existing) {

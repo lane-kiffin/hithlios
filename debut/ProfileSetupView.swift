@@ -262,6 +262,11 @@ struct ProfileSetupView: View {
                     _ = try await BackendAPIManager.shared.updateUsername(trimmedUsername)
                     print("✅ Username updated: \(trimmedUsername)")
                 }
+
+                if let image = selectedImage, let jpegData = image.jpegData(compressionQuality: 0.85) {
+                    _ = try await BackendAPIManager.shared.uploadProfileImage(jpegData, mimeType: "image/jpeg")
+                    print("✅ Profile image uploaded")
+                }
                 
                 await MainActor.run {
                     isSaving = false

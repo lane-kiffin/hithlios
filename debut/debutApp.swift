@@ -85,8 +85,10 @@ struct debutApp: App {
             }
             .background(Color.black)
             .onOpenURL { url in
-                // Handle OAuth redirect URLs
                 print("📱 App received URL: \(url)")
+                if let refCode = ReferralLinkParser.parseReferralCode(from: url) {
+                    ReferralLinkParser.savePendingReferralCode(refCode)
+                }
                 _ = privyManager.handleOAuthURL(url)
             }
             .onChange(of: privyManager.isReady) { oldValue, newValue in
@@ -229,8 +231,6 @@ struct debutApp: App {
                                 } else {
                                     print("⏭️ Skipping profile setup - username exists: '\(username)'")
                                 }
-                                
-                                SlotGameState.demoMode = false
                             }
                         } else {
                             print("⚠️ Could not fetch profile after retries: \(lastError?.localizedDescription ?? "unknown error")")
@@ -249,9 +249,6 @@ struct debutApp: App {
                 appState.userStatus = "active"
                 appState.refCode = nil
                 appState.referralStats = nil
-                
-                // Reset demo mode on logout
-                SlotGameState.demoMode = false
             }
         }
     }

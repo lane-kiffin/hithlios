@@ -17,6 +17,10 @@ private indirect enum EIP712SDKValue: Encodable, Sendable {
             self = .string(string)
         case let int as Int:
             self = .int(int)
+        case let int64 as Int64:
+            self = .int(Int(int64))
+        case let uint64 as UInt64:
+            self = .int(Int(uint64))
         case let double as Double:
             self = .double(double)
         case let bool as Bool:
@@ -25,6 +29,14 @@ private indirect enum EIP712SDKValue: Encodable, Sendable {
             self = .array(array.map { EIP712SDKValue($0) })
         case let object as [String: Any]:
             self = .object(object.mapValues { EIP712SDKValue($0) })
+        case let number as NSNumber:
+            if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                self = .bool(number.boolValue)
+            } else if number.doubleValue.truncatingRemainder(dividingBy: 1) == 0 {
+                self = .int(number.intValue)
+            } else {
+                self = .double(number.doubleValue)
+            }
         case _ as NSNull:
             self = .null
         default:

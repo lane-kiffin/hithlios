@@ -44,6 +44,8 @@ const envSchema = z.object({
         .string()
         .optional()
         .transform((v) => (v && v.length > 0 ? Number(v) : undefined)),
+    DATABASE_URL: z.string().optional(),
+    API_PUBLIC_URL: z.string().optional(),
 });
 let cached = null;
 export function loadEnv() {

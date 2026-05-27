@@ -11,6 +11,8 @@ declare const envSchema: z.ZodObject<{
     DISABLED_ASSETS: z.ZodEffects<z.ZodOptional<z.ZodString>, string[], string | undefined>;
     MAX_NOTIONAL_USD: z.ZodEffects<z.ZodOptional<z.ZodString>, number | undefined, string | undefined>;
     MAX_LEVERAGE_OVERRIDE: z.ZodEffects<z.ZodOptional<z.ZodString>, number | undefined, string | undefined>;
+    DATABASE_URL: z.ZodOptional<z.ZodString>;
+    API_PUBLIC_URL: z.ZodOptional<z.ZodString>;
 }, "strip", z.ZodTypeAny, {
     PORT: number;
     NODE_ENV: "development" | "production" | "test";
@@ -23,6 +25,8 @@ declare const envSchema: z.ZodObject<{
     PRIVY_AUTHORIZATION_PRIVATE_KEY?: string | undefined;
     MAX_NOTIONAL_USD?: number | undefined;
     MAX_LEVERAGE_OVERRIDE?: number | undefined;
+    DATABASE_URL?: string | undefined;
+    API_PUBLIC_URL?: string | undefined;
 }, {
     PRIVY_APP_ID: string;
     PRIVY_APP_SECRET: string;
@@ -35,6 +39,8 @@ declare const envSchema: z.ZodObject<{
     DISABLED_ASSETS?: string | undefined;
     MAX_NOTIONAL_USD?: string | undefined;
     MAX_LEVERAGE_OVERRIDE?: string | undefined;
+    DATABASE_URL?: string | undefined;
+    API_PUBLIC_URL?: string | undefined;
 }>;
 export type Env = z.infer<typeof envSchema>;
 export declare function loadEnv(): Env;

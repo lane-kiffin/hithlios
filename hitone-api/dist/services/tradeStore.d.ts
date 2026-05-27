@@ -51,7 +51,6 @@ declare class TradeStore {
         total: number;
     };
     recordClose(positionId: string, closePrice: number, realizedPnl: number): StoredPosition | undefined;
-    adjustOpenPosition(positionId: string, patch: Pick<StoredPosition, "size" | "collateral" | "notional" | "leverage">): StoredPosition | undefined;
     getOrCreateProfile(userId: string, walletAddress: string): UserProfile;
     private updateProfileAfterClose;
     getLeaderboard(limit?: number): LeaderboardEntry[];

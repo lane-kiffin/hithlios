@@ -138,65 +138,124 @@ final class HyperliquidTradeService {
         return HLTradeCloseResult(closePrice: closePx, finalPNL: finalPnl)
     }
 
+    func addToPosition(
+        positionId: String,
+        additionalCollateralUSD: Double
+    ) async throws -> HLTradeOpenResult {
+        let prepared = try await backend.prepareAddToPosition(
+            positionId: positionId,
+            additionalBetAmount: additionalCollateralUSD
+        )
+        let signature = try await PrivyManager.shared.signTypedData(prepared.action.typedData)
+        let response = try await backend.submitPreparedAddTrade(
+            requestId: prepared.requestId,
+            signature: signature
+        )
+
+        guard let position = response.position else {
+            throw BackendError.validationError("Add succeeded but position payload missing")
+        }
+
+        let marketAsset = position.market.replacingOccurrences(of: "-PERP", with: "")
+        let pnl = position.unrealizedPnl ?? 0
+        let collateral = position.collateral ?? additionalCollateralUSD
+        let pnlPercent = position.pnlPercent ?? (collateral > 0 ? (pnl / collateral) * 100.0 : 0)
+
+        return HLTradeOpenResult(
+            asset: marketAsset,
+            direction: position.side,
+            leverage: Int(position.leverage),
+            entryPrice: position.entryPrice,
+            betAmount: collateral,
+            initialPNL: pnl,
+            initialPNLPercent: pnlPercent,
+            backendPositionId: position.positionId ?? positionId
+        )
+    }
+
+    func sellHalf(positionId: String) async throws -> HLSellHalfResult {
+        let prepared = try await backend.prepareSellHalf(positionId: positionId)
+        let signature = try await PrivyManager.shared.signTypedData(prepared.action.typedData)
+        let response = try await backend.submitPreparedSellHalf(
+            requestId: prepared.requestId,
+            signature: signature
+        )
+
+        let closed = response.closedPortion
+        let remaining = response.remainingPosition
+        return HLSellHalfResult(
+            halfAmount: closed?.releasedCollateral ?? 0,
+            realizedPnl: closed?.realizedPnl ?? 0,
+            remainingPrincipal: remaining?.collateral ?? 0
+        )
+    }
+
     // MARK: - Restore
 
     func restoreOpenPosition(wallet: String) async throws -> HLRestoredPosition? {
+        let positions = try await restoreAllOpenPositions(wallet: wallet)
+        return positions.first
+    }
+    
+    func restoreAllOpenPositions(wallet: String) async throws -> [HLRestoredPosition] {
         let userState = try await hlClient.fetchUserState(address: wallet)
+        
+        // Get backend positions for ID matching
+        let backendPositions = (try? await backend.fetchPositions().positions) ?? []
+        
+        var restoredPositions: [HLRestoredPosition] = []
 
-        guard let assetPosition = userState.assetPositions.first(where: {
-            let (size, _) = $0.position.parsedSize
-            return size > 0
-        }) else {
-            return nil
+        for assetPosition in userState.assetPositions {
+            let position = assetPosition.position
+            let (size, isLong) = position.parsedSize
+            guard size > 0 else { continue }
+
+            let asset = position.coin
+            let leverageInt = position.leverage.value
+            let leverageDisplay = "\(leverageInt)x"
+            let direction = isLong ? "LONG" : "SHORT"
+            let entryPrice = position.entryPriceValue ?? 0
+            let marginUsed = Double(position.marginUsed) ?? 0
+            let principal = marginUsed > 0 ? marginUsed : (Double(position.positionValue) ?? 0) / Double(max(leverageInt, 1))
+            let pnl = position.unrealizedPnlValue
+            let pnlPercent = principal > 0 ? (pnl / principal) * 100.0 : 0
+
+            var backendPositionId = asset
+            if let matched = backendPositions.first(where: {
+                $0.coin == asset || $0.market.replacingOccurrences(of: "-PERP", with: "") == asset
+            }) {
+                backendPositionId = matched.positionId ?? asset
+            }
+
+            let trade = MysteryTrade(
+                betAmount: principal,
+                timestamp: Date(),
+                asset: asset,
+                leverage: leverageDisplay,
+                actualLeverage: Double(leverageInt),
+                direction: direction,
+                backendPositionId: backendPositionId
+            )
+
+            let subPosition = SubPosition(
+                principal: principal,
+                entryPrice: entryPrice,
+                timestamp: Date(),
+                coin: asset,
+                sizeMultiplier: 1.0
+            )
+
+            restoredPositions.append(HLRestoredPosition(
+                trade: trade,
+                entryPrice: entryPrice,
+                principal: principal,
+                pnl: pnl,
+                pnlPercent: pnlPercent,
+                subPosition: subPosition
+            ))
         }
 
-        let position = assetPosition.position
-        let (size, isLong) = position.parsedSize
-        guard size > 0 else { return nil }
-
-        let asset = position.coin
-        let leverageInt = position.leverage.value
-        let leverageDisplay = "\(leverageInt)x"
-        let direction = isLong ? "LONG" : "SHORT"
-        let entryPrice = position.entryPriceValue ?? 0
-        let marginUsed = Double(position.marginUsed) ?? 0
-        let principal = marginUsed > 0 ? marginUsed : (Double(position.positionValue) ?? 0) / Double(max(leverageInt, 1))
-        let pnl = position.unrealizedPnlValue
-        let pnlPercent = principal > 0 ? (pnl / principal) * 100.0 : 0
-
-        var backendPositionId = asset
-        if let matched = try? await backend.fetchPositions().positions.first(where: {
-            $0.coin == asset || $0.market.replacingOccurrences(of: "-PERP", with: "") == asset
-        }) {
-            backendPositionId = matched.positionId ?? asset
-        }
-
-        let trade = MysteryTrade(
-            betAmount: principal,
-            timestamp: Date(),
-            asset: asset,
-            leverage: leverageDisplay,
-            actualLeverage: Double(leverageInt),
-            direction: direction,
-            backendPositionId: backendPositionId
-        )
-
-        let subPosition = SubPosition(
-            principal: principal,
-            entryPrice: entryPrice,
-            timestamp: Date(),
-            coin: asset,
-            sizeMultiplier: 1.0
-        )
-
-        return HLRestoredPosition(
-            trade: trade,
-            entryPrice: entryPrice,
-            principal: principal,
-            pnl: pnl,
-            pnlPercent: pnlPercent,
-            subPosition: subPosition
-        )
+        return restoredPositions
     }
 
     // MARK: - PNL Polling

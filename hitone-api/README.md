@@ -27,7 +27,8 @@ Server listens on `http://localhost:3001` by default.
 | `DISABLED_ASSETS` | No | Comma-separated asset symbols to block (e.g. `PEPE,MOG`) |
 | `MAX_NOTIONAL_USD` | No | Emergency notional cap per open/add |
 | `MAX_LEVERAGE_OVERRIDE` | No | Emergency leverage ceiling (defaults to HL per-asset `maxLeverage`) |
-| `DATABASE_URL` | No | Reserved for future Postgres persistence |
+| `DATABASE_URL` | Yes (prod) | Postgres connection string (Railway auto-injects when Postgres is linked) |
+| `API_PUBLIC_URL` | No | Public base URL for avatar links (e.g. `https://hitone-api-production.up.railway.app`) |
 
 \*Required for live execution. Without it, auth/read endpoints work but signed trades will fail.
 
@@ -48,15 +49,18 @@ Server listens on `http://localhost:3001` by default.
 
 ### Authenticated (`Authorization: Bearer <privy_access_token>`)
 
-- `GET /api/user/profile`
+- `GET /api/user/profile` — profile, balance, stats, ref code (supports `?ref=CODE` on first signup)
+- `PATCH /api/user/profile` — update username
+- `POST /api/user/profile/image` — multipart profile image upload
+- `GET /api/users/:userId/avatar` — public profile image (no auth)
 - `GET /api/user/balance`
 - `GET /api/user/positions`
 - `GET /api/user/history`
 - `GET /api/leaderboard`
-- `POST /api/user/trade/open`
-- `POST /api/user/trade/position/:positionId/close`
-- `POST /api/user/trade/position/:positionId/add`
-- `POST /api/user/trade/position/:positionId/sell-half`
+- `POST /api/user/trade/open/prepare` + `POST /api/user/trade/open/submit`
+- `POST /api/user/trade/position/:positionId/close/prepare` + `POST /api/user/trade/position/close/submit`
+- `POST /api/user/trade/position/:positionId/add/prepare` + `POST /api/user/trade/position/add/submit`
+- `POST /api/user/trade/position/:positionId/sell-half/prepare` + `POST /api/user/trade/position/sell-half/submit`
 
 Trade bodies accept optional `"dryRun": true` to validate without submitting to Hyperliquid.
 

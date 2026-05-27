@@ -113,17 +113,6 @@ class TradeStore {
     return closed;
   }
 
-  adjustOpenPosition(
-    positionId: string,
-    patch: Pick<StoredPosition, "size" | "collateral" | "notional" | "leverage">
-  ): StoredPosition | undefined {
-    const position = this.positions.get(positionId);
-    if (!position || position.status !== "open") return undefined;
-    const updated = { ...position, ...patch };
-    this.positions.set(positionId, updated);
-    return updated;
-  }
-
   getOrCreateProfile(userId: string, walletAddress: string): UserProfile {
     const existing = this.profiles.get(userId);
     if (existing) {

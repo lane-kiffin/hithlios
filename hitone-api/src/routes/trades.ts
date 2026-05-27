@@ -4,15 +4,20 @@ import {
   getUserBalance,
   getUserHistory,
   getUserPositions,
-  getUserProfile,
+  prepareAddToPosition,
   prepareCloseTrade,
   prepareOpenTrade,
+  prepareSellHalf,
+  submitPreparedAddTrade,
   submitPreparedCloseTrade,
   submitPreparedOpenTrade,
+  submitPreparedSellHalf,
 } from "../services/hyperliquid.js";
 import {
+  addToPositionSchema,
   closePositionSchema,
   openTradeSchema,
+  sellHalfSchema,
   submitPreparedOpenTradeSchema,
   submitPreparedSingleActionSchema,
 } from "../validation/tradeSchemas.js";
@@ -44,15 +49,6 @@ function handleTradeError(error: unknown) {
 
 export async function userRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
-
-  app.get("/api/user/profile", async (request, reply) => {
-    try {
-      return await getUserProfile(request.user!);
-    } catch (error) {
-      const { statusCode, body } = handleTradeError(error);
-      return reply.code(statusCode).send(body);
-    }
-  });
 
   app.get("/api/user/balance", async (request, reply) => {
     try {
@@ -196,6 +192,105 @@ export async function tradeRoutes(app: FastifyInstance) {
           realizedPnl: result.finalPnl,
           status: "closed",
         },
+      };
+    } catch (error) {
+      const { statusCode, body } = handleTradeError(error);
+      return reply.code(statusCode).send(body);
+    }
+  });
+
+  app.post("/api/user/trade/position/:positionId/add/prepare", async (request, reply) => {
+    const { positionId } = request.params as { positionId: string };
+    const parsed = addToPositionSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        success: false,
+        error: parsed.error.issues.map((i) => i.message).join("; "),
+      });
+    }
+
+    try {
+      const result = await prepareAddToPosition(request.user!, positionId, parsed.data);
+      if ("dryRun" in result && result.dryRun) {
+        return { success: true, message: "Dry run validation passed", dryRun: result };
+      }
+      return {
+        success: true,
+        message: "Add prepared for wallet signature",
+        ...result,
+      };
+    } catch (error) {
+      const { statusCode, body } = handleTradeError(error);
+      return reply.code(statusCode).send(body);
+    }
+  });
+
+  app.post("/api/user/trade/position/add/submit", async (request, reply) => {
+    const parsed = submitPreparedSingleActionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        success: false,
+        error: parsed.error.issues.map((i) => i.message).join("; "),
+      });
+    }
+
+    try {
+      const result = await submitPreparedAddTrade(request.user!, parsed.data);
+      return {
+        success: true,
+        message: "Added to position",
+        onChainConfirmed: result.onChainConfirmed,
+        position: result.position,
+      };
+    } catch (error) {
+      const { statusCode, body } = handleTradeError(error);
+      return reply.code(statusCode).send(body);
+    }
+  });
+
+  app.post("/api/user/trade/position/:positionId/sell-half/prepare", async (request, reply) => {
+    const { positionId } = request.params as { positionId: string };
+    const parsed = sellHalfSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send({
+        success: false,
+        error: parsed.error.issues.map((i) => i.message).join("; "),
+      });
+    }
+
+    try {
+      const result = await prepareSellHalf(request.user!, positionId, parsed.data);
+      if ("dryRun" in result && result.dryRun) {
+        return { success: true, message: "Dry run validation passed", dryRun: result };
+      }
+      return {
+        success: true,
+        message: "Sell half prepared for wallet signature",
+        ...result,
+      };
+    } catch (error) {
+      const { statusCode, body } = handleTradeError(error);
+      return reply.code(statusCode).send(body);
+    }
+  });
+
+  app.post("/api/user/trade/position/sell-half/submit", async (request, reply) => {
+    const parsed = submitPreparedSingleActionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        success: false,
+        error: parsed.error.issues.map((i) => i.message).join("; "),
+      });
+    }
+
+    try {
+      const result = await submitPreparedSellHalf(request.user!, parsed.data);
+      return {
+        success: true,
+        message: "Sold half of position",
+        onChainConfirmed: result.onChainConfirmed,
+        closedPortion: result.closedPortion,
+        remainingPosition: result.remainingPosition,
       };
     } catch (error) {
       const { statusCode, body } = handleTradeError(error);

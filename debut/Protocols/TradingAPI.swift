@@ -65,7 +65,9 @@ protocol AuthProvider: AnyObject {
 
 // MARK: - BackendAPIManager Conformance
 extension BackendAPIManager: UserAPI {
-    // All required methods are already implemented
+    func fetchProfile() async throws -> UserProfileResponse {
+        try await fetchProfile(referralCode: nil)
+    }
 }
 
 // MARK: - PriceFeedManager Conformance

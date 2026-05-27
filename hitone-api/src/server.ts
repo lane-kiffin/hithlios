@@ -1,11 +1,23 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { loadEnv } from "./config/env.js";
+import { getDb } from "./db/index.js";
 import { publicRoutes } from "./routes/public.js";
 import { userRoutes, tradeRoutes, leaderboardRoutes } from "./routes/trades.js";
+import { profileRoutes } from "./routes/profile.js";
+import { avatarRoutes, assertDatabaseConfigured } from "./routes/avatar.js";
 
 async function main() {
   const env = loadEnv();
+  assertDatabaseConfigured();
+
+  if (env.DATABASE_URL) {
+    getDb();
+    console.log("✅ Database connected");
+  } else if (env.NODE_ENV !== "test") {
+    console.warn("⚠️ DATABASE_URL not set — profile features will fail at runtime");
+  }
+
   const app = Fastify({
     logger: env.NODE_ENV !== "test",
   });
@@ -13,6 +25,8 @@ async function main() {
   await app.register(cors, { origin: true });
 
   await app.register(publicRoutes);
+  await app.register(avatarRoutes);
+  await app.register(profileRoutes);
   await app.register(userRoutes);
   await app.register(tradeRoutes);
   await app.register(leaderboardRoutes);
